@@ -1,0 +1,10 @@
+[
+  { "name": "每天，暂停了十天，今天恢复，今天就要做", "repeat": { "every": 1, "unit": "day", "from": "due" }, "due": "2026-11-10", "today": "2026-11-20", "resumed": "2026-11-20" },
+  { "name": "每周一，周三恢复，下一次是下周一", "repeat": { "every": 1, "unit": "week", "from": "due" }, "due": "2026-11-02", "today": "2026-11-18", "resumed": "2026-11-23" },
+  { "name": "截止还没到，不动", "repeat": { "every": 1, "unit": "week", "from": "due" }, "due": "2026-11-25", "today": "2026-11-20", "resumed": null },
+  { "name": "截止就是今天，不动", "repeat": { "every": 1, "unit": "day", "from": "due" }, "due": "2026-11-20", "today": "2026-11-20", "resumed": null },
+  { "name": "从完成那天算的，改为今天", "repeat": { "every": 30, "unit": "day", "from": "done" }, "due": "2026-10-01", "today": "2026-11-20", "resumed": "2026-11-20" },
+  { "name": "推出来晚于重复到的，不动", "repeat": { "every": 1, "unit": "week", "from": "due", "until": "2026-11-20" }, "due": "2026-11-02", "today": "2026-11-18", "resumed": null },
+  { "name": "从完成那天算的，重复到已经过了，不动", "repeat": { "every": 1, "unit": "day", "from": "done", "until": "2026-11-10" }, "due": "2026-11-01", "today": "2026-11-20", "resumed": null },
+  { "name": "仅修改本次的，从原来的日子往后推", "repeat": { "every": 1, "unit": "week", "from": "due", "moved_from": "2026-11-02" }, "due": "2026-11-04", "today": "2026-11-18", "resumed": "2026-11-23" }
+]

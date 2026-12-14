@@ -9,7 +9,7 @@ beforeEach(() => {
   // A release build. Taken away rather than set to false: in tests, env values are strings.
   vi.stubEnv("WEB_DEV", undefined);
   // Later than any release, so that all of them are out by now.
-  vi.stubEnv("WEB_VERSION", "1.0.0");
+  vi.stubEnv("WEB_VERSION", "99.0.0");
 });
 
 /** The app as it opens with `stored` on the device. */

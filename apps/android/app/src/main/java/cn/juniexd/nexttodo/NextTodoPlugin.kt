@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -11,13 +13,24 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.widget.Toast
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import cn.juniexd.nexttodo.reminders.Card
 import cn.juniexd.nexttodo.reminders.Reminders
+import cn.juniexd.nexttodo.widget.Agenda
+import cn.juniexd.nexttodo.widget.AgendaWidgetReceiver
+import cn.juniexd.nexttodo.widget.Countdown
+import cn.juniexd.nexttodo.widget.Filter
+import cn.juniexd.nexttodo.widget.Look
+import cn.juniexd.nexttodo.widget.MonthWidgetReceiver
+import cn.juniexd.nexttodo.widget.NextWidgetReceiver
+import cn.juniexd.nexttodo.widget.TimelineWidgetReceiver
+import cn.juniexd.nexttodo.widget.WeekWidgetReceiver
 import cn.juniexd.nexttodo.widget.Widget
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
@@ -28,15 +41,19 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import java.io.File
-import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
-/** One APK download at a time, whichever activity asked for it: each one has a plugin of its own. */
-private val installing = AtomicBoolean(false)
+/** The APK download under way, whichever activity asked for it (each one has a plugin of its own): from
+ * where, and whether it came from the place after the first. One at a time. */
+private var installing: Pair<List<String>, Deferred<Boolean>>? = null
+private val installingLock = Any()
 
 /** Whether the APKs earlier runs of the app downloaded have gone. This run's stay: an installer may
  * not have read them yet. */
@@ -45,7 +62,7 @@ private var cleared = false
 /** In the cache, the attachments' files written to be opened or saved. */
 private const val ATTACHMENTS = "attachments"
 
-/** What the web app asks of Android beyond the stock plugins: see `apps/web/src/android.ts`. Its
+/** What the web app asks of Android beyond the stock plugins: see `apps/web/src/mobile.ts`. Its
  * permission `calendar` is checked and asked for with the plugin's own `checkPermissions` and
  * `requestPermissions`; `notifications`, which Android asks for only from 13 on, with
  * `reminderSettings` and `allowNotifications`. */
@@ -59,28 +76,36 @@ private const val ATTACHMENTS = "attachments"
 class NextTodoPlugin : Plugin() {
     /** Does `work`, which is to `what`, off the bridge's thread: resolves `call` with what it gives, or
      * rejects it with what to tell the user, and the kind of failure as its code (`forUser`, `kind`). */
-    private fun work(call: PluginCall, what: String, work: suspend () -> JSObject) {
+    private fun work(call: PluginCall, what: Int, work: suspend () -> JSObject) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 call.resolve(work())
             } catch (e: Exception) {
-                call.reject(forUser(what, e), kind(e), e)
+                val speaking = Language.speaking(context)
+                call.reject(forUser(speaking, speaking.getString(what), e), kind(e), e)
             }
         }
     }
 
-    /** Hands over the reminders, as JSON in the shape `apps/web/src/android.ts` gives
-     * (docs/android.md#截止提醒). The first time there are some, asks for notifications. */
+    /** Hands over the reminders and the daily digests, as JSON in the shapes `apps/web/src/domain/reminders.ts`
+     * gives, with how they say what they are of and when the digest comes, to fetch them anew with
+     * (docs/android/reminders.md#提醒). The first time there are some, asks for notifications first: one shown
+     * before they are allowed is lost, not shown once they are. */
     @PluginMethod
     fun setReminders(call: PluginCall) {
-        val reminders = call.getString("reminders")!!
-        val card = Reminders.update(context, reminders)
-        Handler(Looper.getMainLooper()).post { Card.show(context, card) }
-        if (reminders != "[]" && mayAsk() && Reminders.ask(context)) requestPermissionForAlias("notifications", call, "asked") else call.resolve()
+        val some = call.getString("reminders") != "[]" || (call.getString("notices") ?: "[]") != "[]" || JSONObject(call.getString("digest")!!).getJSONArray("list").length() > 0
+        if (some && mayAsk() && Reminders.ask(context)) requestPermissionForAlias("notifications", call, "asked") else hand(call)
     }
 
     @PermissionCallback
-    private fun asked(call: PluginCall) = call.resolve()
+    private fun asked(call: PluginCall) = hand(call)
+
+    private fun hand(call: PluginCall) {
+        // Neither `notices` and `made` nor `seq` from a build of the web app before them, which an older server has.
+        val card = Reminders.update(context, call.getString("reminders")!!, call.getString("digest")!!, call.getString("notices") ?: "[]", call.data.optLong("made"), call.data.takeIf { it.has("seq") }?.getLong("seq"), call.getInt("again"), call.getString("telling"), call.getString("digestTime"))
+        Handler(Looper.getMainLooper()).post { Card.show(context, card) }
+        call.resolve()
+    }
 
     /** Whether notifications can be asked for: only from Android 13 on, and only until allowed. */
     private fun mayAsk() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && getPermissionState("notifications") != PermissionState.GRANTED
@@ -88,13 +113,15 @@ class NextTodoPlugin : Plugin() {
     /** Signed out: no reminders, none put off, none shown. */
     @PluginMethod
     fun clearReminders(call: PluginCall) {
+        Reminders.noticed(context, call.data.optLong("made"))
         Reminders.clear(context)
         Handler(Looper.getMainLooper()).post { Card.close() }
         call.resolve()
     }
 
-    /** What reminders are allowed: `notify`, to show; `exact`, to come on time; and whether the reminder
-     * card is `card` on and `overlay`, allowed to draw over other apps. */
+    /** What reminders are allowed: `notify`, to show; `exact`, to come on time; whether the reminder
+     * card is `card` on and `overlay`, allowed to draw over other apps; and whether their notifications
+     * are `ongoing`. */
     @PluginMethod
     fun reminderSettings(call: PluginCall) {
         call.resolve(
@@ -102,8 +129,19 @@ class NextTodoPlugin : Plugin() {
                 .put("notify", context.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
                 .put("exact", Reminders.exact(context))
                 .put("card", Reminders.cardOn(context))
-                .put("overlay", Settings.canDrawOverlays(context)),
+                .put("ongoing", Reminders.ongoingOn(context))
+                .put("overlay", Settings.canDrawOverlays(context))
+                .put("quiet", quiet()),
         )
+    }
+
+    /** Whether the channel reminders go through is turned down, by the user or by the system as the app came:
+     * no banner, or neither sound nor vibration (docs/android/reminders.md#通知). */
+    private fun quiet(): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun below(channel: String, importance: Int) =
+            manager.getNotificationChannel(channel)!!.let { it.importance < importance || it.sound == null && !it.shouldVibrate() }
+        return below(Channels.DUE, NotificationManager.IMPORTANCE_HIGH) || Reminders.cardOn(context) && below(Channels.DUE_QUIET, NotificationManager.IMPORTANCE_DEFAULT)
     }
 
     /** Asks for notifications, where Android asks; whether they are allowed. */
@@ -117,17 +155,73 @@ class NextTodoPlugin : Plugin() {
         call.resolve(JSObject().put("notify", context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()))
     }
 
-    /** The system page that allows exact alarms, from Android 12 on: before, they are always allowed. */
+    /** The system page that allows exact alarms, on Android 12: before, they are always allowed, and from 13 on
+     * the app holds USE_EXACT_ALARM. */
     @PluginMethod
     fun openExactAlarmSettings(call: PluginCall) {
         context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         call.resolve()
     }
 
+    /** Where reminders' sound and vibration are chosen (docs/android/reminders.md#通知): the reminders' channel; the
+     * app's page, listing them all, with the card on, which posts through a channel of its own too, or
+     * with notifications off, when a channel's page hides its sound. */
+    @PluginMethod
+    fun openReminderSound(call: PluginCall) {
+        val intent =
+            if (Reminders.cardOn(context) || !context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            } else {
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, Channels.DUE)
+            }
+        context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        call.resolve()
+    }
+
+    /** The page's colour and whether it is dark, once the page has told them. */
+    private var page: Pair<Int, Boolean>? = null
+
+    /** Shows the system bars as over the page (docs/android.md#结构). */
+    @PluginMethod
+    fun setSystemBars(call: PluginCall) {
+        val look = Color.parseColor(call.getString("color")!!) to call.getBoolean("dark")!!
+        activity.runOnUiThread {
+            page = look
+            paintBars()
+            call.resolve()
+        }
+    }
+
+    /** Their icons light over a dark page; and the window the page's colour, which shows where
+     * Capacitor leaves room for the bars rather than the page going under them. */
+    private fun paintBars() {
+        val (color, dark) = page ?: return
+        val window = activity.window
+        window.decorView.setBackgroundColor(color)
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+
+    // Capacitor's SystemBars puts the bars back as the system's on each change of configuration
+    // (turning the phone, say): again once it has.
+    override fun handleOnConfigurationChanged(newConfig: Configuration) {
+        super.handleOnConfigurationChanged(newConfig)
+        activity.window.decorView.post(::paintBars)
+    }
+
     /** Turns the reminder card on or off. */
     @PluginMethod
     fun setCard(call: PluginCall) {
         Reminders.setCard(context, call.getBoolean("on")!!)
+        call.resolve()
+    }
+
+    /** Has reminders' notifications from now on stay, or not, when notifications are cleared. */
+    @PluginMethod
+    fun setOngoing(call: PluginCall) {
+        Reminders.setOngoing(context, call.getBoolean("on")!!)
         call.resolve()
     }
 
@@ -142,7 +236,7 @@ class NextTodoPlugin : Plugin() {
     @PluginMethod
     fun signIn(call: PluginCall) {
         val user = call.getString("user")!!
-        work(call, "删除小组件和提醒里别的账号的改动") {
+        work(call, R.string.deleting_others_changes) {
             Changes.signIn(context, user)
             JSObject()
         }
@@ -153,47 +247,146 @@ class NextTodoPlugin : Plugin() {
     @PluginMethod
     fun takeChanges(call: PluginCall) {
         val user = call.getString("user")!!
-        work(call, "读取小组件和提醒里的改动") { JSObject().put("changes", Changes.takeOver(context, user)) }
+        work(call, R.string.reading_changes) { JSObject().put("changes", Changes.takeOver(context, user)) }
     }
 
     /** Signed out: the changes made natively and not sent yet go. */
     @PluginMethod
-    fun forgetChanges(call: PluginCall) = work(call, "删除小组件和提醒里的改动") {
+    fun forgetChanges(call: PluginCall) = work(call, R.string.deleting_changes) {
         Changes.forget(context)
         JSObject()
     }
 
+    /** The widgets on the home screen, in the order they were put there: `{widgets: [{id, kind, filter?,
+     * inherits?}]}`, `kind` one of `next`, `agenda`, `week`, `timeline` and `month`, `filter` what it lists
+     * as the app picked it, none for all, and `inherits` there as the version with one list for all of
+     * them was left, to list what “接下来” did (docs/android/widgets.md#小组件的设置). */
     @PluginMethod
-    fun updateWidget(call: PluginCall) {
-        val tasks = call.getString("tasks")!!
-        // Not `getLong`: that gives nothing for a number small enough to arrive as an Int.
-        val seq = call.data.takeIf { it.has("seq") }?.getLong("seq")
+    fun widgets(call: PluginCall) {
+        val kinds = listOf(
+            "next" to NextWidgetReceiver::class.java,
+            "agenda" to AgendaWidgetReceiver::class.java,
+            "week" to WeekWidgetReceiver::class.java,
+            "timeline" to TimelineWidgetReceiver::class.java,
+            "month" to MonthWidgetReceiver::class.java,
+        )
+        val placed = kinds.flatMap { (kind, receiver) -> Widget.ids(context, receiver).map { it to kind } }.sortedBy { it.first }
+        val widgets = JSONArray(
+            placed.map { (id, kind) ->
+                val prefs = Widget.of(context, id)
+                JSONObject().put("id", id).put("kind", kind).putOpt("filter", Widget.chosen(prefs)).putOpt("inherits", Widget.inherits(prefs).takeIf { it })
+            },
+        )
+        call.resolve(JSObject().put("widgets", widgets))
+    }
+
+    /** Has the widget `id` list what `filter`, the app's JSON of it, lets through, its fetches asking for
+     * the `folders`, `tags` and `within` as the `next` tool takes them; none for all. */
+    @PluginMethod
+    fun setWidgetFilter(call: PluginCall) {
+        val id = call.getInt("id")!!
+        val chosen = call.getString("filter")
+        val filter = Filter.of(call.data)
+        work(call, R.string.setting_widget_filter) {
+            Widget.choose(context, id, chosen, filter)
+            JSObject()
+        }
+    }
+
+    /** Hands the widgets their lists, `lists`, as JSON `[{filter?, folders?, tags?, within?, tasks?, agenda?}]`: one
+     * for each `filter` the widgets list, as `setWidgetFilter` takes it, with the “接下来” widgets' `tasks`
+     * in the shape of the `next` tool's, and the others' `agenda` of the `agenda` tool's; as of the change
+     * `seq`. At `nextStart`, as the `next` tool's `next_start` gives it, the widgets fetch their lists
+     * themselves. */
+    @PluginMethod
+    fun updateWidgets(call: PluginCall) {
+        val lists = JSONArray(call.getString("lists")!!)
+        // Not `call.getLong`: that gives nothing for a number small enough to arrive as an Int.
+        val seq = call.data.getLong("seq")
         val nextStart = call.getString("nextStart")
-        work(call, "更新小组件") {
-            Widget.show(context, tasks, seq, nextStart)
+        work(call, R.string.updating_widgets) {
+            // Of the session they were made in: once it ends (`Widget.ended`), a hand-over under way takes no more.
+            val token = Server.token(context) ?: return@work JSObject()
+            var kept = false
+            for (list in (0 until lists.length()).map(lists::getJSONObject)) {
+                val chosen = list.optString("filter").ifEmpty { null }
+                val filter = Filter.of(list)
+                list.optJSONArray("tasks")?.let { kept = Widget.show(context, chosen, filter, it.toString(), seq, token) || kept }
+                list.optJSONObject("agenda")?.let { kept = Agenda.show(context, chosen, filter, it.toString(), seq, token) || kept }
+            }
+            if (kept) Widget.startAt(context, nextStart, seq, token)
             JSObject()
         }
     }
 
-    /** The widget's text size: `small`, `standard` or `large`. */
+    /** Empties the widgets: signed out. */
     @PluginMethod
-    fun widgetTextSize(call: PluginCall) {
-        call.resolve(JSObject().put("size", Widget.textSize(context)))
+    fun clearWidgets(call: PluginCall) = work(call, R.string.updating_widgets) {
+        Widget.forget(context)
+        JSObject()
+    }
+
+    /** Hands the widgets what is written with each day: see `Agenda.label`. */
+    @PluginMethod
+    fun updateDays(call: PluginCall) {
+        val days = call.getString("days")!!
+        work(call, R.string.updating_days) {
+            Agenda.label(context, days)
+            JSObject()
+        }
+    }
+
+    /** How the widgets look: see `Look`. */
+    @PluginMethod
+    fun widgetLook(call: PluginCall) {
+        call.resolve(JSObject.fromJSONObject(Widget.look(context).json()))
+    }
+
+    /** The palettes of the theme colour, with the folders' colours, for the widgets, the notifications
+     * and the reminder card: `colors`, as `Palettes.from` reads them. */
+    @PluginMethod
+    fun updateColors(call: PluginCall) {
+        val colors = call.getString("colors")!!
+        work(call, R.string.updating_colors) {
+            Widget.setPalettes(context, colors)
+            JSObject()
+        }
+    }
+
+    /** Which tasks' due dates the widgets write as the days left, as the app's “倒数日” has it: all, `on`,
+     * or those with one of `tags`. */
+    @PluginMethod
+    fun updateCountdown(call: PluginCall) {
+        // No `tags` from an older web app.
+        val countdown = Countdown(call.getBoolean("on")!!, call.getArray("tags")?.toList<String>().orEmpty().toSet())
+        work(call, R.string.updating_countdown) {
+            Widget.setCountdown(context, countdown)
+            JSObject()
+        }
+    }
+
+    /** The web app's language, `language` as its `Language` has it, which the widgets, the notifications
+     * and the app's own screens speak too (docs/design/languages.md#用哪种). */
+    @PluginMethod
+    fun setLanguage(call: PluginCall) {
+        val language = call.getString("language")!!
+        work(call, R.string.setting_language) {
+            Widget.setLanguage(context, language)
+            Channels.create(context)
+            JSObject()
+        }
     }
 
     @PluginMethod
-    fun setWidgetTextSize(call: PluginCall) {
-        val size = call.getString("size")!!
-        work(call, "设置小组件的文字大小") {
-            Widget.setTextSize(context, size)
-            JSObject()
-        }
+    fun setWidgetLook(call: PluginCall) = work(call, R.string.setting_look) {
+        Widget.setLook(context, Look.from(call.data))
+        JSObject()
     }
 
     /** Where the tasks with a deadline are written in the system calendar: `target`, `own` or the
      * id of one of the device's calendars, or nothing. See `DeviceCalendar`. */
     @PluginMethod
-    fun calendar(call: PluginCall) = work(call, "读取日历设置") {
+    fun calendar(call: PluginCall) = work(call, R.string.reading_calendar_settings) {
         JSObject().put(
             "target",
             when (val t = DeviceCalendar.target(context)) {
@@ -205,7 +398,7 @@ class NextTodoPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun calendars(call: PluginCall) = work(call, "读取手机上的日历") { JSObject().put("calendars", DeviceCalendar.calendars(context)) }
+    fun calendars(call: PluginCall) = work(call, R.string.reading_calendars) { JSObject().put("calendars", DeviceCalendar.calendars(context)) }
 
     @PluginMethod
     fun setCalendar(call: PluginCall) {
@@ -214,7 +407,7 @@ class NextTodoPlugin : Plugin() {
             "own" -> DeviceCalendar.Target.Own
             else -> DeviceCalendar.Target.Device((t as Number).toLong())
         }
-        work(call, "设置写进的日历") {
+        work(call, R.string.setting_calendar) {
             DeviceCalendar.setTarget(context, target)
             JSObject()
         }
@@ -223,14 +416,14 @@ class NextTodoPlugin : Plugin() {
     @PluginMethod
     fun updateCalendar(call: PluginCall) {
         val events = call.getString("events")!!
-        work(call, "更新系统日历") {
+        work(call, R.string.updating_calendar) {
             DeviceCalendar.update(context, events)
             JSObject()
         }
     }
 
     @PluginMethod
-    fun clearCalendar(call: PluginCall) = work(call, "删除写进日历的日程") {
+    fun clearCalendar(call: PluginCall) = work(call, R.string.clearing_calendar) {
         DeviceCalendar.clear(context)
         JSObject()
     }
@@ -248,10 +441,23 @@ class NextTodoPlugin : Plugin() {
         call.resolve(JSObject().put("version", BuildConfig.VERSION_NAME).put("native", BuildConfig.NATIVE))
     }
 
+    /** The app icon chosen, which shows once the user leaves the app, or else the one shown (`AppIcon`). */
+    @PluginMethod
+    fun appIcon(call: PluginCall) {
+        call.resolve(JSObject().put("icon", AppIcon.chosen(context)))
+    }
+
+    @PluginMethod
+    fun setAppIcon(call: PluginCall) {
+        AppIcon.choose(context, call.getString("icon")!!)
+        call.resolve()
+    }
+
     /** The web app has started: the build being tried works. */
     @PluginMethod
     fun webReady(call: PluginCall) {
         WebUpdate.ready(context)
+        if (activity is AppActivity) Widget.pageStarting(false)
         call.resolve()
     }
 
@@ -267,17 +473,48 @@ class NextTodoPlugin : Plugin() {
         }
     }
 
+    /** What another app shared, when it opened the quick add card: `text` and `files`, each a `path`
+     * in the cache, `name` and `type`; or, past `max` bytes and not of type `shrunk`, `name` and
+     * `tooLarge`; or why it could not be read, `error`. Nothing else, or once taken
+     * (docs/android.md#快速添加小窗). */
+    @PluginMethod
+    fun takeShared(call: PluginCall) = work(call, R.string.reading_shared) {
+        (activity as? QuickAddActivity)?.takeShared(call.data.getLong("max"), call.getString("shrunk")) ?: JSObject()
+    }
+
+    /** Closes the quick add card, back to the app it was opened over, saying `toast` there if given. With
+     * its task: on ColorOS a black NextTodo was seen among the recent apps after it closed, which
+     * `excludeFromRecents` should have kept out. */
+    @PluginMethod
+    fun closeCard(call: PluginCall) {
+        call.getString("toast")?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+        activity.finishAndRemoveTask()
+        call.resolve()
+    }
+
+    /** Opens the app at `url`, `nexttodo://…` as the widgets do, and closes the quick add card. */
+    @PluginMethod
+    fun openApp(call: PluginCall) {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.getString("url")!!), context, AppActivity::class.java))
+        activity.finishAndRemoveTask()
+        call.resolve()
+    }
+
     /** Downloads the build of the web app on `server`, the one signed in to, for the next start: see
      * `WebUpdate`. */
     @PluginMethod
     fun updateWeb(call: PluginCall) {
         val server = call.getString("server")!!
-        work(call, "下载新版本") { JSObject().put("staged", WebUpdate.update(context, server)) }
+        work(call, R.string.downloading_version) { JSObject().put("staged", WebUpdate.update(context, server)) }
     }
 
-    /** Downloads the APK at `url` and hands it to the system installer. Without the permission to
-     * install apps, opens the page that allows it instead and resolves `started: false`. One download
-     * at a time: asked again meanwhile, it resolves at once. */
+    /** Downloads the APK at `url`, or at `elsewhere` should that fail or be slow (`downloadFirst`), and
+     * hands it to the system installer, resolving whether it came from `elsewhere`. Without the
+     * permission to install apps, opens the page that allows it instead and resolves `started: false`.
+     * One download at a time: asked again meanwhile for the same APK, by the page loaded again say, it
+     * waits for that one, which it hears the progress of, and resolves without `elsewhere`; for another,
+     * it fails as unavailable for now. Tells `installProgress` listeners the
+     * `percent` come as it grows, should the size be known, and none when it is not. */
     @PluginMethod
     fun installApp(call: PluginCall) {
         if (!context.packageManager.canRequestPackageInstalls()) {
@@ -286,27 +523,39 @@ class NextTodoPlugin : Plugin() {
             call.resolve(JSObject().put("started", false))
             return
         }
-        val url = call.getString("url")!!
-        if (!installing.compareAndSet(false, true)) return call.resolve(JSObject().put("started", true))
-        work(call, "下载新版本") {
-            try {
-                val dir = File(context.cacheDir, "update")
-                if (!cleared) {
-                    dir.deleteRecursively()
-                    cleared = true
-                }
-                dir.mkdirs()
-                // A file of its own, which nothing writes while the installer reads it.
-                val apk = File.createTempFile("NextTodo-", ".apk", dir)
-                apk.writeBytes(download(url))
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
-                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                context.startActivity(intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-                JSObject().put("started", true)
-            } finally {
-                installing.set(false)
+        val urls = listOfNotNull(call.getString("url")!!, call.getString("elsewhere"))
+        val joined = synchronized(installingLock) {
+            val running = installing?.takeIf { it.second.isActive }
+            when {
+                running == null -> CoroutineScope(Dispatchers.IO).async { downloadApk(urls) }.also { installing = urls to it } to true
+                running.first == urls -> running.second to false
+                else -> null
             }
         }
+        work(call, R.string.downloading_version) {
+            val (download, mine) = joined ?: throw Unavailable("another APK is downloading")
+            val elsewhere = download.await()
+            JSObject().put("started", true).apply { if (mine) put("elsewhere", elsewhere) }
+        }
+    }
+
+    /** Downloads the APK from the first of `urls` that gives it in good time and hands it to the system
+     * installer; whether it came from the place after the first. */
+    private fun downloadApk(urls: List<String>): Boolean {
+        val dir = File(context.cacheDir, "update")
+        if (!cleared) {
+            dir.deleteRecursively()
+            cleared = true
+        }
+        dir.mkdirs()
+        // A file of its own, which nothing writes while the installer reads it.
+        val apk = File.createTempFile("NextTodo-", ".apk", dir)
+        val (bytes, from) = downloadFirst(urls) { percent -> notifyListeners("installProgress", JSObject().apply { if (percent != null) put("percent", percent) }) }
+        apk.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+        context.startActivity(intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        return from > 0
     }
 
     /** Local mode (`Local`): the server's address, the session's token, the local user and the epoch,
@@ -317,24 +566,25 @@ class NextTodoPlugin : Plugin() {
     fun openLocal(call: PluginCall) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                call.resolve(Local.open(context).also { Local.reach(it.getString("url")!!) })
+                call.resolve(Local.open(context).also { Local.reach(context, it.getString("url")!!) })
             } catch (e: Local.StartFailed) {
                 call.reject(e.message, if (e.locked) "locked" else null)
             } catch (e: Local.Blocked) {
                 call.reject(e.message, "blocked")
             } catch (e: Exception) {
-                call.reject(forUser("打开本机模式", e), kind(e), e)
+                val speaking = Language.speaking(context)
+                call.reject(forUser(speaking, speaking.getString(R.string.opening_local), e), kind(e), e)
             }
         }
     }
 
     /** Starts local mode's server here, to enter it: the local user, whose data it has. */
     @PluginMethod
-    fun startLocal(call: PluginCall) = work(call, "启动本机模式") { JSObject().put("user", Local.start(context).getString("user")) }
+    fun startLocal(call: PluginCall) = work(call, R.string.starting_local) { JSObject().put("user", Local.start(context).getString("user")) }
 
     /** Enters local mode, or leaves it, from the next start: see `restart`. */
     @PluginMethod
-    fun setLocalMode(call: PluginCall) = work(call, "切换本机模式") {
+    fun setLocalMode(call: PluginCall) = work(call, R.string.switching_local) {
         Local.set(context, call.getBoolean("on")!!)
         JSObject()
     }
@@ -344,6 +594,27 @@ class NextTodoPlugin : Plugin() {
     fun restart(call: PluginCall) {
         Restart.start(activity)
         call.resolve()
+    }
+
+    /** Looks on the local network for the computer with id `computer` for at most `ms`: `server`, where
+     * it is, if found (docs/local/lan.md#地址变了). */
+    @PluginMethod
+    fun findComputer(call: PluginCall) {
+        Computers.find(context, call.getString("computer")!!, call.getInt("ms")!!.toLong()) { server ->
+            call.resolve(if (server == null) JSObject() else JSObject().put("server", server))
+        }
+    }
+
+    /** Scans a QR code that starts with `prefix`: `text`, or nothing when the user went back. */
+    @PluginMethod
+    fun scanQr(call: PluginCall) {
+        startActivityForResult(call, Intent(context, ScanActivity::class.java).putExtra(ScanActivity.PREFIX, call.getString("prefix")), "scanned")
+    }
+
+    @ActivityCallback
+    private fun scanned(call: PluginCall?, result: ActivityResult) {
+        val text = result.data?.getStringExtra(ScanActivity.TEXT)
+        call?.resolve(if (text == null) JSObject() else JSObject().put("text", text))
     }
 
     /** Asks where to save a backup, offering `name`, and writes it there: `saved`, the file's name, or
@@ -361,10 +632,10 @@ class NextTodoPlugin : Plugin() {
     private fun backupTo(call: PluginCall?, result: ActivityResult) {
         if (call == null) return
         val uri = result.data?.data ?: return call.resolve()
-        work(call, "备份") {
+        work(call, R.string.backing_up) {
             val file = File.createTempFile("backup-", ".tar", context.cacheDir)
             try {
-                Local.backup(file)
+                Local.backup(context, file)
                 context.contentResolver.openOutputStream(uri, "wt")!!.use { out -> file.inputStream().use { it.copyTo(out) } }
             } finally {
                 file.delete()
@@ -385,7 +656,7 @@ class NextTodoPlugin : Plugin() {
     private fun restoreFrom(call: PluginCall?, result: ActivityResult) {
         if (call == null) return
         val uri = result.data?.data ?: return call.resolve(JSObject().put("picked", false))
-        work(call, "读取备份") {
+        work(call, R.string.reading_backup) {
             val file = File.createTempFile("restore-", null, context.cacheDir)
             try {
                 context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
@@ -399,7 +670,7 @@ class NextTodoPlugin : Plugin() {
 
     /** The user's go-ahead: the backup prepared replaces the data when the app starts next. */
     @PluginMethod
-    fun commitRestore(call: PluginCall) = work(call, "恢复") {
+    fun commitRestore(call: PluginCall) = work(call, R.string.restoring) {
         Local.commit(context)
         JSObject()
     }
@@ -409,18 +680,31 @@ class NextTodoPlugin : Plugin() {
     private fun directory(id: String) = File(context.cacheDir, "$ATTACHMENTS/${UUID.fromString(id)}")
 
     /** The file in it, under the name the attachment goes by. */
-    private fun attachment(id: String, name: String) = File(directory(id), fileName(name))
+    private fun attachment(id: String, name: String) = File(directory(id), fileName(context, name))
 
-    /** The attachments opened in the last run go as the page loads. */
+    /** The attachments opened in the last run go as the page loads: the app's page, not the quick add
+     * card's, which would take away a file just handed to another app. */
     override fun load() {
-        File(context.cacheDir, ATTACHMENTS).deleteRecursively()
+        if (activity !is QuickAddActivity) File(context.cacheDir, ATTACHMENTS).deleteRecursively()
     }
+
+    /** The app's page, by the id `page` it goes by, watched from now on for getting stuck (`Safety`). */
+    @PluginMethod
+    fun watch(call: PluginCall) {
+        (activity as? AppActivity)?.shownPage = call.getString("page")
+        call.resolve()
+    }
+
+    /** Of the app's `pages`, those found stuck or whose renderer went (`Safety`). */
+    @PluginMethod
+    fun troubled(call: PluginCall) =
+        call.resolve(JSObject().apply { put("pages", JSArray(Safety.of(context, call.getArray("pages")!!.toList<String>().toSet()))) })
 
     /** Writes the `first` piece of an attachment's file, or the next, base64 `data`: the bridge takes
      * no whole file (docs/android.md#附件). Beside the file until the `last`, which puts it in place
      * whole: an app reading the file never gets part of it. */
     @PluginMethod
-    fun writeAttachment(call: PluginCall) = work(call, "读取附件") {
+    fun writeAttachment(call: PluginCall) = work(call, R.string.reading_attachment) {
         val id = call.getString("id")!!
         val file = attachment(id, call.getString("name")!!)
         val part = File(directory(id).path + ".part")
@@ -431,19 +715,19 @@ class NextTodoPlugin : Plugin() {
         } else {
             part.appendBytes(data)
         }
-        if (call.getBoolean("last")!! && !part.renameTo(file)) throw IOException("无法写入附件")
+        if (call.getBoolean("last")!! && !part.renameTo(file)) throw UserError(Language.speaking(context).getString(R.string.attachment_not_written))
         JSObject()
     }
 
     /** Hands the file written to an app for its `type`, allowed to read it. */
     @PluginMethod
-    fun openAttachment(call: PluginCall) = work(call, "打开附件") {
+    fun openAttachment(call: PluginCall) = work(call, R.string.opening_attachment) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", attachment(call.getString("id")!!, call.getString("name")!!))
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, call.getString("type"))
         try {
             context.startActivity(intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
-            throw Exception("没有能打开这种文件的应用", e)
+            throw UserError(Language.speaking(context).getString(R.string.no_app_for_file))
         }
         JSObject()
     }
@@ -454,7 +738,7 @@ class NextTodoPlugin : Plugin() {
     fun saveAttachment(call: PluginCall) {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(call.getString("type"))
-            .putExtra(Intent.EXTRA_TITLE, fileName(call.getString("name")!!))
+            .putExtra(Intent.EXTRA_TITLE, fileName(context, call.getString("name")!!))
         startActivityForResult(call, intent, "saveTo")
     }
 
@@ -462,7 +746,7 @@ class NextTodoPlugin : Plugin() {
     private fun saveTo(call: PluginCall?, result: ActivityResult) {
         if (call == null) return
         val uri = result.data?.data ?: return call.resolve()
-        work(call, "保存附件") {
+        work(call, R.string.saving_attachment) {
             val file = attachment(call.getString("id")!!, call.getString("name")!!)
             context.contentResolver.openOutputStream(uri, "wt")!!.use { out -> file.inputStream().use { it.copyTo(out) } }
             JSObject().put("saved", name(uri))

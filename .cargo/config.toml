@@ -3,7 +3,12 @@
 TS_RS_EXPORT_DIR = { value = "apps/web/src/api/types", relative = true }
 # Timestamps and sequence numbers are i64 but stay far below 2^53, and JSON gives JS plain numbers.
 TS_RS_LARGE_INT = "number"
+# Their imports of one another end in `.js`, which Node's ES modules need: @nexttodo/plugin ships them
+# (packages/plugin).
+TS_RS_IMPORT_EXTENSION = "js"
 # SQLite keeps its temporary files in memory: the server's image has no directory it could write
 # them to (FROM scratch, run as 65534), and a large statement, such as a migration rewriting every
 # mutation, then fails with SQLITE_IOERR_GETTEMPPATH. The bundled SQLite does the same on Android.
-LIBSQLITE3_FLAGS = "-DSQLITE_TEMP_STORE=3"
+# No memory statistics, which SQLite recommends: kept, each allocation takes a lock all connections
+# share, and the server's tests, run in parallel, spend most of their time waiting for it.
+LIBSQLITE3_FLAGS = "-DSQLITE_TEMP_STORE=3 -DSQLITE_DEFAULT_MEMSTATUS=0"

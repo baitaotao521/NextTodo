@@ -1,15 +1,18 @@
 // The WebSocket to the server. See `docs/api.md#同步协议` and `docs/web.md#同步`.
 
+import { TIMEOUT_MS, reachable, webLocal } from "../api/http";
+import { WorkerSocket } from "../browser/link";
 import type { ClientMessage } from "../api/types/ClientMessage";
 import type { Mutation } from "../api/types/Mutation";
 import type { ServerMessage } from "../api/types/ServerMessage";
+import * as older from "./older";
 import type { Store } from "./store";
 
 export type Connection = "connecting" | "online" | "offline";
 
 export interface SocketOptions {
-  /** `ws://` or `wss://` URL of `/api/v1/sync`. */
-  url: string;
+  /** `ws://` or `wss://` URL of `/api/v1/sync`, as of each connection. */
+  url(): string;
   /** For apps that sign in with a token; the web app's cookie goes along by itself. */
   token?: string;
   /** Whose local copy this is: the server refuses the connection if someone else is signed in. */
@@ -18,6 +21,9 @@ export interface SocketOptions {
   resync(): Promise<void>;
   /** The server no longer accepts the session. */
   signedOut(): void;
+  /** Looks for the server somewhere else, as it was not reached at all: whether it is there now, to
+   * connect to at once. Tells of its own failures, and answers false. */
+  relocate?(): Promise<boolean>;
   status(c: Connection): void;
 }
 
@@ -25,7 +31,9 @@ const FIRST_RETRY = 1000;
 const LAST_RETRY = 30_000;
 
 export class Socket {
-  private ws: WebSocket | null = null;
+  private ws: WebSocket | WorkerSocket | null = null;
+  /** Waiting to connect: until the server may be sent to, or looked for elsewhere. */
+  private waiting = false;
   private synced = false;
   private retry = FIRST_RETRY;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,6 +60,18 @@ export class Socket {
     this.ws?.close();
   }
 
+  /** Connects anew now, but while connecting already: one connected may have died unseen, as while the
+   * computer slept. */
+  reconnect() {
+    if (this.waiting || this.resyncing || this.stopped) return;
+    clearTimeout(this.timer);
+    const ws = this.ws;
+    this.ws = null;
+    this.synced = false;
+    ws?.close();
+    this.connect();
+  }
+
   /** Sends a change now if connected; otherwise it goes out with the rest after reconnecting. */
   send(m: Mutation) {
     if (this.synced) this.write({ type: "mutate", mutation: m });
@@ -59,7 +79,7 @@ export class Socket {
 
   /** Back in front, or back online: reconnect now rather than at the next retry. */
   private wake = () => {
-    if (document.visibilityState === "visible" && !this.ws && !this.resyncing && !this.stopped) {
+    if (document.visibilityState === "visible" && !this.ws && !this.waiting && !this.resyncing && !this.stopped) {
       clearTimeout(this.timer);
       this.connect();
     }
@@ -67,15 +87,45 @@ export class Socket {
 
   private connect() {
     this.opts.status("connecting");
-    const ws = new WebSocket(this.opts.url);
+    this.waiting = true;
+    reachable().then(
+      () => {
+        this.waiting = false;
+        if (!this.stopped) this.open();
+      },
+      () => {
+        this.waiting = false;
+        this.retryLater();
+      },
+    );
+  }
+
+  private open() {
+    const ws = webLocal ? new WorkerSocket() : new WebSocket(this.opts.url());
     this.ws = ws;
-    ws.onopen = () => this.write({ type: "hello", token: this.opts.token, since: this.store.since, user: this.opts.user });
-    ws.onmessage = (e) => this.handle(JSON.parse(e.data) as ServerMessage);
+    let opened = false;
+    // A server that takes the connection and never answers would keep it connecting for good, the
+    // quick add card waiting on it: lost, as a request would be.
+    const opening = setTimeout(() => ws.close(), TIMEOUT_MS);
+    ws.onopen = () => {
+      opened = true;
+      clearTimeout(opening);
+      this.write({ type: "hello", token: this.opts.token, since: this.store.since, user: this.opts.user });
+    };
+    ws.onmessage = (e: { data: string }) => this.handle(JSON.parse(e.data) as ServerMessage);
     ws.onclose = () => {
+      clearTimeout(opening);
       if (this.ws !== ws) return;
       this.ws = null;
       this.synced = false;
-      this.retryLater();
+      // Closed by `stop`, it was not lost.
+      if (opened || !this.opts.relocate || this.stopped) return this.retryLater();
+      this.waiting = true;
+      void this.opts.relocate().then((moved) => {
+        this.waiting = false;
+        if (moved && !this.stopped) this.connect();
+        else this.retryLater();
+      });
     };
   }
 
@@ -89,7 +139,11 @@ export class Socket {
   private handle(msg: ServerMessage) {
     switch (msg.type) {
       case "changes":
-        this.store.receive(msg.changes, msg.seq);
+        this.store.receive(
+          msg.changes.map((e) => ({ ...e, effects: older.effects(e.effects) })),
+          msg.seq,
+          { prefs: msg.prefs, devices: msg.devices?.map(older.device), plugins: msg.plugins },
+        );
         if (!this.synced) {
           // Caught up: everything still unconfirmed goes again, in order. The server knows the
           // ids, so a change that did arrive before is not applied twice.

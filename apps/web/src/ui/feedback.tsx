@@ -8,28 +8,58 @@ import { ApiError } from "../api/http";
 import type { Checked } from "../domain/text";
 import { useBack } from "./back";
 import { Icon } from "./icons";
+import { ringed } from "./focus";
+import { composing } from "./keys";
 import { useLeave } from "./leave";
+import { UserError, tr } from "../i18n";
 
 export const RootContext = createContext<HTMLElement | null>(null);
+/** Within the root, clear of the system's bars and the banners: menus and popovers stay inside it. */
+export const SafeAreaContext = createContext<HTMLElement | null>(null);
 
 /** What to tell the user of `e`, which made `what` fail, as docs/ui.md#文案 has it: that `what` failed,
- * then the server's reason; a message of the app's native part or of this page, written for the user
- * in Chinese as all such are, says it all. Others go to the console, where they help: to the user
+ * then the server's reason; a message written for the user, by the app's native part or this page,
+ * says it all. Others go to the console, where they help: to the user
  * they mean little. */
 export function forUser(what: string, e: unknown): string {
-  if (e instanceof ApiError) return `${what}失败：${e.message}`;
-  const message = typeof e === "string" ? e : (e as { message?: unknown } | null)?.message;
-  if (typeof message === "string" && /[\u4e00-\u9fff]/.test(message)) return message;
-  console.warn(what, e);
-  return `${what}失败，请稍后重试`;
+  if (e instanceof ApiError) return tr("{{what}}失败：{{message}}", { what, message: e.message });
+  const said = saidToUser(e);
+  if (said) return said;
+  console.warn("told the user of a failure", e);
+  return tr("{{what}}失败，请稍后重试", { what });
+}
+
+/** The message of `e` if it was written for the user: one of this page's or of the app's native part
+ * (`UserError`). */
+export function saidToUser(e: unknown): string | null {
+  return e instanceof UserError ? e.message : null;
+}
+
+/** What went wrong talking to the server, shown at the top of the page. */
+export function useFailure(): [string, (e: unknown) => void] {
+  const [error, setError] = useState("");
+  return [
+    error,
+    (e: unknown) => {
+      if (!(e instanceof ApiError)) throw e;
+      setError(e.message);
+    },
+  ];
 }
 
 interface Snack {
   text: string;
   action?: string;
   onAction?: () => void;
-  ms?: number;
+  /** Tells of what was done elsewhere or came later, not of what the user has just done: it stays
+   * longer, and shows with undo snackbars off too. */
+  news?: boolean;
+  /** Shows what it tells of: 查看 before the action, the two on a line of their own under the text. */
+  view?: () => void;
 }
+
+/** Kept "off" on this device, where what the user has just done comes with no snackbar to undo it. */
+export const UNDO_SNACKS = "nexttodo.undoSnacks";
 
 interface Confirm {
   title: string;
@@ -40,31 +70,63 @@ interface Confirm {
   /** The other answer, which closing the dialog gives too; "取消" unless said. */
   cancel?: string;
   danger?: boolean;
+  /** Where `ok` goes: a link opened outside the app, by the click on it as by one on a link in the page. */
+  link?: string;
 }
 
-interface Prompt {
+/** A question with more than one way to go on, and cancel. */
+interface Choose {
   title: string;
+  body: string;
+  options: string[];
+}
+
+/** A field of a dialog asking for text. */
+interface Field {
   label: string;
   value?: string;
   placeholder?: string;
   /** How much of `value`, from its start, is selected as it opens: a file's name before its extension. */
   select?: number;
-  ok: string;
+  /** A line under the input, saying more of what happens. */
+  hint?: string;
   /** Cleans the input or says what is wrong with it. */
   check: (s: string) => Checked;
 }
 
+interface Prompt extends Field {
+  title: string;
+  ok: string;
+}
+
+/** A dialog asking for several texts at once. */
+interface Prompts {
+  title: string;
+  fields: Field[];
+  ok: string;
+}
+
 interface Feedback {
   snack(s: Snack | string): void;
+  /** The user has made a change: the snackbar offering to undo the one before goes, that one no longer
+   * being the last. */
+  committed(): void;
   confirm(c: Confirm): Promise<boolean>;
+  /** Which of the options, by index; `null` when cancelled. */
+  choose(c: Choose): Promise<number | null>;
   prompt(p: Prompt): Promise<string | null>;
+  /** Likewise several, answered together: in the order of the fields. */
+  prompts(p: Prompts): Promise<string[] | null>;
 }
 
 const FeedbackContext = createContext<Feedback>(null!);
 
 export const useFeedback = () => useContext(FeedbackContext);
 
-type Open = (Confirm & { kind: "confirm"; resolve(ok: boolean): void }) | (Prompt & { kind: "prompt"; resolve(value: string | null): void });
+type Open =
+  | (Confirm & { kind: "confirm"; resolve(ok: boolean): void })
+  | (Choose & { kind: "choose"; resolve(chosen: number | null): void })
+  | (Prompts & { kind: "prompt"; resolve(values: string[] | null): void });
 
 /** `outside`: the app has been opened from outside, to quick add or to a task. */
 export function FeedbackProvider({ outside, children }: { outside: boolean; children: ReactNode }) {
@@ -74,10 +136,22 @@ export function FeedbackProvider({ outside, children }: { outside: boolean; chil
   const cancel = useRef<() => void>(undefined);
   /** `outside` as last seen: a dialog asked for meanwhile is answered as cancelled at once. */
   const away = useRef(outside);
-  const feedback = useMemo<Feedback>(
-    () => ({
+  const feedback = useMemo<Feedback>(() => {
+    const prompts = (p: Prompts) =>
+      new Promise<string[] | null>((resolve) => {
+        cancel.current?.();
+        if (away.current) return resolve(null);
+        cancel.current = () => resolve(null);
+        setOpen({ ...p, kind: "prompt", resolve });
+      });
+    return {
       snack(s) {
-        setSnack({ ...(typeof s === "string" ? { text: s } : s), key: Date.now() });
+        const shown = typeof s === "string" ? { text: s } : s;
+        if (shown.action === tr("撤销") && !shown.news && localStorage.getItem(UNDO_SNACKS) === "off") return;
+        setSnack({ ...shown, key: Date.now() });
+      },
+      committed() {
+        setSnack((s) => (s?.action === tr("撤销") ? null : s));
       },
       // A dialog asked for while another is open takes its place, which is answered as cancelled.
       confirm: (c) =>
@@ -87,16 +161,17 @@ export function FeedbackProvider({ outside, children }: { outside: boolean; chil
           cancel.current = () => resolve(false);
           setOpen({ ...c, kind: "confirm", resolve });
         }),
-      prompt: (p) =>
+      choose: (c) =>
         new Promise((resolve) => {
           cancel.current?.();
           if (away.current) return resolve(null);
           cancel.current = () => resolve(null);
-          setOpen({ ...p, kind: "prompt", resolve });
+          setOpen({ ...c, kind: "choose", resolve });
         }),
-    }),
-    [],
-  );
+      prompt: (p) => prompts({ title: p.title, fields: [p], ok: p.ok }).then((values) => values?.[0] ?? null),
+      prompts,
+    };
+  }, []);
   // Opened from outside, the dialog makes way, as cancelled. It leaves in this very render, so that
   // its focus trap does not keep the focus from where it has gone, such as to quick add.
   if (outside && open) setOpen(null);
@@ -109,31 +184,62 @@ export function FeedbackProvider({ outside, children }: { outside: boolean; chil
     close();
     snack?.onAction?.();
   };
+  const view = () => {
+    close();
+    snack?.view?.();
+  };
   return (
     <FeedbackContext value={feedback}>
       {children}
-      {snack && <Snackbar key={snack.key} text={snack.text} action={snack.action} ms={snack.ms ?? 5000} onAction={act} onClose={close} />}
+      {snack && <Snackbar key={snack.key} text={snack.text} action={snack.action} ms={snack.news ? 8000 : snack.action ? 5000 : 3000} onAction={act} onView={snack.view && view} onClose={close} />}
       {open?.kind === "confirm" && <ConfirmDialog {...open} close={(ok) => (setOpen(null), open.resolve(ok))} />}
-      {open?.kind === "prompt" && <PromptDialog {...open} close={(value) => (setOpen(null), open.resolve(value))} />}
+      {open?.kind === "choose" && <ChooseDialog {...open} close={(chosen) => (setOpen(null), open.resolve(chosen))} />}
+      {open?.kind === "prompt" && <PromptDialog {...open} close={(values) => (setOpen(null), open.resolve(values))} />}
     </FeedbackContext>
   );
 }
 
+/** On a phone, keeps the snackbar over `ref`, what floats over the bottom of the page, however tall it
+ * grows: the quick add bar, or the graph's 连线 and the bar under it. */
+export function useFloor(ref: RefObject<HTMLElement | null>, on: boolean) {
+  useLayoutEffect(() => {
+    if (!on) return;
+    const el = ref.current!;
+    const root = document.documentElement.style;
+    const measure = () => root.setProperty("--floor", `${el.offsetHeight}px`);
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(el);
+    return () => {
+      resized.disconnect();
+      root.removeProperty("--floor");
+    };
+  }, [ref, on]);
+}
+
 /** A new one comes in over the one it replaces as that fades. It closes after `ms`, or before with
  * the ×, or swiped away sideways, as a notification is. */
-function Snackbar({ text, action, ms, onAction, onClose }: { text: string; action?: string; ms: number; onAction(): void; onClose(): void }) {
+function Snackbar(p: { text: string; action?: string; ms: number; onAction(): void; onView?: () => void; onClose(): void }) {
+  const { text, action, ms, onAction, onView, onClose } = p;
   const el = useRef<HTMLDivElement>(null);
   useLeave([el]);
   useGoing(el, ms, onClose);
+  const acting = action && <button onClick={onAction}>{action}</button>;
   return (
-    <div ref={el} className="snackbar enter" role="status">
+    <div ref={el} className={`snackbar enter${onView ? " two" : ""}`} role="status">
       <span>{text}</span>
-      {action && <button onClick={onAction}>{action}</button>}
-      <Tip label="关闭">
+      {!onView && acting}
+      <Tip label={tr("关闭")}>
         <button className="snack-close" onClick={onClose}>
           <Icon of={X} size={18} />
         </button>
       </Tip>
+      {onView && (
+        <div className="snack-actions">
+          <button onClick={onView}>{tr("查看")}</button>
+          {acting}
+        </div>
+      )}
     </div>
   );
 }
@@ -245,55 +351,99 @@ function DialogFrame({ title, close, children }: { title: string; close(): void;
   );
 }
 
-function ConfirmDialog({ title, body, detail, ok, cancel = "取消", danger, close }: Confirm & { close(ok: boolean): void }) {
+function ConfirmDialog({ title, body, detail, ok, cancel = tr("取消"), danger, link, close }: Confirm & { close(ok: boolean): void }) {
   return (
     <DialogFrame title={title} close={() => close(false)}>
       <p>{body}</p>
-      {detail !== undefined && <pre className="dialog-detail">{detail || "（空）"}</pre>}
+      {detail !== undefined && <pre className="dialog-detail">{detail || tr("（空）")}</pre>}
       <div className="dialog-actions">
         <button className="text-btn" onClick={() => close(false)}>
           {cancel}
         </button>
-        <button className={`text-btn${danger ? " danger-text" : ""}`} onClick={() => close(true)}>
-          {ok}
+        {link === undefined ? (
+          <button className={`text-btn${danger ? " danger-text" : ""}`} onClick={() => close(true)}>
+            {ok}
+          </button>
+        ) : (
+          <a className="text-btn" href={link} target="_blank" rel="noreferrer" onClick={() => close(true)}>
+            {ok}
+          </a>
+        )}
+      </div>
+    </DialogFrame>
+  );
+}
+
+/** Its answers stacked, for they say more than a word each. */
+function ChooseDialog({ title, body, options, close }: Choose & { close(chosen: number | null): void }) {
+  return (
+    <DialogFrame title={title} close={() => close(null)}>
+      <p>{body}</p>
+      <div className="dialog-actions stacked">
+        {options.map((o, i) => (
+          <button key={o} className="text-btn" onClick={() => close(i)}>
+            {o}
+          </button>
+        ))}
+        <button className="text-btn" onClick={() => close(null)}>
+          {tr("取消")}
         </button>
       </div>
     </DialogFrame>
   );
 }
 
-function PromptDialog({ title, label, value = "", placeholder, select, ok, check, close }: Prompt & { close(value: string | null): void }) {
-  const [text, setText] = useState(value);
-  const input = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState("");
+function PromptDialog({ title, fields, ok, close }: Prompts & { close(values: string[] | null): void }) {
+  const [texts, setTexts] = useState(() => fields.map((f) => f.value ?? ""));
+  const [errors, setErrors] = useState<string[]>([]);
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const c = check(text);
-    if (c.ok) close(c.value);
-    else setError(c.error);
+    const checked = fields.map((f, i) => f.check(texts[i]));
+    const values = checked.flatMap((c) => (c.ok ? [c.value] : []));
+    if (values.length === fields.length) close(values);
+    else setErrors(checked.map((c) => (c.ok ? "" : c.error)));
   };
   return (
     <DialogFrame title={title} close={() => close(null)}>
       <form onSubmit={submit}>
-        <label className={`field${error ? " error" : ""}`}>
-          {label}
-          <input
-            ref={input}
-            autoFocus
-            // Taking the focus untouched, also back from a menu that opened the dialog and closed behind
-            // it, the part is selected; after the dialog's own selecting it all, which comes next.
-            onFocus={() => select !== undefined && text === value && queueMicrotask(() => input.current?.setSelectionRange(0, select))}
-            value={text} placeholder={placeholder} onChange={(e) => (setText(e.target.value), setError(""))} />
-          {error && <span className="hint error-text">{error}</span>}
-        </label>
+        {fields.map((f, i) => (
+          <FieldInput
+            key={f.label}
+            {...f}
+            first={i === 0}
+            text={texts[i]}
+            error={errors[i] ?? ""}
+            onText={(t) => {
+              setTexts(texts.map((was, j) => (j === i ? t : was)));
+              setErrors([]);
+            }}
+          />
+        ))}
         <div className="dialog-actions">
           <button type="button" className="text-btn" onClick={() => close(null)}>
-            取消
+            {tr("取消")}
           </button>
           <button className="text-btn">{ok}</button>
         </div>
       </form>
     </DialogFrame>
+  );
+}
+
+function FieldInput({ label, value = "", placeholder, select, hint, first, text, error, onText }: Omit<Field, "check"> & { first: boolean; text: string; error: string; onText(t: string): void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <label className={`field${error ? " error" : ""}`}>
+      {label}
+      <input
+        ref={input}
+        autoFocus={first}
+        // Taking the focus untouched, also back from a menu that opened the dialog and closed behind
+        // it, the part is selected; after the dialog's own selecting it all, which comes next.
+        onFocus={() => select !== undefined && text === value && queueMicrotask(() => input.current?.setSelectionRange(0, select))}
+        value={text} placeholder={placeholder} onChange={(e) => onText(e.target.value)} />
+      {error ? <span className="hint error-text">{error}</span> : hint && <span className="hint">{hint}</span>}
+    </label>
   );
 }
 
@@ -347,12 +497,20 @@ export function Modal({
           // The snackbar over it tells of what was done in it, such as adding someone in the share panel,
           // and its undo leaves the panel open.
           onInteractOutside={(e) => (e.target as Element).closest(".snackbar") && e.preventDefault()}
+          // Not while an input method composes, which Esc ends; else a step back where there is one, as
+          // the back key takes.
+          onEscapeKeyDown={(e) => {
+            if (composing(e)) return e.preventDefault();
+            if (!onBack) return;
+            e.preventDefault();
+            onBack();
+          }}
         >
           <div className="modal-head">
             <Dialog.Title asChild>
               <h3>{title}</h3>
             </Dialog.Title>
-            <Tip label="关闭">
+            <Tip label={tr("关闭")}>
               <Dialog.Close className="icon-btn">
                 <Icon of={X} />
               </Dialog.Close>
@@ -370,18 +528,19 @@ export function Modal({
  * screen readers. */
 export function Tip({ label, children }: { label: string; children: ReactElement }) {
   const root = useContext(RootContext);
+  const safe = useContext(SafeAreaContext);
   return (
     <Tooltip.Root>
       <Tooltip.Trigger
         asChild
         aria-label={label}
         // Focused from the keyboard, it shows too; not as a panel opens and focuses its first button.
-        onFocus={(e) => e.currentTarget.matches(":focus-visible") || e.preventDefault()}
+        onFocus={(e) => ringed(e.currentTarget) || e.preventDefault()}
       >
         {children}
       </Tooltip.Trigger>
       <Tooltip.Portal container={root}>
-        <Tooltip.Content className="tip" sideOffset={6}>
+        <Tooltip.Content className="tip" sideOffset={6} collisionBoundary={safe} collisionPadding={8}>
           {label}
         </Tooltip.Content>
       </Tooltip.Portal>

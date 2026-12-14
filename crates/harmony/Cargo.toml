@@ -1,0 +1,38 @@
+[package]
+name = "nexttodo-harmony"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+# Loaded by the HarmonyOS app as `libnexttodo_harmony.so` (docs/harmonyos.md#本机模式). It links against the
+# system's N-API, which only HarmonyOS has: apps/harmony/build.sh builds it, and nothing of it runs here.
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+anyhow = "1.0.104"
+log = "0.4.35"
+napi-derive-ohos = "1.2.0"
+# `async`: the functions that wait answer with a promise, run on the tokio runtime napi keeps for the
+# process, where the server's tasks run too.
+napi-ohos = { version = "1.2.0", features = ["async"] }
+nexttodo-core = { path = "../core" }
+nexttodo-server = { path = "../server", default-features = false }
+ohos-hilog-binding = { version = "0.2.6", features = ["log"] }
+tokio = { version = "1.54.1", features = ["sync"] }
+# The server's events as `log` records, which ohos-hilog-binding writes to hilog.
+tracing = { version = "0.1.44", features = ["log"] }
+
+[build-dependencies]
+napi-build-ohos = "1.2.0"
+
+# The workspace's, but for the entry points: `#[napi]` writes them as unsafe code, allowing it. Nothing else
+# may (docs/harmonyos.md#本机模式).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"

@@ -1,0 +1,12 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "The app's one module",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "libnexttodo_harmony.so": "file:./types/libnexttodo_harmony"
+  }
+}
+

@@ -2,13 +2,61 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- Plugins' frames are written into the page and can't be sent anywhere else (docs/design/plugins.md#运行). -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#F5FBF6" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>NextTodo</title>
+    <script>
+      // Before the first paint, which comes before the app's modules run: light or dark, the theme, and
+      // the surface and the glass's backdrop the page last had (theme.ts), for it not to show another look
+      // for a moment as it loads.
+      (() => {
+        // Light or dark was kept as the theme until there were themes (docs/ui/themes.md).
+        const was = localStorage.getItem("nexttodo.theme");
+        if (["system", "light", "dark"].includes(was)) {
+          localStorage.setItem("nexttodo.scheme", was);
+          localStorage.removeItem("nexttodo.theme");
+        }
+        const scheme = localStorage.getItem("nexttodo.scheme");
+        const dark = scheme === "dark" || (scheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        const root = document.documentElement;
+        root.dataset.scheme = dark ? "dark" : "light";
+        const theme = localStorage.getItem("nexttodo.lookTheme");
+        if (["plain", "paper", "glass"].includes(theme)) root.dataset.theme = theme;
+        const backdrop = localStorage.getItem(`nexttodo.backdrop.${root.dataset.scheme}`);
+        if (backdrop) root.style.setProperty("--backdrop", backdrop);
+        const surface = localStorage.getItem(`nexttodo.surface.${root.dataset.scheme}`);
+        if (!surface) return;
+        root.style.setProperty("--surface", surface);
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", surface);
+      })();
+    </script>
+    <script>
+      // The app's own scripts not loaded, as when the network drops halfway: what the start failure page
+      // says (views/Login.tsx), rather than a blank page (docs/web.md#出错). Its text is written here: the
+      // translations come with those scripts.
+      const unloaded = () => {
+        const kept = localStorage.getItem("nexttodo.language");
+        const zh = (kept ?? new Intl.Locale(navigator.languages[0] ?? navigator.language).language) === "zh";
+        const [motto, text, again] = zh
+          ? ["理清先后，专注当下", "无法加载 NextTodo，请检查网络后重试", "重试"]
+          : ["Sort out what comes first, and focus on now", "Couldn't load NextTodo. Check your network and try again.", "Retry"];
+        document.documentElement.lang = zh ? "zh-CN" : "en";
+        const icon = document.querySelector('link[rel="icon"]').href;
+        const app = document.getElementById("app");
+        app.innerHTML = `<div class="login"><div class="login-card"><div class="login-brand"><img class="brand-mark" src="${icon}" alt="" /><h1>NextTodo</h1><p>${motto}</p></div><p class="form-error">${text}</p><button class="filled-btn">${again}</button></div></div>`;
+        app.querySelector("button").onclick = () => location.reload();
+      };
+      addEventListener("error", (e) => e.target instanceof HTMLScriptElement && e.target.type === "module" && unloaded(), true);
+      // What the scripts load as they run, before the app's entry does (main.tsx), as a translation: from
+      // then on, the app shows what fails to load.
+      addEventListener("vite:preloadError", () => "running" in document.documentElement.dataset || unloaded());
+    </script>
   </head>
   <body>
     <div id="app"></div>

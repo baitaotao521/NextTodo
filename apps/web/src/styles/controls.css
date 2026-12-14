@@ -1,0 +1,231 @@
+.title-edit { width: 100%; margin: 0; padding: 0; border: 0; outline: none; resize: none; background: none; font: 600 22px/1.3 var(--font); color: var(--on-surface); field-sizing: content; }
+.field { display: flex; flex-direction: column; gap: 6px; margin: 0 16px 14px; font-size: 13px; font-weight: 600; color: var(--on-surface-variant); }
+.field input, .select { height: 48px; border-radius: 12px; border: 1px solid var(--outline-variant); background: var(--group-bg); padding: 0 14px; font: 400 16px var(--font); color: var(--on-surface); outline: none; }
+.field input:focus, :where([data-keys]) .select:focus-visible, .select[data-state="open"] { border-color: var(--primary); }
+/* A choice from a menu, in a box like a text field's. */
+.select { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
+.select svg { color: var(--outline); flex: none; }
+.field .hint { font-weight: 400; color: var(--outline); }
+.field textarea { border-radius: 12px; border: 1px solid var(--outline-variant); background: var(--group-bg); padding: 10px 14px; font: 400 15px/1.5 var(--font); color: var(--on-surface); outline: none; resize: vertical; min-height: 120px; }
+.field textarea:focus { border-color: var(--primary); }
+.field .link-btn { color: var(--primary); font-weight: 500; }
+.field.field-switch { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+.field-switch > span { display: flex; flex-direction: column; gap: 6px; }
+/* Under a group, where its title is. */
+.group-note { margin: 8px 32px 0; font-size: 13px; line-height: 1.5; color: var(--on-surface-variant); overflow-wrap: break-word; }
+.modal .group-note { margin: 0 16px 14px; }
+/* Under a group, as on a page: of it, not leading what comes next. */
+.modal .group + .group-note { margin: 8px 32px 14px; }
+.form-ok { margin: -4px 16px 12px; font-size: 13px; color: var(--primary); }
+.field.error input { border-color: var(--error); }
+/* The eye that shows a password sits in its box, at the end; the browser's own (Edge's) would be a second. */
+.password { position: relative; display: flex; }
+.password input { flex: 1; min-width: 0; padding-right: 48px; }
+.password input::-ms-reveal { display: none; }
+.password .icon-btn { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); }
+.field .hint.error-text, .group-note.error-text { color: var(--error); }
+.due-mode { margin: 0 16px 12px; }
+.form-error { margin: -4px 16px 12px; font-size: 13px; color: var(--error); }
+.filled-btn, .tonal-btn { height: 40px; border-radius: 20px; padding: 0 20px; font-size: 14px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.filled-btn { background: var(--primary); color: var(--on-primary); }
+.tonal-btn { background: var(--secondary-container); color: var(--on-secondary-container); }
+.filled-btn:disabled, .tonal-btn:disabled, .actions .text-btn:disabled, .login-local .text-btn:disabled, .rc-actions .text-btn:disabled, .rc-head > .icon-btn:disabled { opacity: .5; cursor: default; }
+/* Under the mouse a button is tinted with the colour of what is on it, over whatever is under it. Weighing
+   nothing, below a button's own shadow and transitions, which take this one's in. */
+:where(.filled-btn, .tonal-btn, .text-btn, .icon-btn, .qa-btn, .fab, .next-filter, .chip, .stepper button, .snackbar button, .copy-value) { --hover: transparent; box-shadow: inset 0 0 0 100vmax var(--hover); transition: box-shadow .15s; }
+@media (hover: hover) { @supports (color: color-mix(in srgb, red, red)) { :where(.filled-btn, .tonal-btn, .text-btn, .icon-btn, .qa-btn, .fab, .next-filter, .chip, .stepper button, .snackbar button, .copy-value):not(:disabled):hover { --hover: color-mix(in srgb, currentColor 8%, transparent); } } }
+/* The buttons that end a panel, all one height: the main one filled, others tonal or plain, and one apart
+   on the left: one that removes something, or goes another way. */
+.actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 22px 16px 0; }
+.actions :is(.danger-text, .apart) { margin-right: auto; }
+/* Its own height, not more, to scroll within `.app`: with the keyboard up, the form's end too. */
+.login { height: calc(100 * var(--dvh)); display: grid; place-items: center; padding: calc(24px + var(--safe-top)) 0 calc(24px + var(--safe-bottom)); overflow-y: auto; }
+.login-card { width: min(420px, 100%); }
+.login-brand { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 24px; text-align: center; }
+.login-brand .brand-mark { width: 56px; height: 56px; }
+.login-brand h1 { margin: 0; font-size: 28px; font-weight: 700; }
+.login-brand p { margin: 0; color: var(--on-surface-variant); font-size: 15px; }
+.error-details { margin: 8px 0 0; color: var(--on-surface-variant); font-size: 13px; overflow-wrap: anywhere; }
+.login .seg { margin: 0 16px 18px; }
+.login-setup { margin: 0 16px 18px; font-size: 14px; line-height: 1.5; color: var(--on-surface-variant); text-align: center; }
+.login-setup.warn-text { color: var(--warn); }
+.login-setup.below { margin: 16px 16px 0; }
+.login .filled-btn, .login .tonal-btn { display: flex; width: calc(100% - 32px); height: 48px; border-radius: 24px; margin: 8px 16px 0; font-size: 15px; }
+.login .tonal-btn { margin-top: 10px; }
+/* How to add the app page to the home screen (docs/local/web.md#添加到主屏幕): a box of its own on the
+   page before the data is first used, flat in a dialog. */
+.add-home { margin: 0 16px 18px; padding: 14px 16px; border-radius: 14px; background: var(--group-bg); text-align: start; }
+.add-home.flat { margin: 4px 16px 8px; padding: 0; background: none; }
+.add-home h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.add-home p { margin: 0 0 8px; font-size: 14px; line-height: 1.5; color: var(--on-surface-variant); }
+.add-home p.note { font-size: 13px; color: var(--outline); }
+.add-home > :last-child { margin-bottom: 0; }
+.login .add-home .filled-btn, .add-home .filled-btn { display: flex; width: 100%; margin: 4px 0 8px; }
+.add-home .note .text-btn { min-height: 0; padding: 0 0 0 6px; font-size: 13px; }
+.add-url { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; padding: 4px 4px 4px 12px; border-radius: 10px; background: var(--surface); }
+.add-url span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; color: var(--on-surface); user-select: text; }
+.add-url .text-btn { flex: none; min-height: 32px; padding: 0 10px; }
+.login-local { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 16px 16px 0; text-align: center; }
+.login-local p { margin: 0; font-size: 13px; color: var(--outline); }
+/* The two ways to use the app, asked when it first opens. */
+.way { display: flex; align-items: center; gap: 14px; width: calc(100% - 32px); margin: 0 16px 12px; padding: 16px; border-radius: 14px; background: var(--group-bg); }
+.way:active { background: color-mix(in srgb, var(--group-bg), var(--on-surface) 6%); }
+/* Disabled only while local mode opens, which ends on another page (on Android, after a restart):
+   dimmed for that moment, the two would flash. */
+.way:disabled { cursor: default; }
+.way > svg:first-child { color: var(--primary); }
+.way > svg:last-child { color: var(--outline); }
+.way-text { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.way-text b { font-size: 16px; font-weight: 600; }
+.way-text span { font-size: 13px; color: var(--on-surface-variant); }
+.help { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+/* A link to the guide on a line of its own, under what it explains. */
+.help-line { margin: 12px 16px 0; text-align: center; font-size: 14px; }
+.settings-page { padding-bottom: 24px; }
+.settings-page > :first-child { margin-top: 12px; }
+/* A group right under a control or a note of the same title, not under a title of its own. */
+.settings-page > :not(.group, .group-title) + .group { margin-top: 12px; }
+/* The settings are one column in the middle; their title lines up with it, the scroll's padding
+   (12) and the groups' margin (16) accounted for. */
+.desk .settings-page { max-width: 600px; margin-inline: auto; }
+/* The widgets' preview, kept in view as the settings scroll, over a wallpaper half light and half dark
+   rounded as the groups are, on the page's colour that hides what scrolls under it; laid out as the
+   widget is (NextWidget.kt). */
+.settings-page > .widget-stage { position: sticky; top: 0; z-index: 1; margin: 0; padding: 12px 16px; background: var(--surface); }
+.settings-page > .widget-stage + .group-title { margin-top: 10px; }
+.widget-wall { padding: 16px; border-radius: 14px; background: linear-gradient(90deg, #e3e9e5 50%, #1d2420 50%); }
+.widget-card { position: relative; max-width: 340px; margin: 0 auto; background: var(--w-bg); padding-bottom: 6px; border-radius: 20px; font-size: calc(15px * var(--scale)); }
+.widget-head { display: flex; align-items: center; height: 46px; padding: 10px 14px 4px; }
+.widget-head.low { height: 36px; padding: 4px 14px 0; }
+.widget-head b { flex: 1; font-size: calc(17px * var(--scale)); }
+.widget-buttons { display: flex; align-items: center; gap: 14px; }
+.widget-row { position: relative; display: flex; align-items: center; gap: 8px; padding: calc(7px * var(--scale)) 14px calc(7px * var(--scale)) 50px; }
+.widget-row + .widget-row::before { content: ""; position: absolute; top: 0; left: 50px; right: 14px; height: 1px; background: var(--w-divider); }
+.widget-circle { position: absolute; left: 16px; width: 18px; height: 18px; border: 2px solid var(--w-primary); border-radius: 50%; }
+.widget-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widget-meta { font-size: calc(12px * var(--scale)); white-space: nowrap; }
+.widget-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.widget-sub { display: flex; align-items: baseline; gap: 8px; }
+.widget-place { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--scale)); }
+.widget-note { padding: 12px 14px; font-size: 14px; }
+.widget-picker { margin: 12px 16px 0; }
+.range { flex: 1; min-width: 0; accent-color: var(--primary); }
+.range-value { min-width: 3em; margin-left: 0; text-align: right; }
+.main-head.narrow { width: 100%; max-width: 624px; margin-inline: auto; }
+/* Its quick add lines up with the groups of the column, 16 inside it as elsewhere. */
+.desk .main-head.narrow + .quick-add { width: calc(100% - 56px); max-width: 568px; margin-inline: auto; }
+/* The calendar's is wider, for its title row to take one line: the month, its buttons and the views. */
+.main-head.cal-narrow { max-width: 704px; }
+.desk .main-head.cal-narrow + .quick-add { max-width: 648px; }
+.secret { margin: 0 16px 12px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--surface-container); font: 13px/1.5 ui-monospace, Menlo, monospace; display: flex; align-items: center; gap: 8px; }
+.secret span { flex: 1; padding: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.field .secret { margin: 0; font-weight: 400; color: var(--on-surface); }
+.copy-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.copy-head .seg button { white-space: nowrap; }
+.dialog .field { margin: 0 0 20px; }
+.status-note { margin: 4px 16px 0; font-size: 13px; color: var(--outline); }
+/* No higher than the room the safe area leaves it (`.safe-area`), scrolling within. */
+.menu { min-width: 200px; max-height: var(--radix-popper-available-height); overflow-y: auto; padding: 6px; border-radius: 14px; background: var(--surface-high); box-shadow: var(--shadow-3); z-index: 60;
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin, var(--radix-context-menu-content-transform-origin, var(--radix-select-content-transform-origin, var(--radix-popover-content-transform-origin)))); }
+.menu[data-state="open"] { animation: menu-in .18s var(--ease); }
+.menu[data-state="closed"] { animation: menu-out .12s var(--ease-exit) forwards; }
+@keyframes menu-in { from { transform: scale(.94); opacity: 0; } }
+@keyframes menu-out { to { transform: scale(.96); opacity: 0; } }
+.menu-item { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 10px; font-size: 15px; color: var(--on-surface); outline: none; cursor: pointer; transition: background-color .15s; }
+.menu-item[data-highlighted] { background: var(--press); }
+.menu-item.danger-text { color: var(--error); }
+.menu-line { height: .5px; margin: 6px 12px; background: var(--outline-variant); }
+/* A menu to choose from: the current one ticked, the rest scrolled to past its room. */
+.menu.choose { max-height: min(400px, var(--radix-select-content-available-height)); }
+/* A long one, as a repeat in English, wraps rather than stretch the menu off a phone's screen. */
+.menu.choose:not(.multi) { max-width: var(--radix-select-content-available-width); }
+.menu.choose:not(.multi) .menu-item { height: auto; min-height: 44px; padding-block: 10px; }
+.menu.choose.multi { max-height: min(400px, var(--radix-dropdown-menu-content-available-height)); display: flex; flex-direction: column; }
+.menu.multi .menu-scroll { min-height: 0; overflow-y: auto; }
+.menu-item.noted { color: var(--on-surface-variant); }
+.menu-note { font-size: 12px; }
+.menu .tick { margin-left: auto; color: var(--primary); display: grid; }
+.menu-hint { margin-left: auto; padding-left: 12px; font-size: 13px; color: var(--on-surface-variant); }
+.menu-hint + .tick { margin-left: 8px; }
+.menu .tick.more { color: var(--outline); }
+/* The row of icons at the top (docs/ui.md#其他): each its share of the width, its label under it. */
+.menu-row { display: flex; gap: 2px; }
+.menu-tile { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 60px; padding: 0 4px; border-radius: 10px; font-size: 12px; color: var(--on-surface); outline: none; cursor: pointer; transition: background-color .15s; }
+.menu-tile[data-highlighted] { background: var(--press); }
+.menu-tile.danger-text { color: var(--error); }
+.menu-tile span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item[data-disabled] { color: var(--outline); cursor: default; }
+/* Where a menu opened by a swipe hangs from: the row's end, below it. */
+.menu-anchor { position: absolute; right: 16px; bottom: 0; }
+.menu.suggest { min-width: 0; width: var(--radix-popover-trigger-width); max-height: min(280px, var(--radix-popover-content-available-height)); overflow-y: auto; font-weight: 400; }
+.menu.suggest .menu-item { display: block; height: auto; padding-block: 10px; line-height: 20px; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Sized for a finger above; with a mouse, as compact as the system's menus. Before the time menu, which
+   keeps its own room. */
+@media (pointer: fine) {
+  .menu { min-width: 180px; padding: 4px; border-radius: 12px; }
+  .menu-item { height: 32px; gap: 10px; padding: 0 10px; border-radius: 8px; font-size: 14px; }
+  .menu-item :is(svg, .plugin-icon) { width: 16px; height: 16px; }
+  .menu-line { margin: 4px 10px; }
+  .menu-tile { height: 48px; gap: 3px; border-radius: 8px; }
+  .menu-tile svg { width: 18px; height: 18px; }
+  .menu-hint { font-size: 12px; }
+  .menu.suggest .menu-item { padding-block: 6px; }
+  .menu.choose:not(.multi) .menu-item { min-height: 32px; padding-block: 6px; }
+}
+
+/* The square box of a checklist item. */
+.box { width: 18px; height: 18px; border-radius: 5px; border: 1.8px solid var(--outline); display: grid; place-items: center; color: transparent; flex: none; transition: background-color .15s, border-color .15s, color .15s; }
+.box:is([data-checked="true"], [data-checked="mixed"]) { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+
+/* Rows of settings in a panel, the value of each on the right; those that open a menu with a chevron. */
+.group.settings { --sep-left: 16px; }
+.settings .row-value { display: flex; align-items: center; gap: 8px; }
+/* Too wide beside their row's name, controls go under it, and onto lines of their own when too wide
+   side by side too, rather than squeeze it, or the words on them, to a character a line. */
+.row-inner.controls { flex-wrap: wrap; row-gap: 8px; }
+.controls .row-value { flex-wrap: wrap; justify-content: flex-end; }
+/* A word before the stepper, kept on its line: “每 − 2 +”. */
+.controls-lead { display: flex; align-items: center; gap: 8px; }
+/* The panel's shortcut, in a box that takes a new one when clicked. */
+.keys { flex: none; min-width: 88px; text-align: center; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--outline-variant); font-size: 15px; color: var(--on-surface); }
+.keys.none { color: var(--on-surface-variant); }
+.keys.taking, :where([data-keys]) .keys:focus-visible { border-color: var(--primary); outline: none; }
+.keys.taking { color: var(--primary); }
+.row.pick > .row-inner > svg { margin-left: -4px; color: var(--outline); flex: none; }
+/* The name keeps its width; a long value, such as the names of folders, is cut short instead. */
+.row-name { flex: none; }
+.row-value.long { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Rows that only hold controls don't light up as clickable rows do. */
+.desk .settings > div.row:hover > .row-inner { background: var(--group-bg); }
+/* A row that opens a page of its own and holds a switch: the page from anywhere but the switch. */
+.row-open { position: absolute; inset: 0; z-index: 1; }
+.row.opens .switch { position: relative; z-index: 2; }
+.row.opens .switch[data-disabled] { opacity: .5; }
+.desk .settings > div.row.opens:hover > .row-inner { background: color-mix(in srgb, var(--group-bg), var(--on-surface) 4%); }
+.row.pick:disabled { cursor: default; }
+/* A switch that does nothing while another is on. */
+label.row.off { cursor: default; }
+label.row.off > .row-inner { opacity: .5; }
+.row.pick:disabled > .row-inner { color: var(--outline); }
+.row.pick:disabled .row-value, .row.pick:disabled svg { color: var(--outline); opacity: .6; }
+
+/* What a button without words does, on hovering it. */
+.tip { max-height: var(--radix-popper-available-height); overflow: hidden; z-index: 70; max-width: var(--radix-tooltip-content-available-width); overflow-wrap: anywhere; padding: 6px 10px; border-radius: 8px; background: var(--inverse-surface); color: var(--inverse-on-surface); font-size: 13px; line-height: 1.3; box-shadow: var(--shadow-1); pointer-events: none; }
+.tip[data-state$="open"] { animation: fade .12s; }
+.detail-actions { margin: 22px 16px 0; --sep-left: 16px; }
+.detail-actions .end-repeat .row-inner { color: var(--primary); justify-content: center; font-weight: 500; }
+/* As tall as the add rows above them: a line of words each that does something. */
+.detail-actions :is(.end-repeat, .danger) > .row-inner { min-height: 48px; }
+
+/* Tips at the top of “接下来”: the Android app's first-start one, the start time one. */
+.tip-card { margin: 8px 16px 4px; padding: 14px 16px 6px; border-radius: 14px; background: var(--secondary-container); color: var(--on-secondary-container); font-size: 14px; line-height: 1.5; }
+.tip-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
+
+/* A number, stepped by − and + or typed. */
+.stepper { display: inline-flex; align-items: center; padding: 2px; border-radius: 10px; background: var(--surface-container); }
+.stepper button { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--on-surface); }
+.stepper button:disabled { color: var(--outline); opacity: .5; cursor: default; }
+.stepper button:not(:disabled):active { background: var(--press); }
+.stepper input { height: 30px; border: 0; outline: none; background: none; padding: 0; text-align: center; font: 600 15px var(--font); font-variant-numeric: tabular-nums; color: var(--on-surface); }
+/* Choices a list is narrowed to, as the community plugins are by category, on as many lines as they take. */
+.filter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 16px 12px; }

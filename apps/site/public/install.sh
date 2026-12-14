@@ -3,6 +3,9 @@
 # (docs/agent.md#命令行):
 #
 #   curl -fsSL https://juniexd.github.io/NextTodo/install.sh | sh
+#
+# With NEXTTODO_FROM set to a NextTodo server, the version that server runs, from it
+# (docs/design/agent-setup.md#命令行从哪下载).
 set -eu
 
 case "$(uname -s) $(uname -m)" in
@@ -18,7 +21,12 @@ esac
 dir=$HOME/.local/bin
 mkdir -p "$dir"
 # Written beside it and moved in place: a command line in use is never half written.
-curl -fsSL -o "$dir/nexttodo.part" "https://github.com/JunieXD/NextTodo/releases/latest/download/$file"
+if [ -n "${NEXTTODO_FROM:-}" ]; then
+  url="${NEXTTODO_FROM%/}/cli/$file"
+else
+  url="https://github.com/JunieXD/NextTodo/releases/latest/download/$file"
+fi
+curl -fsSL -o "$dir/nexttodo.part" "$url"
 chmod +x "$dir/nexttodo.part"
 mv "$dir/nexttodo.part" "$dir/nexttodo"
 echo "已安装 $("$dir/nexttodo" --version)：$dir/nexttodo"

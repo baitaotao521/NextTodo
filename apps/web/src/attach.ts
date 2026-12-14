@@ -1,4 +1,4 @@
-// Adding files as attachments (docs/design.md#附件, docs/web.md#附件): what they are called, photos
+// Adding files as attachments (docs/design/attachments.md, docs/web.md#附件): what they are called, photos
 // made smaller as the server has it, and their bytes kept on the device for the outbox to upload.
 
 import { v7 as uuidv7 } from "uuid";
@@ -8,18 +8,22 @@ import type { Op } from "./api/types/Op";
 import type { ServerSettings } from "./api/types/ServerSettings";
 import type { TaskId } from "./api/types/TaskId";
 import type { Staged } from "./sync/drafts";
+import { UserError, tr } from "./i18n";
 
 /** What is shown as a picture, as a thumbnail and in the viewer; anything else, SVG too, is a file. */
 export const PICTURES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]);
 export const isPicture = (type: string) => PICTURES.has(type);
 
-/** The largest file an attachment can have: `MAX_FILE_SIZE` in crates/core/src/model.rs. */
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
+/** The largest file an attachment can have: `MAX_FILE_SIZE` in crates/core/src/model/attachment.rs. */
+export const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
 const SETTINGS = "nexttodo.serverSettings";
 
-/** The server's settings as last fetched; photos are made smaller until they have been. */
-export const serverSettings = (): ServerSettings => JSON.parse(localStorage.getItem(SETTINGS) ?? '{"compress_images":true}');
+const DEFAULT_SETTINGS: ServerSettings = { compress_images: true, private_network: false, mail: false, channels: false };
+
+/** The server's settings as last fetched, with those it had none of then as by default: photos are made
+ * smaller until they have been. */
+export const serverSettings = (): ServerSettings => ({ ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS) ?? "{}") });
 
 export const keepServerSettings = (s: ServerSettings) => localStorage.setItem(SETTINGS, JSON.stringify(s));
 
@@ -39,7 +43,7 @@ const REST = /^(?:[\d\s_\-.:]|at\b|[ap]m\b|上午|下午)*(?:_com(?:\.\w+)+)?(?:
 
 /** Whether a picture's name, without its extension, is one a system made up: nothing but the prefix
  * and what comes after it, or without the prefix only numbers. */
-export const madeUp = (base: string) => REST.test(base.replace(PREFIX, "")) && (PREFIX.test(base) || !/[^\d\s_\-.:]/.test(base));
+const madeUp = (base: string) => REST.test(base.replace(PREFIX, "")) && (PREFIX.test(base) || !/[^\d\s_\-.:]/.test(base));
 
 /** `name` split before its extension; an extension longer than 16 is more likely part of the name. */
 export function split(name: string): [string, string] {
@@ -51,7 +55,7 @@ const EXTENSIONS: Record<string, string> = { "image/jpeg": ".jpg", "image/svg+xm
 
 /** What a file added is called: its own name, unless that is one a system made up for a picture, or
  * there is none; then `图片 3.png`, the number after the highest such among `taken`, the names already
- * there. Cleaned to be one (docs/design.md#附件). */
+ * there. Cleaned to be one (docs/design/attachments.md). */
 export function nameFor(name: string, type: string, taken: string[]): string {
   const cleaned = name.replace(/[\p{Cc}]/gu, "").replace(/[/\\]/g, "_").trim();
   const [base, ext] = split(cleaned === "." || cleaned === ".." ? "" : cleaned);
@@ -112,20 +116,23 @@ export interface Planned {
   shrink: boolean;
 }
 
-const tooLarge = (name: string) => `“${name}”超过 20 MB，不能添加`;
+export const tooLarge = (name: string) => tr("“{{name}}”超过 20 MB，无法添加", { name });
+
+/** How large a file may be added: `max` bytes, but for a photo of type `shrunk`, which is made smaller
+ * first and may come under it then. */
+export const sizeLimit = (): { max: number; shrunk?: string } => ({ max: MAX_FILE_SIZE, ...(serverSettings().compress_images && { shrunk: "image/jpeg" }) });
 
 /** Names `files` among `taken` and gives them ids, in the order given, which is the order they are
  * added in. Tells `refuse` of those that cannot be added, which are left out. */
 export function plan(files: File[], taken: string[], refuse: (text: string) => void): Planned[] {
   const planned: Planned[] = [];
-  const compress = serverSettings().compress_images;
+  const { max, shrunk } = sizeLimit();
   for (const file of files) {
     const type = mediaType(file.type);
     const name = nameFor(file.name, type, [...taken, ...planned.map((p) => p.name)]);
-    const shrink = compress && type === "image/jpeg";
-    if (!file.size) refuse(`“${name}”是空文件，不能添加`);
-    // A photo made smaller may come under the limit.
-    else if (file.size > MAX_FILE_SIZE && !shrink) refuse(tooLarge(name));
+    const shrink = type === shrunk;
+    if (!file.size) refuse(tr("“{{name}}”是空文件，无法添加", { name }));
+    else if (file.size > max && !shrink) refuse(tooLarge(name));
     else planned.push({ id: uuidv7(), name, type, file, shrink });
   }
   return planned;
@@ -135,12 +142,13 @@ export function plan(files: File[], taken: string[], refuse: (text: string) => v
  * is still too large. */
 export async function bytesOf(p: Planned): Promise<Blob> {
   const blob = p.shrink ? await shrink(p.file) : p.file;
-  if (blob.size > MAX_FILE_SIZE) throw new Error(tooLarge(p.name));
+  if (blob.size > MAX_FILE_SIZE) throw new UserError(tooLarge(p.name));
   return blob;
 }
 
 /** The pictures an AI job goes with when the model sees them, in the order added: of the kinds models
- * take, up to a size and a number. As in crates/server/src/ai/organize.rs. */
+ * take, up to a size and a number. As `seen` in crates/server/src/ai/organize.rs; both are checked
+ * against fixtures/ai-pictures.json. */
 const SENT_PICTURES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const MAX_SENT_SIZE = 5 * 1024 * 1024;
 const MAX_SENT = 10;
@@ -153,21 +161,102 @@ export function unseen(files: Staged[], vision: boolean): Map<string, string> {
   // In the order the server takes them: by id, which is when each was added.
   for (const f of [...files].sort((a, b) => (a.id < b.id ? -1 : 1))) {
     if (!isPicture(f.type)) continue;
-    if (!vision) why.set(f.id, "没有打开“识别图片”");
-    else if (!SENT_PICTURES.has(f.type)) why.set(f.id, "只发 PNG、JPEG、WebP 和 GIF 图片");
-    else if (f.size > MAX_SENT_SIZE) why.set(f.id, "图片超过 5 MB");
-    else if (sent === MAX_SENT) why.set(f.id, "一次最多发 10 张图片");
+    if (!vision) why.set(f.id, tr("未打开“识别图片”"));
+    else if (!SENT_PICTURES.has(f.type)) why.set(f.id, tr("仅支持 PNG、JPEG、WebP 和 GIF 图片"));
+    else if (f.size > MAX_SENT_SIZE) why.set(f.id, tr("图片超过 5 MB"));
+    else if (sent === MAX_SENT) why.set(f.id, tr("一次最多发 10 张图片"));
     else sent++;
   }
   return why;
+}
+
+/** Whether the model sees any of the pictures among `files`: then an AI job needs no text. */
+export function seesAny(files: Staged[], vision: boolean): boolean {
+  const hidden = unseen(files, vision);
+  return files.some((f) => isPicture(f.type) && !hidden.has(f.id));
 }
 
 /** The ops adding `files` to a task or an AI job. */
 export const addOps = (files: Staged[], to: { task_id: TaskId } | { job_id: AiJobId }): Op[] =>
   files.map((f) => ({ op: "attachment.add", id: f.id, name: f.name, type: f.type, size: f.size, ...to }));
 
+/** `name` as a link's words, as it is: what Markdown would take for its own escaped, control characters
+ * spaces. */
+const words = (name: string) => name.replace(/\p{Cc}/gu, " ").replace(/[\\`*_[\]<>&~]/g, "\\$&");
+
 /** A reference to an attachment in a description: a Markdown link. */
-export const reference = (a: { id: string; name: string }) => `[${a.name.replace(/[[\]\\]/g, "\\$&")}](attachment:${a.id})`;
+export const reference = (a: { id: string; name: string }) => `[${words(a.name)}](attachment:${a.id})`;
+
+/** A link in a description to a path on this computer, which the desktop app shows in the file manager
+ * (docs/ui.md#其他), named as the file or folder: a backslash is a character of names but on Windows. The
+ * path in angle brackets, for the spaces in it; percent signs and control characters percent-encoded, as
+ * the link's address is read decoded; `&` escaped, or it would begin a character reference; a backslash
+ * escaped only where Markdown would take it as escaping what follows, so that Windows paths read as
+ * written. */
+export function pathLink(path: string) {
+  const name = path.split(path.startsWith("/") ? "/" : /[\\/]/).findLast(Boolean) ?? path;
+  const to = path.replace(/[%\p{Cc}]/gu, encodeURIComponent).replace(/\\(?=[!-/:-@[-`{-~]|$)|[<>&]/g, "\\$&");
+  return `[${words(name)}](<${to}>)`;
+}
 
 /** The files in what was pasted or dropped. */
 export const filesIn = (data: DataTransfer | null): File[] => [...(data?.files ?? [])];
+
+/** What was dropped: the files, and the folders, which are no attachments (docs/ui/attachments.md). */
+export interface Dropped {
+  files: File[];
+  folders: File[];
+}
+
+export function dropped(data: DataTransfer | null): Dropped {
+  const d: Dropped = { files: [], folders: [] };
+  for (const item of data?.items ?? []) {
+    const file = item.kind === "file" ? item.getAsFile() : null;
+    const entry = item.webkitGetAsEntry();
+    // A package, as a Keynote document, WebKit gives as a folder holding the package zipped: a file. A
+    // folder holds nothing, also one named .zip.
+    const zipped = file?.type === "application/zip" && file.size > 0;
+    if (file) (entry?.isDirectory && !zipped ? d.folders : d.files).push(file);
+  }
+  return d;
+}
+
+/** The files pasted into a text box, none when text comes with them: cells copied from Excel or WPS
+ * come with a picture of them too, and the text is what is meant. Text that is only the files' names,
+ * a line each, is a file manager's; a copied picture comes with text that isn't in it, as Safari gives
+ * its address. */
+export function filesPasted(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const files = filesIn(data);
+  const text = data.getData("text/plain").trim();
+  if (!files.length || !text) return files;
+  const names = text.split(/\r?\n/).map((line) => line.trim());
+  const named = names.length === files.length && files.every((f) => names.includes(f.name));
+  return named || onlyPictures(data.getData("text/html")) ? files : [];
+}
+
+/** Whether `html` has pictures and no text, as a picture copied in a browser or Word. Read roughly,
+ * without a parser, enough for what browsers and Office put on the clipboard: what it can't tell it
+ * mostly takes for text, which pastes as before there was this. */
+const onlyPictures = (html: string) =>
+  /<img\b/i.test(html) &&
+  !html
+    .replace(/<!--[\s\S]*?-->|<(head|style|script)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;|&#160;|&#xa0;/gi, "")
+    .trim();
+
+/** Whether what is dragged has files. */
+export const draggingFiles = (e: DragEvent | React.DragEvent): boolean => !!e.dataTransfer?.types.includes("Files");
+
+/** Files dropped where nothing takes them aren't taken: the browser, and the app's web view, would
+ * open the file in place of the app. */
+export function refuseStrayDrops() {
+  const refuse = (e: DragEvent) => {
+    if (!draggingFiles(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = "none";
+  };
+  addEventListener("dragover", refuse);
+  addEventListener("drop", refuse);
+}

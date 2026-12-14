@@ -3,8 +3,8 @@ apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 // Versions from the commits (docs/android.md#更新): all of them for the version code, which only
-// grows, and the version; those that changed the native part for the native version, which a web
-// app built since needs at least.
+// grows, and the version, by which local mode offers new APKs; those that changed the native part,
+// plus 2, for the native version, which a web app built since needs at least.
 def count = { List<String> paths ->
     providers.exec {
         workingDir rootProject.file('../..')
@@ -13,7 +13,7 @@ def count = { List<String> paths ->
 }
 def commits = count([])
 def rustLibs = layout.buildDirectory.dir('rust')
-def nativeVersion = count(['apps/android', 'apps/web/capacitor.config.ts', 'apps/web/package.json'])
+def nativeVersion = count(['apps/android', 'apps/web/capacitor.config.ts']) + 2
 
 android {
     namespace = "cn.juniexd.nexttodo"
@@ -23,7 +23,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode commits
-        versionName "0.1.$commits"
+        versionName "${rootProject.file('../../deploy/version').text.trim()}.$commits"
         buildConfigField "int", "NATIVE", "$nativeVersion"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -41,6 +41,9 @@ android {
                 keyAlias 'nexttodo'
                 keyPassword System.getenv('NEXTTODO_KEYSTORE_PASSWORD')
             }
+            // Android 7+ verifies v2 alone; v1 is for installers that look for its certificate
+            // (a vivo phone refused a v2-only APK).
+            enableV1Signing = true
         }
     }
     buildTypes {
@@ -57,6 +60,13 @@ android {
     }
     sourceSets {
         main.jniLibs.srcDir(rustLibs)
+    }
+    // The native libraries compressed: a smaller APK to download, unpacked once as it installs
+    // (docs/android.md#构建和签名).
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 }
 
@@ -84,11 +94,15 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.glance:glance-appwidget:$glanceVersion"
-    // The reminder card (docs/android.md#弹窗提醒).
+    // The reminder card (docs/android/reminders.md#弹窗提醒).
     implementation platform("androidx.compose:compose-bom:$composeBomVersion")
     implementation "androidx.compose.material3:material3"
     implementation "androidx.activity:activity-compose:$androidxActivityVersion"
     implementation "androidx.work:work-runtime-ktx:$workVersion"
+    // Scanning the QR code a desktop shows to pair with (docs/android.md#扫码连接).
+    implementation "androidx.camera:camera-camera2:$cameraxVersion"
+    implementation "androidx.camera:camera-view:$cameraxVersion"
+    implementation "com.google.zxing:core:$zxingVersion"
     implementation project(':capacitor-android')
     implementation project(':capacitor-cordova-android-plugins')
 }

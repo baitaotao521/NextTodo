@@ -1,7 +1,7 @@
 // Notes for AI organizing: what it keeps to, folder by folder from the root down (docs/ai.md#说明).
 
 import { ChevronRight, Plus } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api/http";
 import type { AiNote } from "../api/types/AiNote";
 import type { FolderId } from "../api/types/FolderId";
@@ -11,10 +11,11 @@ import { useView } from "../session";
 import { Modal, forUser, useFeedback } from "../ui/feedback";
 import { Icon } from "../ui/icons";
 import { FolderPicker } from "./pickers";
+import { tr } from "../i18n";
 
 const noteOf = (notes: AiNote[], f: FolderId | null) => notes.find((n) => n.folder_id === f)?.text;
 
-const place = (board: Board, f: FolderId | null) => (f === null ? "全局" : board.folderPath(f));
+const place = (board: Board, f: FolderId | null) => (f === null ? tr("全局") : board.folderPath(f));
 
 /** The folders above `f`, outermost first: the root, then down to its parent. */
 function above(board: Board, f: FolderId | null): (FolderId | null)[] {
@@ -34,7 +35,7 @@ function useNotes() {
     () =>
       api<AiNote[]>("GET", "/ai/notes").then(
         (n) => (setNotes(n), true),
-        (e) => (snack(forUser("读取 AI 说明", e)), false),
+        (e) => (snack(forUser(tr("读取 AI 说明"), e)), false),
       ),
     [snack],
   );
@@ -61,15 +62,32 @@ function NoteEditor({ folder, notes, onSaved, onClose }: { folder: FolderId | nu
       onSaved?.();
       onClose();
     } catch (e) {
-      snack(forUser(c.value ? "保存 AI 说明" : "清除 AI 说明", e));
+      snack(forUser(c.value ? tr("保存 AI 说明") : tr("清除 AI 说明"), e));
     }
   };
+  const form = useId();
   return (
-    <Modal title="AI 说明" onClose={onClose} focus={area}>
+    <Modal
+      title={tr("AI 说明")}
+      onClose={onClose}
+      focus={area}
+      footer={
+        <>
+          {was !== undefined && (
+            <button type="button" className="text-btn danger-text" onClick={() => void save("")}>
+              {tr("清除说明")}
+            </button>
+          )}
+          <button className="filled-btn" form={form}>
+            {tr("保存")}
+          </button>
+        </>
+      }
+    >
       <p className="note-place">{place(board, folder)}</p>
       {inherited.length > 0 && (
         <div className="note-above">
-          也会用到
+          {tr("同时适用")}
           {inherited.map(({ f, t }) => (
             <p key={f ?? "root"}>
               <b>{place(board, f)}</b>
@@ -78,15 +96,15 @@ function NoteEditor({ folder, notes, onSaved, onClose }: { folder: FolderId | nu
           ))}
         </div>
       )}
-      <form onSubmit={(e) => (e.preventDefault(), void save(text))}>
+      <form id={form} onSubmit={(e) => (e.preventDefault(), void save(text))}>
         <label className={`field${error ? " error" : ""}`}>
           <textarea
             ref={area}
             rows={6}
             value={text}
-            aria-label="说明"
+            aria-label={tr("说明")}
             aria-invalid={error ? true : undefined}
-            placeholder="例如：标题以模块名开头，如“登录：修复超时”"
+            placeholder={tr("例如：标题以模块名开头，如“登录：修复超时”")}
             onChange={(e) => (setText(e.target.value), setError(""))}
           />
           {error && (
@@ -95,14 +113,6 @@ function NoteEditor({ folder, notes, onSaved, onClose }: { folder: FolderId | nu
             </span>
           )}
         </label>
-        <div className="actions">
-          {was !== undefined && (
-            <button type="button" className="text-btn danger-text" onClick={() => void save("")}>
-              清除说明
-            </button>
-          )}
-          <button className="filled-btn">保存</button>
-        </div>
       </form>
     </Modal>
   );
@@ -123,7 +133,7 @@ export function AiNotes() {
         <div className="row-inner">
           <span className="folder-main">
             <span>{place(board, f)}</span>
-            <span className="folder-sub">{t ?? "未设置"}</span>
+            <span className="folder-sub">{t ?? tr("未设置")}</span>
           </span>
           <span className="chev">
             <Icon of={ChevronRight} size={18} />
@@ -134,8 +144,7 @@ export function AiNotes() {
   };
   return (
     <>
-      <h2 className="group-title">说明</h2>
-      <p className="empty">AI 整理时照着做，比如“标题以模块名开头”。文件夹的说明对它的子文件夹也有效，全局的对所有文件夹都有效。</p>
+      <h2 className="group-title">{tr("说明")}</h2>
       <div className="group settings">
         {row(null)}
         {board
@@ -145,10 +154,11 @@ export function AiNotes() {
         <button className="row" onClick={() => setPicking(true)}>
           <div className="row-inner">
             <Icon of={Plus} size={18} />
-            为文件夹添加说明
+            {tr("为文件夹添加说明")}
           </div>
         </button>
       </div>
+      <p className="group-note">{tr("AI 整理时遵循，如“标题以模块名开头”。文件夹的说明也适用于其子文件夹，全局说明适用于所有文件夹。")}</p>
       {picking && <FolderPicker mode="note" onPick={setEditing} onClose={() => setPicking(false)} />}
       {/* Not for a folder gone meanwhile: deleted, or no longer shared with the user. */}
       {editing !== undefined && board.hasFolder(editing) && <NoteEditor folder={editing} notes={notes} onSaved={() => void load()} onClose={() => setEditing(undefined)} />}
@@ -160,6 +170,9 @@ export function AiNotes() {
 export function useAiNote(folder: FolderId | null): { start(): void; panel: ReactNode } {
   const { notes, load } = useNotes();
   const [open, setOpen] = useState(false);
+  const { board } = useView();
+  // Not for a folder shared with the user only to view from now on.
+  if (open && !board.editable(folder)) setOpen(false);
   const start = () => void load().then(setOpen);
   return { start, panel: open && notes && <NoteEditor folder={folder} notes={notes} onClose={() => setOpen(false)} /> };
 }

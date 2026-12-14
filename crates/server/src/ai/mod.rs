@@ -3,26 +3,32 @@
 
 pub mod chat;
 pub mod llm;
+pub mod notes;
 pub mod organize;
 pub mod secret;
+pub mod settings;
 pub mod tidy;
+pub mod usage;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use nexttodo_core::board::{Board, Now};
+use nexttodo_core::i18n;
 use nexttodo_core::model::{
-    AiChatId, AiJob, AiJobId, Attachment, FolderId, Holder, JobKind, JobState, JobText, LocalTime, MutationId, NoteText, Suggestion, TaskId,
+    AiChatId, AiJob, AiJobId, Attachment, CompletionMark, Date, FolderId, Holder, JobKind, JobState, JobText, LocalTime, MutationId,
+    Suggestion, Tag, Time,
 };
 use nexttodo_core::ops::Op;
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
-use rusqlite::{Connection, OptionalExtension, ToSql, params};
-use serde::{Deserialize, Serialize};
+use nexttodo_core::tags;
+use nexttodo_core::tr;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, Semaphore, oneshot};
@@ -33,21 +39,30 @@ use crate::auth::Auth;
 use crate::drive::{self, Drive, Maker, Route, StepFn};
 use crate::error::{ApiError, Json};
 use crate::mutate::{self, Actor, Done};
-use crate::tools::args::PlanTask;
+use crate::rt::Instant;
+use crate::store;
 use crate::{AppState, Hub};
-use crate::{store, tools};
-use llm::{Api, Config, Endpoint, Failure, PROVIDERS, Provider, Thinking};
+use llm::{Api, Config};
+use notes::notes_along;
 use secret::SecretKey;
+use settings::{checked, kept, unopened};
 
 /// Who the changes made for jobs are by.
 pub const ACTOR: &str = "AI 整理";
 
 /// How long a job's model may take to answer.
 const TIMEOUT: Duration = Duration::from_secs(300);
-const TEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// How many jobs are organized at once, of all users together.
 const SLOTS: usize = 4;
 
+fn check_completion_mark(done: &Option<CompletionMark>) -> Result<(), ApiError> {
+    if let Some(CompletionMark::Date(date)) = done {
+        mutate::check_completion_date(date).map_err(|e| ApiError::invalid(e, Some("done".into())))?;
+    }
+    Ok(())
+}
+
+/// Who the changes made for jobs are by.
 fn actor(owner: &str) -> Actor<'_> {
     Actor { user: owner, token_id: "", via: Some(ACTOR) }
 }
@@ -93,55 +108,6 @@ impl Drop for Turn {
     }
 }
 
-impl ToSql for Thinking {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(self.as_str().into())
-    }
-}
-
-impl FromSql for Thinking {
-    fn column_result(v: ValueRef<'_>) -> FromSqlResult<Self> {
-        Thinking::parse(v.as_str()?).ok_or(FromSqlError::InvalidType)
-    }
-}
-
-/// Settings kept on the server, the key still sealed.
-struct Kept {
-    provider: String,
-    base_url: String,
-    model: String,
-    thinking: Thinking,
-    vision: bool,
-    api_key: Vec<u8>,
-}
-
-fn kept(c: &Connection, owner: &str) -> rusqlite::Result<Option<Kept>> {
-    c.query_row("SELECT provider, base_url, model, thinking, vision, api_key FROM ai_settings WHERE user_id = ?1", [owner], |r| {
-        Ok(Kept { provider: r.get(0)?, base_url: r.get(1)?, model: r.get(2)?, thinking: r.get(3)?, vision: r.get(4)?, api_key: r.get(5)? })
-    })
-    .optional()
-}
-
-impl Kept {
-    /// The key; none when this server's key does not open it, having changed say.
-    fn key(&self, secret: Option<&SecretKey>, owner: &str) -> Option<String> {
-        secret?.open(owner, &self.api_key)
-    }
-
-    fn config(self, api_key: String) -> Config {
-        Config {
-            provider: self.provider,
-            base_url: self.base_url,
-            model: self.model,
-            thinking: self.thinking,
-            vision: self.vision,
-            api_key,
-        }
-    }
-}
-
-const UNOPENED: &str = "服务器解不开保存的 API 密钥，请在设置里重新填写";
-
 // The queue.
 
 /// Organizes the jobs of users whose settings are on the server, until the server stops: each change
@@ -163,29 +129,37 @@ pub async fn run_queue(st: AppState) {
 }
 
 /// Fails the jobs that were being organized when the server stopped. Syncing through a drive, those of
-/// the rounds this device started (docs/local.md#运行): queued before any request, and not waited for,
+/// the rounds this device started (docs/local/drive.md#运行): queued before any request, and not waited for,
 /// as the drive may be out of reach.
 pub async fn interrupted(st: &AppState) -> Result<(), ApiError> {
     let _direct = match st.drive.route().await {
         Route::Drive(drive) => {
-            cut_rounds(st, &drive, own_rounds(st).await?, CUT);
+            let rounds = own_rounds(st).await?;
+            // No request to answer: in the language of the one they are of, as without a drive.
+            if let Some((_, _, owner)) = rounds.first() {
+                let owner = owner.clone();
+                let language = st.db.call(move |c| Ok(store::language(c, &owner)?)).await?;
+                i18n::answering(language, async { cut_rounds(st, &drive, rounds, &cut()) }).await;
+            }
             return Ok(());
         }
         Route::Direct(held) => held,
     };
     let (now, hub) = (st.clock.now(), st.hub.clone());
-    st.db.call(move |c| fail_running(c, &hub, CUT, now)).await
+    st.db.call(move |c| fail_running(c, &hub, cut, now)).await
 }
 
-/// Fails the jobs being organized, with `error`, directly: as the server starts without a drive, and
-/// as syncing through one is turned on, before its first snapshot (docs/local.md#运行).
-pub(crate) fn fail_running(c: &mut Connection, hub: &Hub, error: &str, now: i64) -> Result<(), ApiError> {
+/// Fails the jobs being organized, with `error` in their owners' languages, directly: as the server
+/// starts without a drive, and as syncing through one is turned on, before its first snapshot
+/// (docs/local/drive.md#运行).
+pub(crate) fn fail_running(c: &mut Connection, hub: &Hub, error: fn() -> String, now: i64) -> Result<(), ApiError> {
     let running: Vec<(String, AiJobId)> = c
         .prepare("SELECT owner_id, id FROM ai_jobs WHERE state = 'running'")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
     for (owner, id) in running {
-        mutate::set_job_state(c, &actor(&owner), id, JobState::Running, JobState::Failed, Some(error.into()), now)?;
+        let error = i18n::answering_blocking(store::language(c, &owner)?, error);
+        mutate::set_job_state(c, &actor(&owner), id, JobState::Running, JobState::Failed, Some(error), now)?;
         hub.changed(&owner);
     }
     Ok(())
@@ -199,7 +173,7 @@ async fn start_waiting(st: &AppState, owner: Option<String>) -> Result<(), ApiEr
         .call(move |c| {
             let rows = c
                 .prepare_cached(
-                    "SELECT j.owner_id, j.id FROM ai_jobs j JOIN ai_settings s ON s.user_id = j.owner_id
+                    "SELECT j.owner_id, j.id FROM ai_jobs j JOIN ai_configs s ON s.user_id = j.owner_id AND s.active
                      WHERE j.state = 'waiting' AND (?1 IS NULL OR j.owner_id = ?1) ORDER BY j.id",
                 )?
                 .query_map([owner], |r| Ok((r.get::<_, String>(0)?, r.get::<_, AiJobId>(1)?)))?
@@ -214,23 +188,29 @@ async fn start_waiting(st: &AppState, owner: Option<String>) -> Result<(), ApiEr
         }
         let Some(turn) = st.ai.claim(&owner) else { continue };
         let ai = st.ai.clone();
+        let (kept, language) = st.db.call(move |c| Ok((kept(c, &owner)?, store::language(c, &owner)?))).await?;
         // Gone meanwhile, to be kept on the user's devices: the job waits for one of them.
-        let Some(kept) = st.db.call(move |c| Ok(kept(c, &owner)?)).await? else { continue };
-        match kept.key(ai.secret.as_ref(), &turn.owner) {
-            Some(key) => {
-                start(st, turn, job, kept.config(key)).await?;
+        let Some(kept) = kept else { continue };
+        // In its owner's language: what it fails with, and the job, which goes on with no request of theirs.
+        i18n::answering(language, async {
+            match kept.key(ai.secret.as_ref(), &turn.owner) {
+                Some(key) => {
+                    start(st, turn, job, kept.config(key)).await?;
+                }
+                None => {
+                    let (owner, now, hub) = (turn.owner.clone(), st.clock.now(), st.hub.clone());
+                    st.db
+                        .call(move |c| {
+                            mutate::set_job_state(c, &actor(&owner), job, JobState::Waiting, JobState::Failed, Some(unopened()), now)?;
+                            hub.changed(&owner);
+                            Ok(())
+                        })
+                        .await?;
+                }
             }
-            None => {
-                let (owner, now, hub) = (turn.owner.clone(), st.clock.now(), st.hub.clone());
-                st.db
-                    .call(move |c| {
-                        mutate::set_job_state(c, &actor(&owner), job, JobState::Waiting, JobState::Failed, Some(UNOPENED.into()), now)?;
-                        hub.changed(&owner);
-                        Ok(())
-                    })
-                    .await?;
-            }
-        }
+            Ok::<_, ApiError>(())
+        })
+        .await?;
     }
     Ok(())
 }
@@ -254,7 +234,7 @@ pub(crate) async fn own_rounds(st: &AppState) -> Result<Vec<OwnRound>, ApiError>
 pub(crate) fn cut_rounds(st: &AppState, drive: &Drive, rounds: Vec<OwnRound>, error: &str) {
     for (run, failed) in fail_rounds(drive, rounds, error) {
         let st = st.clone();
-        tokio::spawn(async move {
+        crate::spawn(async move {
             if failed.await.is_ok() {
                 forget(&st, run).await;
             }
@@ -262,14 +242,14 @@ pub(crate) fn cut_rounds(st: &AppState, drive: &Drive, rounds: Vec<OwnRound>, er
     }
 }
 
-/// Fails the jobs this device is organizing, as syncing through `drive` stops (docs/local.md#运行),
+/// Fails the jobs this device is organizing, as syncing through `drive` stops (docs/local/drive.md#运行),
 /// waiting a while only: those whose failure isn't written by then stay as they are on the other
 /// devices, to be deleted there.
 pub(crate) async fn end_rounds(st: &AppState, drive: &Drive) {
     // A failure to read them is logged as it is made; syncing stops all the same.
     let Ok(rounds) = own_rounds(st).await else { return };
-    let failing = fail_rounds(drive, rounds, STOPPED);
-    let _ = tokio::time::timeout(drive::WAIT, async {
+    let failing = fail_rounds(drive, rounds, &stopped());
+    let _ = crate::rt::timeout(drive::WAIT, async {
         for (_, failed) in failing {
             let _ = failed.await;
         }
@@ -293,8 +273,13 @@ fn fail_rounds(
         .collect()
 }
 
-const CUT: &str = "服务器重启，整理中断";
-pub(crate) const STOPPED: &str = "停止同步，整理中断";
+fn cut() -> String {
+    tr!("服务器重启，整理中断")
+}
+
+pub(crate) fn stopped() -> String {
+    tr!("停止同步，整理中断")
+}
 
 /// Starts organizing `job` in `turn`; whether it was still waiting to be. Syncing through a drive, it
 /// starts once that is in the drive, however long it takes, and the request waits a while only.
@@ -315,7 +300,7 @@ async fn start(st: &AppState, turn: Turn, job: AiJobId, config: Config) -> Resul
         })
         .await?;
     if started {
-        tokio::spawn(organize(st.clone(), turn, job, config, Round::Here { since: st.drive.turned_on() }));
+        crate::spawn(organize(st.clone(), turn, job, config, Round::Here { since: st.drive.turned_on() }));
     }
     Ok(started)
 }
@@ -330,7 +315,7 @@ async fn start_synced(st: &AppState, drive: Arc<Drive>, turn: Turn, job: AiJobId
     let started = drive.step(maker(&turn.owner), run, moved(job, JobState::Waiting, JobState::Running, None));
     let (tell, told) = oneshot::channel();
     let st = st.clone();
-    tokio::spawn(async move {
+    crate::spawn(async move {
         let started = started.await;
         let go = matches!(started, Ok(true));
         // The request may have stopped waiting.
@@ -341,15 +326,15 @@ async fn start_synced(st: &AppState, drive: Arc<Drive>, turn: Turn, job: AiJobId
             forget(&st, run).await;
         }
     });
-    match tokio::time::timeout(drive::WAIT, told).await {
+    match crate::rt::timeout(drive::WAIT, told).await {
         Ok(started) => started.expect("the task tells"),
-        Err(_) => Err(ApiError::unavailable("暂时连不上网盘，连上后开始整理")),
+        Err(_) => Err(ApiError::unavailable(tr!("暂时无法连接网盘，连接后开始整理"))),
     }
 }
 
 /// Where the changes of one round of organizing a job go: made here at once; or, syncing through a
 /// drive, through it, and only while the job is still in the round, which change `run` started
-/// (docs/local.md#运行).
+/// (docs/local/drive.md#运行).
 enum Round {
     /// Begun without a drive, as syncing had been turned on `since` times: over once it is again,
     /// as the job is failed then.
@@ -382,7 +367,7 @@ async fn change(st: &AppState, owner: &str, job: AiJobId, round: &Round, make: S
             let tx = c.transaction()?;
             let actor = actor(&owner);
             let Some((ops, done)) = make(&tx, &actor, now)? else { return Ok(false) };
-            let recorded = mutate::record(&tx, &actor, MutationId(Uuid::now_v7()), &ops, &done, now)?;
+            let recorded = mutate::record(&tx, &actor, MutationId(Uuid::now_v7()), &ops, None, &done, now)?;
             tx.commit()?;
             hub.notify(&recorded.to);
             Ok(true)
@@ -413,6 +398,12 @@ async fn forget(st: &AppState, run: MutationId) {
     let _ = st.db.call(move |c| Ok(c.execute("DELETE FROM sync_runs WHERE run = ?1", [run])?)).await;
 }
 
+/// What `f` gives, and how long it took.
+async fn timed<T>(f: impl Future<Output = T>) -> (T, Duration) {
+    let began = Instant::now();
+    (f.await, began.elapsed())
+}
+
 /// How a job ended.
 #[derive(Debug)]
 enum Ended {
@@ -431,7 +422,7 @@ enum Shown {
 
 /// What a job's model answered: tasks, with the refs of the attachments each lists; or suggestions.
 enum Answer {
-    Tasks(Vec<PlanTask>, Vec<Vec<String>>, organize::Shown),
+    Tasks(organize::Organized, organize::Shown),
     Suggestions(Vec<Suggestion>),
 }
 
@@ -453,8 +444,16 @@ async fn organize(st: AppState, turn: Turn, job: AiJobId, config: Config, round:
                     let mut attached: Vec<&Attachment> = snap.attachments.iter().filter(|a| a.holder == Holder::Job(j.id)).collect();
                     // Ids are UUIDv7, made as the files were added.
                     attached.sort_by_key(|a| a.id);
-                    let (prompt, shown, pictures) = organize::prompt(&j, &board, notes, &attached, vision);
-                    (prompt, Shown::Organize(shown), pictures)
+                    let styles = snap.prefs.tag_styles.as_ref().map_or(&[][..], |s| s.get());
+                    let tags: Vec<&Tag> = tags::used(&snap.tasks, styles).into_iter().map(|(name, _)| name).collect();
+                    let kept = snap.prefs.ai_pictures.unwrap_or_default();
+                    let (prompt, shown, pictures) = organize::prompt(&j, &board, &tags, notes, &attached, vision, kept);
+                    // With no text, the pictures are what there is to organize; a model not shown one
+                    // has nothing (docs/ai.md#附件).
+                    if j.text.as_str().trim().is_empty() && pictures.is_empty() {
+                        return Ok(Some(Err(tr!("无原文，且模型无法识别图片"))));
+                    }
+                    Ok((prompt, Shown::Organize(shown), pictures))
                 }
                 JobKind::Tidy => {
                     // Cloned: the attachments are handed over with `snap`, which they would borrow.
@@ -463,36 +462,53 @@ async fn organize(st: AppState, turn: Turn, job: AiJobId, config: Config, round:
                     attached.sort_by_key(|a| a.id);
                     let refs: Vec<&Attachment> = attached.iter().collect();
                     let (prompt, shown, pictures) = tidy::prompt(&j, snap, &owner, notes, &refs, vision);
-                    (prompt, Shown::Tidy(Box::new(shown)), pictures)
+                    Ok((prompt, Shown::Tidy(Box::new(shown)), pictures))
                 }
             }))
         })
         .await;
-    let (mut status, outcome) = match read {
+    let (mut status, outcome, call) = match read {
         Ok(None) => return,
-        Ok(Some((mut prompt, shown, pictures))) => {
-            let (api, files) = (st.ai.api.clone(), st.files.clone());
-            let answer = tokio::task::spawn_blocking(move || {
-                prompt.pictures = pictures.into_iter().map(|p| p.read(&files)).collect::<std::io::Result<_>>().map_err(|e| {
+        Ok(Some(Err(message))) => (None, Err(message), None),
+        Ok(Some(Ok((mut prompt, shown, pictures)))) => {
+            let (files, model) = (st.files.clone(), config.model.clone());
+            let at = st.clock.now();
+            let read = crate::spawn_blocking(move || pictures.into_iter().map(|p| p.read(&files)).collect::<std::io::Result<_>>())
+                .await
+                .expect("reading pictures panicked");
+            let asked = match read {
+                Ok(pictures) => {
+                    prompt.pictures = pictures;
+                    Ok(timed(st.ai.api.chat(config, prompt, true, TIMEOUT)).await)
+                }
+                Err(e) => {
                     tracing::error!(job = %job, error = %e, "reading a picture for the model");
-                    Failure { status: None, message: "读取附件里的图片失败".into() }
-                })?;
-                api.chat(&config, &prompt, true, TIMEOUT)
-            })
-            .await
-            .expect("chat task panicked");
-            match answer {
-                Ok(text) => (
-                    None,
-                    match shown {
-                        Shown::Organize(shown) => organize::parse(&text, &shown).map(|(tasks, listed)| Answer::Tasks(tasks, listed, shown)),
-                        Shown::Tidy(shown) => tidy::parse(&text, &shown).map(Answer::Suggestions),
-                    },
-                ),
-                Err(f) => (f.status, Err(f.message)),
+                    Err(tr!("读取附件中的图片失败"))
+                }
+            };
+            match asked {
+                Ok((answer, took)) => {
+                    let kind = match shown {
+                        Shown::Organize(_) => usage::Kind::Organize,
+                        Shown::Tidy(_) => usage::Kind::Tidy,
+                    };
+                    let (spent, status, error) = match &answer {
+                        Ok(r) => (r.spent, None, None),
+                        Err(f) => (f.spent, f.status, Some(f.message.clone())),
+                    };
+                    let outcome = match (answer, shown) {
+                        (Err(f), _) => Err(f.message),
+                        (Ok(r), Shown::Organize(shown)) => {
+                            organize::parse(&r.text, &shown).map(|organized| Answer::Tasks(organized, shown))
+                        }
+                        (Ok(r), Shown::Tidy(shown)) => tidy::parse(&r.text, &shown).map(Answer::Suggestions),
+                    };
+                    (status, outcome, Some(usage::Call { at, kind, model, spent, took, error }))
+                }
+                Err(message) => (None, Err(message), None),
             }
         }
-        Err(e) => (None, Err(e.describe())),
+        Err(e) => (None, Err(e.describe()), None),
     };
     if outcome.is_ok() {
         status = Some(200);
@@ -501,11 +517,26 @@ async fn organize(st: AppState, turn: Turn, job: AiJobId, config: Config, round:
     if let (Ok(_), Round::Synced { run, .. }) = (&ended, &round) {
         forget(&st, *run).await;
     }
+    if let Some(mut call) = call {
+        // Answered, the job failed for the answer: unreadable, or not to be added, its plan making a cycle
+        // say. Not with the job's reason, which may name the tasks in it.
+        if call.error.is_none() && matches!(ended, Ok(Ended::Failed)) {
+            call.error = Some(unusable());
+        }
+        // A failure to keep it is logged as it is made: the job has ended.
+        let (owner, now) = (turn.owner.clone(), st.clock.now());
+        let _ = st.db.call(move |c| Ok(usage::record(c, &owner, &call, now)?)).await;
+    }
     tracing::info!(job = %job, ended = ?ended.ok(), status, ms = began.elapsed().as_millis(), "ai job");
 }
 
-/// Ends a job being organized in `round`: its tasks added and the job deleted, in one change; a
-/// tidying ready, with its suggestions; or the job failed.
+/// Why a call is said to have failed when the model's answer could not be used (docs/ai.md#用量).
+fn unusable() -> String {
+    tr!("模型的回复不符合要求")
+}
+
+/// Ends a job being organized in `round`: its tasks added and the job deleted, in one change, or left
+/// with what it asks of tasks there are; a tidying ready, with its suggestions; or the job failed.
 async fn finish(st: &AppState, owner: &str, job: AiJobId, outcome: Result<Answer, String>, round: &Round) -> Result<Ended, ApiError> {
     let failure = match outcome {
         Err(message) => message,
@@ -516,8 +547,8 @@ async fn finish(st: &AppState, owner: &str, job: AiJobId, outcome: Result<Answer
             });
             return Ok(if change(st, owner, job, round, ready).await? { Ended::Done } else { Ended::Dropped });
         }
-        Ok(Answer::Tasks(tasks, listed, shown)) => {
-            let add: StepFn = Box::new(move |c, actor, now| added(c, actor, job, &tasks, &listed, &shown, now));
+        Ok(Answer::Tasks(organized, shown)) => {
+            let add: StepFn = Box::new(move |c, actor, now| added(c, actor, job, &organized, &shown, now));
             match change(st, owner, job, round, add).await {
                 Ok(added) => return Ok(if added { Ended::Done } else { Ended::Dropped }),
                 Err(e) if e.code() == "internal" => return Err(e),
@@ -530,313 +561,61 @@ async fn finish(st: &AppState, owner: &str, job: AiJobId, outcome: Result<Answer
     Ok(if failed { Ended::Failed } else { Ended::Dropped })
 }
 
+/// What job `job`'s text asks of tasks there are, left to it: organizing only adds tasks.
+fn to_tidy() -> String {
+    tr!("此处只能新建事项，修改已有事项请用 AI 整理事项")
+}
+
 /// The tasks job `job`'s model answered added, the job's attachments put under them, and the job
-/// deleted; nothing when it is gone or no longer being organized.
+/// deleted; or, when the answer left what the text asks of tasks there are, the job failed with that as
+/// its text, for tidying the folder. Nothing when it is gone or no longer being organized.
 fn added(
     c: &Connection,
     actor: &Actor,
     job: AiJobId,
-    tasks: &[PlanTask],
-    listed: &[Vec<String>],
+    answer: &organize::Organized,
     shown: &organize::Shown,
     now: i64,
 ) -> Result<Option<(Vec<Op>, Done)>, ApiError> {
     let owner = actor.user;
     let Some(j) = store::load_job(c, owner, job)?.filter(|j| j.state == JobState::Running) else { return Ok(None) };
     let snap = store::snapshot(c, owner)?;
-    let board = Board::new(&snap, Now::utc(now), owner);
-    let mut ops = tools::plan_into(&board, j.folder_id, tasks.to_vec(), &shown.tasks)?;
-    // The job's attachments go to the tasks they were put under, in the same change; one added since
-    // the model was asked, to the first.
-    let made: Vec<TaskId> = ops
-        .iter()
-        .filter_map(|op| match op {
-            Op::TaskCreate { id, .. } => Some(*id),
-            _ => None,
-        })
-        .collect();
-    let under = organize::place(shown.attachments.len(), listed);
-    for a in snap.attachments.iter().filter(|a| a.holder == Holder::Job(job)) {
-        let task = made[shown.attachments.iter().position(|&s| s == a.id).map_or(0, |i| under[i])];
-        ops.push(Op::AttachmentUpdate { id: a.id, name: None, task_id: Some(task) });
+    let local = asked(&j);
+    let mut ops = Vec::new();
+    if !answer.tasks.is_empty() {
+        let board = Board::new(&snap, local.clone(), owner);
+        let plan = organize::plan(&board, j.folder_id, &answer.tasks, shown, j.created_at, j.reminders.as_ref())?;
+        let holders: Vec<Op> = snap
+            .attachments
+            .iter()
+            .filter(|a| a.holder == Holder::Job(job))
+            .map(|a| match plan.holder(a.id, shown) {
+                Some(task) => Op::AttachmentUpdate { id: a.id, name: None, task_id: Some(task) },
+                None => Op::AttachmentDelete { id: a.id },
+            })
+            .collect();
+        ops = plan.ops;
+        ops.extend(holders);
     }
-    ops.push(Op::AiJobDelete { id: job });
-    let done = mutate::run(c, actor, &ops, now)?;
+    if answer.edits.is_empty() {
+        ops.push(Op::AiJobDelete { id: job, if_updated_at: None });
+        let done = mutate::run(c, actor, &ops, now, &local)?;
+        return Ok(Some((ops, done)));
+    }
+    let text =
+        JobText::try_from(answer.edits.join("\n")).map_err(|e| ApiError::invalid(tr!("模型摘出的待修改部分：{{e}}", e = e), None))?;
+    let left = AiJob { text, state: JobState::Failed, error: Some(to_tidy()), to_tidy: true, updated_at: now, ..j.clone() };
+    let done = mutate::run_then(c, actor, &ops, (j, left), now, &local)?;
     Ok(Some((ops, done)))
 }
 
+/// The day and time job `j` was asked on its device, as its `local_time` has them first,
+/// `2026-11-04 16:30 星期三`; UTC's when it was made when it doesn't.
+pub(super) fn asked(j: &AiJob) -> Now {
+    local_now(&j.local_time, j.created_at)
+}
+
 // The API.
-
-#[derive(Serialize, TS)]
-#[ts(export, rename = "AiProviders")]
-pub struct Providers {
-    providers: &'static [Provider],
-    /// Whether settings can be kept on the server.
-    sync: bool,
-}
-
-pub async fn providers(State(st): State<AppState>, _auth: Auth) -> Json<Providers> {
-    Json(Providers { providers: PROVIDERS, sync: st.ai.secret.is_some() })
-}
-
-/// Settings to keep on the server or to try out; without a key, with the one kept.
-#[derive(Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-#[ts(export, rename = "AiSettingsInput")]
-pub struct SettingsInput {
-    provider: String,
-    base_url: String,
-    model: String,
-    thinking: Thinking,
-    /// As in `Config`.
-    #[serde(default)]
-    vision: bool,
-    #[ts(optional)]
-    api_key: Option<String>,
-}
-
-/// Settings kept on the server, as shown: the key by its last characters.
-#[derive(Serialize, TS)]
-#[ts(export, rename = "AiSettings")]
-pub struct SettingsView {
-    provider: String,
-    base_url: String,
-    model: String,
-    thinking: Thinking,
-    vision: bool,
-    /// The key's last 4 characters; `null` when the server cannot open it, and it has to be given again.
-    key_end: Option<String>,
-}
-
-fn view(k: &Kept, key: Option<&str>) -> SettingsView {
-    SettingsView {
-        provider: k.provider.clone(),
-        base_url: k.base_url.clone(),
-        model: k.model.clone(),
-        thinking: k.thinking,
-        vision: k.vision,
-        key_end: key.map(|k| k.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect()),
-    }
-}
-
-fn checked(c: Config) -> Result<Config, ApiError> {
-    c.check().map_err(|m| ApiError::invalid(m, None))?;
-    Ok(c)
-}
-
-/// The key `given`, or the one kept on the server when none is.
-async fn key(st: &AppState, owner: String, given: Option<String>) -> Result<String, ApiError> {
-    if let Some(key) = given {
-        return Ok(key);
-    }
-    let ai = st.ai.clone();
-    st.db
-        .call(move |c| {
-            let k = kept(c, &owner)?.ok_or_else(|| ApiError::invalid("请填写 API 密钥", Some("api_key".into())))?;
-            k.key(ai.secret.as_ref(), &owner).ok_or_else(|| ApiError::conflict(UNOPENED))
-        })
-        .await
-}
-
-/// The config `input` gives, with the key kept on the server when it gives none.
-async fn resolve(st: &AppState, owner: String, input: SettingsInput) -> Result<Config, ApiError> {
-    let api_key = key(st, owner, input.api_key).await?;
-    checked(Config {
-        provider: input.provider,
-        base_url: input.base_url,
-        model: input.model,
-        thinking: input.thinking,
-        vision: input.vision,
-        api_key,
-    })
-}
-
-pub async fn get_settings(State(st): State<AppState>, auth: Auth) -> Result<Json<Option<SettingsView>>, ApiError> {
-    auth.require_device()?;
-    let ai = st.ai.clone();
-    st.db
-        .call(move |c| {
-            let owner = auth.user_id;
-            Ok(kept(c, &owner)?.map(|k| view(&k, k.key(ai.secret.as_ref(), &owner).as_deref())))
-        })
-        .await
-        .map(Json)
-}
-
-pub async fn put_settings(
-    State(st): State<AppState>,
-    auth: Auth,
-    Json(input): Json<SettingsInput>,
-) -> Result<Json<SettingsView>, ApiError> {
-    auth.require_device()?;
-    if st.ai.secret.is_none() {
-        return Err(ApiError::conflict("服务器没有设置 NEXTTODO_SECRET_KEY，AI 整理的配置只能保存在本机"));
-    }
-    let config = resolve(&st, auth.user_id.clone(), input).await?;
-    let (ai, hub, now) = (st.ai.clone(), st.hub.clone(), st.clock.now());
-    st.db
-        .call(move |c| {
-            let owner = auth.user_id;
-            let sealed = ai.secret.as_ref().expect("checked above").seal(&owner, &config.api_key);
-            c.execute(
-                "INSERT INTO ai_settings (user_id, provider, base_url, model, thinking, vision, api_key, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT (user_id) DO UPDATE SET provider = ?2, base_url = ?3, model = ?4, thinking = ?5, vision = ?6, api_key = ?7, updated_at = ?8",
-                params![owner, config.provider, config.base_url, config.model, config.thinking, config.vision, sealed, now],
-            )?;
-            // The queue hears of it too, and starts the jobs that were waiting for settings.
-            hub.changed(&owner);
-            let k = Kept {
-                provider: config.provider,
-                base_url: config.base_url,
-                model: config.model,
-                thinking: config.thinking,
-                vision: config.vision,
-                api_key: sealed,
-            };
-            Ok(view(&k, Some(&config.api_key)))
-        })
-        .await
-        .map(Json)
-}
-
-/// Of the user's `notes`, those from the root to `folder`, outermost first, as the model is given them.
-pub fn notes_along(board: &Board, notes: &HashMap<Option<FolderId>, NoteText>, folder: Option<FolderId>) -> Vec<Value> {
-    let mut along = vec![folder];
-    while let Some(Some(f)) = along.last() {
-        along.push(board.folder(*f).and_then(|f| f.parent_id));
-    }
-    along.iter().rev().filter_map(|&f| notes.get(&f).map(|text| json!({ "folder": board.path(f), "text": text }))).collect()
-}
-
-/// A note for AI organizing (docs/ai.md#说明): the root's, with no folder, is for every folder.
-#[derive(Serialize, Deserialize, TS)]
-#[ts(export, rename = "AiNote")]
-pub struct Note {
-    folder_id: Option<FolderId>,
-    text: NoteText,
-}
-
-/// The user's notes, of the folders they see.
-pub async fn get_notes(State(st): State<AppState>, auth: Auth) -> Result<Json<Vec<Note>>, ApiError> {
-    auth.require_device()?;
-    st.db
-        .call(move |c| {
-            let seen: HashSet<FolderId> = store::snapshot(c, &auth.user_id)?.folders.iter().map(|f| f.id).collect();
-            let notes = store::ai_notes(c, &auth.user_id)?;
-            Ok(notes
-                .into_iter()
-                .filter(|(f, _)| f.is_none_or(|f| seen.contains(&f)))
-                .map(|(folder_id, text)| Note { folder_id, text })
-                .collect())
-        })
-        .await
-        .map(Json)
-}
-
-/// Puts a note in place of the user's for its folder; an empty one clears it.
-pub async fn put_note(State(st): State<AppState>, auth: Auth, Json(note): Json<Note>) -> Result<StatusCode, ApiError> {
-    auth.require_device()?;
-    let _direct = match st.drive.route().await {
-        Route::Drive(d) => {
-            d.note(auth.into(), note.folder_id, note.text, Some(tokio::time::Instant::now() + drive::WAIT)).await?;
-            return Ok(StatusCode::NO_CONTENT);
-        }
-        Route::Direct(held) => held,
-    };
-    let now = st.clock.now();
-    st.db
-        .call(move |c| {
-            set_note(c, &auth.user_id, note.folder_id, &note.text, now)?;
-            Ok(StatusCode::NO_CONTENT)
-        })
-        .await
-}
-
-/// Puts `text` in place of `user`'s note for `folder`, which they have to see.
-pub(crate) fn set_note(c: &Connection, user: &str, folder: Option<FolderId>, text: &NoteText, now: i64) -> Result<(), ApiError> {
-    if let Some(f) = folder
-        && !store::snapshot(c, user)?.folders.iter().any(|seen| seen.id == f)
-    {
-        return Err(ApiError::not_found("文件夹不存在"));
-    }
-    Ok(store::set_ai_note(c, user, folder, text, now)?)
-}
-
-pub async fn delete_settings(State(st): State<AppState>, auth: Auth) -> Result<StatusCode, ApiError> {
-    auth.require_device()?;
-    st.db
-        .call(move |c| {
-            c.execute("DELETE FROM ai_settings WHERE user_id = ?1", [auth.user_id])?;
-            Ok(StatusCode::NO_CONTENT)
-        })
-        .await
-}
-
-#[derive(Serialize, TS)]
-#[ts(export, rename = "AiTestResult")]
-pub struct TestResult {
-    ok: bool,
-    message: String,
-    /// Whether the model sees pictures; `null` when the API could not be reached.
-    vision: Option<bool>,
-}
-
-/// Sends a minimal chat with the settings given, as a job would; then, once that reaches the model,
-/// one with a picture.
-pub async fn test(State(st): State<AppState>, auth: Auth, Json(input): Json<SettingsInput>) -> Result<Json<TestResult>, ApiError> {
-    auth.require_device()?;
-    let config = resolve(&st, auth.user_id, input).await?;
-    let api = st.ai.api.clone();
-    let (answer, secs, vision) = tokio::task::spawn_blocking(move || {
-        let began = Instant::now();
-        let answer = api.chat(&config, &organize::test_prompt(), true, TEST_TIMEOUT);
-        let secs = began.elapsed().as_secs_f32();
-        // Many APIs answer a picture they cannot take with an error: the model does not see pictures.
-        let vision =
-            answer.is_ok().then(|| api.chat(&config, &organize::vision_prompt(), true, TEST_TIMEOUT).is_ok_and(|a| organize::sees_red(&a)));
-        (answer, secs, vision)
-    })
-    .await
-    .expect("chat task panicked");
-    Ok(Json(match answer {
-        Ok(text) if serde_json::from_str::<serde_json::Value>(organize::unwrap(&text)).is_ok() => {
-            TestResult { ok: true, message: format!("连接成功，用时 {secs:.1} 秒"), vision }
-        }
-        Ok(_) => TestResult {
-            ok: false, message: "连接成功，但模型没有按要求只输出 JSON，整理时可能失败".into(), vision
-        },
-        Err(f) => TestResult { ok: false, message: f.message, vision },
-    }))
-}
-
-#[derive(Serialize, TS)]
-#[ts(export, rename = "AiModels")]
-pub struct Models {
-    models: Vec<String>,
-}
-
-/// Where to list the models from; without a key, with the one kept. No model: the list is often
-/// what one is picked from.
-#[derive(Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-#[ts(export, rename = "AiModelsInput")]
-pub struct ModelsInput {
-    base_url: String,
-    #[ts(optional)]
-    api_key: Option<String>,
-}
-
-pub async fn models(State(st): State<AppState>, auth: Auth, Json(input): Json<ModelsInput>) -> Result<Json<Models>, ApiError> {
-    auth.require_device()?;
-    let api_key = key(&st, auth.user_id, input.api_key).await?;
-    Endpoint { base_url: &input.base_url, api_key: &api_key }.check().map_err(|m| ApiError::invalid(m, None))?;
-    let api = st.ai.api.clone();
-    let listed = tokio::task::spawn_blocking(move || api.models(Endpoint { base_url: &input.base_url, api_key: &api_key }))
-        .await
-        .expect("models task panicked");
-    listed.map(|models| Json(Models { models })).map_err(|f| ApiError::upstream(f.message))
-}
 
 /// A device keeping its settings to itself hands them over for one job, which starts at once. They
 /// stay in memory only for as long as it takes.
@@ -847,10 +626,15 @@ pub async fn run(
     Json(config): Json<Config>,
 ) -> Result<StatusCode, ApiError> {
     auth.require_device()?;
-    let id = Uuid::parse_str(&id).ok().and_then(|u| AiJobId::try_from(u).ok()).ok_or_else(|| ApiError::not_found("AI 整理请求不存在"))?;
+    let id =
+        Uuid::parse_str(&id).ok().and_then(|u| AiJobId::try_from(u).ok()).ok_or_else(|| ApiError::not_found(tr!("AI 整理请求不存在")))?;
     let config = checked(config)?;
-    let turn = st.ai.claim(&auth.user_id).ok_or_else(|| ApiError::conflict("正在整理另一条请求，请稍后重试"))?;
-    if start(&st, turn, id, config).await? { Ok(StatusCode::ACCEPTED) } else { Err(ApiError::conflict("这条请求不在等待整理")) }
+    let turn = st.ai.claim(&auth.user_id).ok_or_else(|| ApiError::conflict(tr!("正在整理另一条请求，请稍后重试")))?;
+    if start(&st, turn, id, config).await? {
+        Ok(StatusCode::ACCEPTED)
+    } else {
+        Err(ApiError::conflict(tr!("这条请求不在等待整理")))
+    }
 }
 
 // The chat.
@@ -943,10 +727,10 @@ pub async fn clear_chat(State(st): State<AppState>, auth: Auth, Query(q): Query<
             let ids = chat::job_ids(c, &owner, chat.id.clone())?;
             let mut to = Vec::new();
             if !ids.is_empty() {
-                let ops: Vec<Op> = ids.into_iter().map(|id| Op::AiJobDelete { id }).collect();
+                let ops: Vec<Op> = ids.into_iter().map(|id| Op::AiJobDelete { id, if_updated_at: None }).collect();
                 let actor = actor(&owner);
-                let ran = mutate::run(c, &actor, &ops, now)?;
-                let recorded = mutate::record(c, &actor, MutationId(Uuid::now_v7()), &ops, &ran, now)?;
+                let ran = mutate::run(c, &actor, &ops, now, &Now::utc(now))?;
+                let recorded = mutate::record(c, &actor, MutationId(Uuid::now_v7()), &ops, None, &ran, now)?;
                 to = recorded.to;
             }
             chat::delete(c, &owner, chat.id)?;
@@ -986,6 +770,14 @@ fn event(value: Value) -> String {
     format!("data: {value}\n\n")
 }
 
+/// The day and time `local_time` has first, as a job's asks: UTC's `created_at` when it doesn't.
+fn local_now(local_time: &LocalTime, created_at: i64) -> Now {
+    let mut parts = local_time.as_str().split_whitespace();
+    let today = parts.next().and_then(|d| Date::try_from(d.to_owned()).ok());
+    let time = parts.next().and_then(|t| Time::try_from(t.to_owned()).ok());
+    today.map_or_else(|| Now::utc(created_at), |today| Now { today, time })
+}
+
 /// Says `text` in the conversation of `folder`, and answers with the model's reply as it is
 /// written: server-sent events with `{"delta": "…"}` each, then `{"done": true, "message_id": "…"}`
 /// with `job_id` when the turn changes things, or `{"error": "…"}`. The conversation is kept on the
@@ -999,7 +791,7 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
             let Some(k) = st.db.call(move |c| Ok(kept(c, &owner)?)).await? else {
                 return Err(ApiError::conflict("还没有配置 AI 整理用的模型"));
             };
-            let key = k.key(ai.secret.as_ref(), &auth.user_id).ok_or_else(|| ApiError::conflict(UNOPENED))?;
+            let key = k.key(ai.secret.as_ref(), &auth.user_id).ok_or_else(|| ApiError::conflict(unopened()))?;
             k.config(key)
         }
     };
@@ -1015,7 +807,7 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
         .call(move |c| {
             // Each attachment's file has to be the user's, with the type and size they said.
             for a in &attachments {
-                let file = store::load_file(c, a.id)?.ok_or_else(ApiError::file_missing)?;
+                let file = store::load_file(c, a.id.first_file())?.ok_or_else(ApiError::file_missing)?;
                 if file.owner != owner {
                     return Err(ApiError::file_missing());
                 }
@@ -1063,7 +855,7 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
         let (api, st, owner, tx, chat, mut prompt, pictures, turn_attachments) =
             (st.ai.api.clone(), st.clone(), auth.user_id, tx, chat, prompt, pictures, turn_attachments);
         let chat_id = chat.id.clone();
-        tokio::spawn(async move {
+        crate::spawn(async move {
             let began = Instant::now();
             // The conversation is known before the answer: a client that started it can keep it,
             // even when the model fails before its `done`.
@@ -1078,22 +870,26 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
                     return;
                 }
             };
-            let push = tx.clone();
-            let answer = tokio::task::spawn_blocking(move || {
+            // The answer streams through `pieces`, read as it is written, for the page to show it.
+            let (pieces, mut read) = tokio::sync::mpsc::unbounded_channel::<String>();
+            let call = api.chat_stream(config, prompt, false, TIMEOUT, pieces);
+            let shown = async {
                 let mut hidden = chat::Hidden::default();
-                let answer = api.chat_stream(&config, &prompt, false, TIMEOUT, &mut |piece| {
-                    let out = hidden.push(piece);
-                    out.is_empty() || push.blocking_send(event(json!({ "delta": out }))).is_ok()
-                });
-                (answer, hidden)
-            })
-            .await;
-            let (last, ok) = match answer {
-                Ok((Ok(_), mut hidden)) => {
-                    let tail = hidden.finish();
-                    if !tail.is_empty() {
-                        let _ = tx.send(event(json!({ "delta": tail }))).await;
+                while let Some(piece) = read.recv().await {
+                    let out = hidden.push(&piece);
+                    if !out.is_empty() && tx.send(event(json!({ "delta": out }))).await.is_err() {
+                        break;
                     }
+                }
+                let tail = hidden.finish();
+                if !tail.is_empty() {
+                    let _ = tx.send(event(json!({ "delta": tail }))).await;
+                }
+                hidden
+            };
+            let (answer, hidden) = tokio::join!(call, shown);
+            let (last, ok) = match answer {
+                Ok(_) => {
                     let text = hidden.shown().to_owned();
                     let ask = hidden.ask();
                     let changes = hidden.changes() && ask.is_none();
@@ -1106,6 +902,7 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
                             let job = if changes {
                                 let messages = chat::load(c, &owner, chat.id.clone())?;
                                 let id = AiJobId(Uuid::now_v7());
+                                let local = local_now(&local_time, now);
                                 let mut ops = vec![Op::AiJobCreate {
                                     id,
                                     kind: Some(JobKind::Tidy),
@@ -1113,6 +910,10 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
                                     local_time,
                                     folder_id: chat.folder_id,
                                     chat: Some(true),
+                                    reminders: None,
+                                    day: None,
+                                    time: None,
+                                    apply: false,
                                 }];
                                 // This turn's files go with the tidying it creates, so the model
                                 // sees the pictures again when it turns them into suggestions.
@@ -1127,8 +928,8 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
                                     });
                                 }
                                 let actor = actor(&owner);
-                                let ran = mutate::run(c, &actor, &ops, now)?;
-                                let recorded = mutate::record(c, &actor, MutationId(Uuid::now_v7()), &ops, &ran, now)?;
+                                let ran = mutate::run(c, &actor, &ops, now, &local)?;
+                                let recorded = mutate::record(c, &actor, MutationId(Uuid::now_v7()), &ops, None, &ran, now)?;
                                 Some((id, recorded.to))
                             } else {
                                 None
@@ -1154,11 +955,7 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
                         Err(e) => (json!({ "error": e.describe() }), false),
                     }
                 }
-                Ok((Err(f), _)) => (json!({ "error": f.message }), false),
-                Err(e) => {
-                    tracing::error!(error = %e, "chat task panicked");
-                    (json!({ "error": "服务器错误，请稍后重试" }), false)
-                }
+                Err(f) => (json!({ "error": f.message }), false),
             };
             tracing::info!(ms = began.elapsed().as_millis(), ok, "ai chat");
             let _ = tx.send(event(last)).await;

@@ -9,7 +9,7 @@ import type { Pending } from "./sync/store";
 vi.stubGlobal("__TAURI_INTERNALS__", { metadata: { currentWindow: { label: "main" } } });
 // Where Capacitor's Preferences find `localStorage`, which the app keeps its token in.
 vi.stubGlobal("window", globalThis);
-vi.stubGlobal("document", { visibilityState: "visible", addEventListener() {}, removeEventListener() {} });
+vi.stubGlobal("document", { documentElement: {}, visibilityState: "visible", addEventListener() {}, removeEventListener() {} });
 vi.stubGlobal("addEventListener", () => {});
 vi.stubGlobal("removeEventListener", () => {});
 vi.stubGlobal(
@@ -31,6 +31,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (command === "start_local") return { url: "http://127.0.0.1:1", token: "nt_test", user: app.user, epoch: app.epoch };
     if (command === "local_mode") return app.mode;
     if (command === "prepare_restore") return true;
+    if (command === "widgets") return { labels: [] };
   },
 }));
 
@@ -39,8 +40,8 @@ vi.mock("@tauri-apps/plugin-http", () => ({
     const path = url.replace(/^.*\/api\/v1/, "");
     const body =
       path === "/me"
-        ? { id: app.user, username: "local", display_name: "本机", is_admin: false }
-        : { user: app.user, seq: 0, folders: [], tasks: [], dependencies: [], attachments: [], ai_jobs: [], shares: [], people: [] };
+        ? { id: app.user, username: "local", display_name: "我", is_admin: false, local: true, email: null, qq: null }
+        : { user: app.user, seq: 0, folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [] };
     return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
   },
 }));
@@ -54,7 +55,7 @@ async function leftOver(u: string) {
   const { load, saver } = await import("./sync/persist");
   const { Store } = await import("./sync/store");
   const { keepDraft } = await import("./sync/drafts");
-  await load({ id: u, username: "local", display_name: "本机", is_admin: false }, "earlier");
+  await load({ id: u, username: "local", display_name: "我", is_admin: false, local: true, email: null, qq: null }, "earlier");
   const pending: Pending = { mutation: { id: "019a4b2c-0000-7000-8000-000000000100", ops: [] }, at: 1 };
   await saver(u, "earlier", (e) => {
     throw e;
@@ -118,7 +119,7 @@ test("a restore that did not commit leaves the session open; one that did restar
   const session = await load();
   const local = await import("./local");
   const { syncToken } = await import("./api/http");
-  await expect(local.restore(async () => true, session)).rejects.toBe("磁盘已满");
+  await expect(local.restore(async () => true, session)).rejects.toThrow("磁盘已满");
   expect([syncToken(), app.invoked.includes("restart")]).toEqual(["nt_test", false]);
   app.failing = "";
   await local.restore(async () => true, session);

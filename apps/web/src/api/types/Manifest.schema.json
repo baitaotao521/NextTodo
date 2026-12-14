@@ -1,0 +1,360 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "description": "A plugin's `plugin.json`.",
+  "type": "object",
+  "properties": {
+    "api": {
+      "$ref": "#/$defs/ApiVersion"
+    },
+    "author": {
+      "$ref": "#/$defs/Author"
+    },
+    "background": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PackagePath"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Category"
+      },
+      "uniqueItems": true
+    },
+    "description": {
+      "$ref": "#/$defs/Localized"
+    },
+    "homepage": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "icon": {
+      "$ref": "#/$defs/PackagePath"
+    },
+    "license": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "menus": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Menu"
+      }
+    },
+    "name": {
+      "$ref": "#/$defs/Localized"
+    },
+    "network": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Site"
+      }
+    },
+    "network_reason": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Localized"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "one_device": {
+      "type": "boolean"
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Page"
+      }
+    },
+    "panels": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Panel"
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Permission"
+      },
+      "uniqueItems": true
+    },
+    "screens": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeviceKind"
+      },
+      "uniqueItems": true
+    },
+    "screenshots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PackagePath"
+      }
+    },
+    "settings": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PackagePath"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "themes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PluginTheme"
+      }
+    },
+    "version": {
+      "$ref": "#/$defs/PluginVersion"
+    },
+    "views": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Page"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "description",
+    "author",
+    "version",
+    "api",
+    "categories",
+    "icon",
+    "screens"
+  ],
+  "$defs": {
+    "ApiVersion": {
+      "type": "string",
+      "format": "ApiVersion"
+    },
+    "Author": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Category": {
+      "description": "What a plugin is for, as the community list sorts them.",
+      "type": "string",
+      "enum": [
+        "view",
+        "focus",
+        "habit",
+        "stats",
+        "reminder",
+        "integration",
+        "theme",
+        "tool"
+      ]
+    },
+    "DeviceKind": {
+      "description": "What a device is to plugins, which say which they suit (docs/design/plugins.md#适配的设备): a phone\nor tablet, or a computer; a browser by the system it runs on.",
+      "type": "string",
+      "enum": [
+        "phone",
+        "computer"
+      ]
+    },
+    "Localized": {
+      "description": "What a plugin says in the languages NextTodo has, one at least: where it says nothing in one, the\nother.",
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string"
+        },
+        "zh": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Menu": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        },
+        "on": {
+          "$ref": "#/$defs/MenuOn"
+        },
+        "title": {
+          "$ref": "#/$defs/Localized"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "on",
+        "title",
+        "file"
+      ]
+    },
+    "MenuOn": {
+      "description": "What a menu item is in the menu of.",
+      "type": "string",
+      "enum": [
+        "task",
+        "folder"
+      ]
+    },
+    "PackagePath": {
+      "type": "string",
+      "format": "PackagePath"
+    },
+    "Page": {
+      "description": "A page of its own, or a view of a folder: listed with its title and icon.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "icon": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        },
+        "title": {
+          "$ref": "#/$defs/Localized"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "icon",
+        "file"
+      ]
+    },
+    "Panel": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/PanelAt"
+        },
+        "file": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "file"
+      ]
+    },
+    "PanelAt": {
+      "description": "Where a panel goes: under a task's description in its details, or above “接下来”.",
+      "type": "string",
+      "enum": [
+        "detail",
+        "next"
+      ]
+    },
+    "Permission": {
+      "description": "What a plugin may do beyond its own place (docs/design/plugins.md#权限).",
+      "type": "string",
+      "enum": [
+        "read",
+        "write",
+        "network",
+        "notify"
+      ]
+    },
+    "PlaceId": {
+      "type": "string",
+      "format": "PlaceId"
+    },
+    "PluginTheme": {
+      "description": "A theme: the values of the theme variables, in light and dark, over one of NextTodo's own.",
+      "type": "object",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/Theme"
+        },
+        "dark": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        },
+        "light": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "$ref": "#/$defs/Localized"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "base",
+        "light",
+        "dark"
+      ]
+    },
+    "PluginVersion": {
+      "type": "string",
+      "format": "PluginVersion"
+    },
+    "Site": {
+      "type": "string",
+      "format": "Site"
+    },
+    "Theme": {
+      "description": "The whole look of the apps, not only their colours (docs/ui/themes.md).",
+      "type": "string",
+      "enum": [
+        "default",
+        "plain",
+        "paper",
+        "glass"
+      ]
+    }
+  }
+}

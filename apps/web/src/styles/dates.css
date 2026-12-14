@@ -1,0 +1,300 @@
+/* The month of the due date panel. */
+.cal { margin-bottom: 14px; padding: 6px 8px 8px; overflow: hidden; }
+.cal-head { display: flex; align-items: center; gap: 4px; padding: 0 2px 4px 4px; }
+/* The month, opening the year's months, or the year, back to the days. */
+.cal-title { display: flex; align-items: center; gap: 2px; margin-right: auto; padding: 4px 6px; border-radius: 8px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cal-title svg { color: var(--on-surface-variant); }
+@media (hover: hover) { .cal-title:hover { background: var(--press); } }
+.cal-week, .cal-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-week span { min-height: 28px; display: grid; place-items: center; font-size: 12px; color: var(--outline); }
+.cal-days button { min-height: 46px; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; font-size: 15px; font-variant-numeric: tabular-nums; outline: none; }
+/* The day, and under it the lunar day (docs/design/repeat.md#农历). */
+.cal-days span { position: relative; width: 100%; max-width: 42px; min-height: 42px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; transition: background-color .15s, color .15s; }
+.cal-days small { font-size: 10px; color: var(--on-surface-variant); }
+.cal-days .out, .cal-days .out small, .cal-days [aria-pressed="true"] small, .cal-days :disabled small { color: inherit; }
+.cal-days .out { color: var(--outline); }
+/* The year's months in their place, as high as the days with the names of the week. */
+.cal-months { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(76px, auto)); }
+.cal-months button { display: grid; place-items: center; font-size: 15px; outline: none; }
+.cal-months span { width: 100%; max-width: 88px; min-height: 44px; border-radius: 12px; display: grid; place-items: center; transition: background-color .15s, color .15s; }
+:is(.cal-days, .cal-months) :disabled { color: var(--outline); opacity: .4; cursor: default; }
+:is(.cal-days, .cal-months) [aria-current="date"] { color: var(--primary); font-weight: 700; }
+/* A ring too: the colour alone is nothing in the black and white themes. The day picked is filled. */
+:is(.cal-days, .cal-months) [aria-current="date"]:not([aria-pressed="true"]) span { outline: 1.5px solid var(--primary); outline-offset: -1.5px; }
+:is(.cal-days, .cal-months) [aria-pressed="true"] span { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+:where([data-keys]) :is(.cal-days, .cal-months) :focus-visible span { box-shadow: 0 0 0 2px var(--primary); }
+:where([data-keys]) :is(.cal-days, .cal-months) [aria-pressed="true"]:focus-visible span { box-shadow: 0 0 0 2px var(--group-bg), 0 0 0 4px var(--primary); }
+@media (hover: hover) { :is(.cal-days, .cal-months) button:not([aria-pressed="true"], :disabled):hover span { background: var(--press); } }
+:is(.cal-days, .cal-months) button:not([aria-pressed="true"], :disabled):active span { background: var(--press); }
+
+/* The calendar page (docs/ui/calendar.md): a month or a week of days tinted by how much was done on each,
+   or a year of small ones. A column on desktops, its title row in one line above it. */
+.desk .cal-page:not(.time, .titles) { max-width: 680px; margin-inline: auto; }
+/* The month with titles and the time grid as wide as the quick add above them: its 28 in from the column's
+   edges, less the 12 the column scrolls in by. */
+.desk .cal-page:is(.time, .titles) { margin-inline: 16px; }
+/* Sideways is the page's own, to turn it; up and down scroll. */
+.cal-swipe { touch-action: pan-y pinch-zoom; }
+.cal-bar { display: flex; align-items: center; gap: 4px; min-height: 40px; margin: 14px 16px 6px; scroll-margin-top: 14px; }
+.cal-tools { display: flex; align-items: center; gap: 4px; }
+/* As high and as wide with “今天” as without it: kept in its place, nothing beside it moves. */
+.cal-tools > .go-today:disabled { visibility: hidden; }
+/* Over the time grid and the window's month with titles, the month and its arrows stay on top too, the
+   days of the week under them; a day the arrow keys move to, below them. Not in a widget, whose own
+   colours are behind it. */
+.cal-page:is(.time, .titles:not(.fill)) { --bar: calc(40px * var(--text-scale) + 20px); }
+.cal-page:is(.time, .titles:not(.fill)) .cal-bar { position: sticky; top: 0; z-index: 6; height: var(--bar); margin: 0; padding: 14px 16px 6px; background: var(--surface); }
+.cal-page.time .tg-head { top: var(--bar); }
+.cal-page.titles:not(.fill) .cal-week { position: sticky; top: var(--bar); z-index: 5; background: var(--surface); }
+.cal-page.titles:not(.fill) .cal-titled-day { scroll-margin-top: calc(var(--bar) + 28px); }
+/* In the page's title row the month is the title (docs/ui/calendar.md), and what stays on top while the
+   calendar scrolls stays at its top. */
+.cal-page.headed:is(.time, .titles) { --bar: 0px; }
+.head-bar { flex: 1 1 auto; min-width: 0; display: flex; }
+.head-bar .cal-bar { flex: 1; margin: 0; }
+.cal-bar > :first-child { flex: 1; margin: 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* As a title, below the other tabs' on a phone: at 32 “2026年12月” and the buttons beside it take two lines
+   360 wide. Its buttons go together on a line below it, on the right, where they don't fit beside it, as in
+   a narrow middle column or window or with a large system font. */
+:is(.cal-hero, .head-bar) .cal-bar { flex-wrap: wrap; justify-content: flex-end; height: auto; min-height: 40px; }
+:is(.cal-hero, .head-bar) .cal-bar > h1 { flex: 1 0 auto; font-size: 28px; font-weight: 700; line-height: 1.2; }
+/* As high as the other pages' titles, under the line of where they are. */
+.main-head .cal-bar { margin-top: 18px; }
+.cal-page .cal-week, .cal-grid { margin: 0 12px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-grid button { min-height: 56px; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; font-variant-numeric: tabular-nums; outline: none; }
+/* The whole cell takes a click; the day in it is a tile with room around it, so that tinted ones don't
+   run together. Outlines, as they draw over the tint. */
+.cal-grid button > span { position: relative; width: min(100% - 6px, 48px); min-height: 50px; display: flex; flex-direction: column; align-items: center; padding-top: 4px; border-radius: 12px; outline: 1px solid transparent; outline-offset: -1px; transition: outline-color .15s, outline-width .15s, outline-offset .15s; }
+.cal-num { font-size: 15px; line-height: 1.2; }
+.cal-grid .cal-num { line-height: 22px; }
+/* With the lunar calendar off most days have nothing under their number: the line stays, the days line up. */
+:is(.cal-grid, .cal-days, .cal-titled, .tg-day) small:empty::before { content: "\00a0"; }
+/* One line, however long another region's holidays are named (docs/design/repeat.md#其他地区). */
+:is(.cal-grid, .cal-days, .cal-titled, .tg-day) small { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-grid small { font-size: 10px; line-height: 1.3; color: var(--on-surface-variant); }
+/* As wide as the cell, past its tile where a computer's cells are wider. */
+.cal-grid button { container-type: inline-size; }
+.cal-grid small { max-width: calc(100cqi - 4px); }
+.cal-dots { display: flex; gap: 3px; height: 4px; margin-top: 4px; }
+.cal-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--primary); }
+.cal-dots i.overdue { background: var(--error); }
+/* Others' (docs/ui/sharing.md). */
+.cal-dots i.theirs { opacity: .5; }
+.cal-grid .out { color: var(--outline); }
+.cal-grid .out small { color: inherit; }
+/* Today's number in a disc of the primary colour, which the black and white themes show as well; every
+   day's number is as high, so that the days line up. */
+.cal-grid [aria-current="date"] .cal-num { width: calc(22px * var(--text-scale)); border-radius: 50%; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); font-weight: 700; }
+.cal-grid [aria-pressed="true"] > span { outline: 2px solid var(--primary); outline-offset: -2px; }
+:where([data-keys]) .cal-grid button:focus-visible > span { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (hover: hover) { .cal-grid button:not([aria-pressed="true"]):hover > span { outline-color: var(--outline-variant); } }
+/* How much was done, in four steps: a layer of colour under the day, more or less see-through (not
+   `color-mix()`, which Chromium 99 has not, docs/web.md#浏览器). Days go from half of primary-container to
+   all of it, then to it under more and more of the primary colour, stopping where the small lunar text is
+   still clear: the text keeps its colour on all four. */
+:is(.heat-1, .heat-2, .heat-3, .heat-4) { position: relative; isolation: isolate; }
+:is(.heat-1, .heat-2, .heat-3, .heat-4)::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--primary); }
+.cal-grid :is(.heat-1, .heat-2)::before { background: var(--primary-container); }
+.cal-grid .heat-1::before { opacity: .5; }
+.cal-grid :is(.heat-3, .heat-4) { background: var(--primary-container); }
+.cal-grid .heat-3::before { opacity: .12; }
+.cal-grid .heat-4::before { opacity: .24; }
+:root[data-scheme="dark"] .cal-grid .heat-3::before { opacity: .07; }
+:root[data-scheme="dark"] .cal-grid .heat-4::before { opacity: .14; }
+.cal-year { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 12px; margin: 10px 16px; }
+.desk .cal-year { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cal-mini h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.cal-mini > div { display: grid; grid-template-columns: repeat(7, 12px); gap: 2px; }
+.cal-mini > div > :first-child { grid-column-start: calc(var(--skip) + 1); }
+.cal-mini button { width: 12px; height: 12px; border-radius: 3px; outline: none; background: var(--surface-container); }
+/* Deeper, as days this small would hardly show the lighter steps apart from those with nothing done. */
+.cal-mini .heat-1::before { opacity: .3; }
+.cal-mini .heat-2::before { opacity: .5; }
+.cal-mini .heat-3::before { opacity: .7; }
+.cal-mini .heat-4::before { opacity: 1; }
+.cal-mini [aria-current="date"], :where([data-keys]) .cal-mini button:focus-visible { box-shadow: 0 0 0 1.5px var(--primary); }
+.cal-date { margin: 20px 32px 0; font-size: 16px; font-weight: 600; }
+.cal-lunar { margin-left: 8px; font-size: 14px; font-weight: 400; color: var(--on-surface-variant); }
+/* Festivals, solar terms, 休 and 班 (docs/ui/calendar.md). */
+:is(.cal-grid, .cal-days, .tg-day, .cal-titled) small.day-note, .cal-date .day-note { color: var(--primary); }
+/* A tag marked on the day (docs/design/tags.md#颜色和日历标记), in its colour, cut short where it doesn't
+   fit. */
+:is(.cal-grid, .tg-day, .cal-titled) small.day-note.fc { color: var(--fc-accent); }
+/* In a circle of its colour: the letter alone, coloured, is easily missed. Over the tile's corner, as a
+   badge: inside it, it would cover two figures in a narrow tile. */
+.day-mark { position: absolute; top: -3px; right: -3px; width: calc(13px * var(--text-scale)); height: calc(13px * var(--text-scale)); border-radius: 50%; display: grid; place-items: center; font-size: 9px; line-height: 1; font-weight: 700; font-style: normal; }
+/* A day with titles has no tile, and hides what goes over its edges. */
+.cal-titled .day-mark { top: 2px; right: 2px; }
+/* Beside the weekday, above the number: not in the corner of a column that may be wide, nor out of it. */
+.tg-day .day-mark { top: 3px; right: auto; left: min(50% + 10px, 100% - 14px); }
+.day-mark.off { background: var(--primary); color: var(--on-primary); }
+.day-mark.work { background: var(--warn); color: var(--on-warn); }
+.cal-days [aria-pressed="true"] .day-mark.off { background: var(--on-primary); color: var(--primary); }
+:is(.cal-grid .out, .cal-days .out, .cal-titled.out) .day-mark { opacity: .5; }
+.cal-holiday { margin-left: 8px; font-size: 14px; }
+.cal-holiday.off { color: var(--primary); }
+.cal-holiday.work { color: var(--warn); }
+.cal-grid .out small.day-note, .cal-days :is(.out, [aria-pressed="true"], :disabled) small.day-note { color: inherit; }
+/* The primary colour, small, is too faint on the two deepest tints. */
+.cal-grid :is(.heat-3, .heat-4) small.day-note { color: var(--on-primary-container); }
+/* The month with titles: a day a cell, edge to edge as the time grid, a line over each week. */
+.cal-page.titles .cal-week { margin: 0; }
+.cal-titles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-titled { position: relative; min-width: 0; height: calc(96px * var(--text-scale)); display: flex; flex-direction: column; gap: 2px; padding: 4px 2px 0; border-top: 1px solid var(--outline-variant); overflow: hidden; cursor: pointer; }
+.cal-titled.today::before { content: ""; position: absolute; inset: 0; background: var(--primary); opacity: .05; pointer-events: none; }
+.cal-titled.picked::after { content: ""; position: absolute; z-index: 2; inset: 1px; border-radius: 10px; box-shadow: inset 0 0 0 2px var(--primary); pointer-events: none; }
+/* What is written with the day under its number: a phone's cells, and a computer's beside both side
+   panes, are too narrow for “国庆节” beside “15”. */
+.cal-titled-day { display: flex; flex-direction: column; align-items: center; padding: 0 3px; min-width: 0; outline: none; font-variant-numeric: tabular-nums; }
+:where([data-keys]) .cal-titled-day:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); border-radius: 4px; }
+.cal-titled .cal-num { font-size: 13px; line-height: 18px; font-weight: 600; }
+.cal-titled small { font-size: 10px; line-height: 12px; color: var(--on-surface-variant); }
+.cal-titled.today .cal-num { min-width: 18px; padding: 0 4px; border-radius: 9px; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); font-weight: 700; }
+.cal-titled.out { color: var(--outline); }
+.cal-titled.out small { color: inherit; }
+.cal-titled .tg-label { flex: none; text-align: start; }
+/* A task across days (docs/ui/calendar.md): drawn in its first day over the next, which keep its lane
+   empty, the days letting it out sideways; above the days after it, as titles are above the tint of
+   today, the outline of the day picked over it. Where `clip` is unknown, the days keep it in, cut at
+   the first. */
+.cal-titled { overflow: visible clip; }
+.cal-titled .tg-span { z-index: 1; border-radius: 0; }
+.cal-titled .tg-span.from { border-top-left-radius: 5px; border-bottom-left-radius: 5px; }
+.cal-titled .tg-span.to { border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
+.cal-titled .tg-lane { flex: none; height: calc(18px * var(--text-scale)); }
+/* Lifted, what is under it is where it goes. */
+.cal-page .tg-span[data-lifted] { pointer-events: none; }
+/* The panel's and the desktop widgets', as Android's month widget: the weeks share the window's height,
+   what is written with a day beside its number, so that six weeks with a title each fit as they open. */
+/* Turned from anywhere on it, below a short list too, under the phone's title row; a month filling a wide
+   window takes its list below it. */
+.cal-page:not(.time, .stretch) { min-height: calc(100% - var(--hero, 0px)); display: flex; flex-direction: column; }
+.cal-page:not(.time, .stretch) .cal-swipe { flex: 1; }
+.cal-page.fill .cal-bar { margin-top: 4px; }
+.cal-page.fill .cal-week span { min-height: 22px; }
+.cal-page.fill .cal-swipe { display: flex; flex-direction: column; }
+.cal-page.fill .cal-titles { flex: 1; grid-auto-rows: minmax(calc(40px * var(--text-scale)), 1fr); }
+.cal-page:is(.fill, .stretch) .cal-titled { height: auto; }
+/* The weeks share the height of the page, the list of the day picked under it, out of sight. */
+.cal-page.stretch { height: 100%; }
+.cal-page.stretch .cal-swipe { min-height: 100%; display: flex; flex-direction: column; }
+.cal-page.stretch .cal-titles { flex: 1; grid-auto-rows: minmax(calc(96px * var(--text-scale)), 1fr); }
+.cal-page.fill .cal-titled-day { flex-direction: row; align-items: baseline; gap: 2px; }
+.cal-page.fill .cal-titled-day :is(.cal-num, .day-mark) { flex: none; }
+/* Beside 休 or 班 in the narrowest panel's days, with the largest text. */
+.cal-page.fill .cal-titled.today .cal-num { padding: 0; }
+.cal-page.fill .cal-titled-day .day-mark { position: static; margin-left: auto; }
+.cal-day .empty { margin-inline: 32px; }
+.occurrence .check { cursor: default; }
+
+/* The time grid (docs/ui/calendar.md): a week by the hour in half-hour cells, edge to edge on phones. The days
+   and the row of what is due on a day alone stay on top as the hours scroll. */
+/* The gutter in the text's digits, 32 and 40 px at its size: Android's system font enlarges text, not px
+   or rem, and would cut its 18:00. */
+.tg { --hour: 4rem; --gutter: 3.6ch; }
+.desk .tg { --gutter: 4.5ch; }
+.tg-head { position: sticky; top: 0; z-index: 5; background: var(--surface); }
+.tg-row { display: grid; grid-template-columns: var(--gutter) repeat(7, minmax(0, 1fr)); }
+.tg-day { position: relative; min-height: 52px; margin: 2px 1px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 10px; font-variant-numeric: tabular-nums; outline: none; transition: box-shadow .15s; }
+.tg-day small { font-size: 10px; line-height: 1.3; color: var(--on-surface-variant); }
+.tg-day[aria-current="date"] :is(small:first-child, .cal-num) { color: var(--primary); font-weight: 700; }
+.tg-day[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--primary); }
+@media (hover: hover) { .tg-day:not([aria-pressed="true"]):hover { box-shadow: inset 0 0 0 1px var(--outline-variant); } }
+:where([data-keys]) .tg-day:focus-visible { box-shadow: 0 0 0 2px var(--primary); }
+.tg-allday { max-height: 40vh; overflow-y: auto; padding: 2px 0 4px; border-bottom: 1px solid var(--outline-variant); }
+.tg-gutter { padding: 3px 4px 0 0; font-size: 10px; text-align: right; color: var(--on-surface-variant); }
+.tg-cell { min-width: 0; min-height: 20px; display: flex; flex-direction: column; gap: 2px; padding: 0 2px; cursor: pointer; }
+.tg-body { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr); padding-bottom: 12px; }
+.tg-hours { position: relative; height: calc(24 * var(--hour)); }
+.tg-hours span { position: absolute; right: 2px; transform: translateY(-50%); font-size: 10px; letter-spacing: -.2px; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
+.tg-hours .now { color: var(--primary); font-weight: 600; }
+.tg-cols { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); height: calc(24 * var(--hour)); }
+/* A faint line each hour. */
+.tg-cols::before { content: ""; position: absolute; inset: 0; background: linear-gradient(var(--outline-variant) 1px, transparent 1px) 0 0 / 100% var(--hour); opacity: .6; pointer-events: none; }
+.tg-col { position: relative; min-width: 0; cursor: pointer; }
+.tg-col.today::before { content: ""; position: absolute; inset: 0; background: var(--primary); opacity: .05; pointer-events: none; }
+/* Now, under the blocks, so that it doesn't strike out a title: across the week, and bold on today. */
+.tg-now, .tg-now-today { position: absolute; left: 0; right: 0; z-index: 1; height: 1px; background: var(--primary); pointer-events: none; }
+.tg-now { opacity: .5; }
+.tg-now-today { height: 2px; margin-top: -.5px; }
+.tg-mark { position: absolute; width: 1px; height: 1px; }
+.tg-block, .tg-label { position: relative; overflow: hidden; font-size: 11px; font-weight: 500; }
+.tg-block { position: absolute; z-index: 2; display: grid; place-items: center; padding: 0 3px; border-radius: 6px; line-height: 13px; }
+/* Two lines, cut where they end: a “…” would take the place of a character, a third of a line on a phone. */
+.tg-block span { display: block; max-height: calc(26px * var(--text-scale)); overflow: hidden; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+.tg-block span.cut { text-wrap: wrap; }
+.tg-block.merged { font-weight: 700; }
+/* Its edges, dragged to make it longer or shorter (docs/ui/drag.md): with a mouse, a strip along each; on a
+   phone, a handle on each once it is held. */
+.tg-block .tg-edge { position: absolute; left: 0; right: 0; height: 5px; max-height: none; cursor: ns-resize; }
+.tg-block .tg-edge[data-edge="top"] { top: 0; }
+.tg-block .tg-edge[data-edge="bottom"] { bottom: 0; }
+@media (pointer: coarse) { .tg-block:not([data-sizing]) .tg-edge { display: none; } }
+.tg-block[data-sizing] { z-index: 3; overflow: visible; box-shadow: 0 0 0 2px var(--primary); }
+.tg-block[data-sizing] .tg-edge { left: calc(50% - 16px); right: auto; width: 32px; height: 32px; touch-action: none; }
+.tg-block[data-sizing] .tg-edge[data-edge="top"] { top: -16px; }
+.tg-block[data-sizing] .tg-edge[data-edge="bottom"] { bottom: -16px; }
+.tg-block[data-sizing] .tg-edge::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; background: var(--primary); }
+/* Cut where it ends, as the blocks are. */
+.tg-label { padding: 0 4px; border-radius: 5px; line-height: 18px; white-space: nowrap; text-align: center; }
+.tg-label.more { background: var(--surface-container); color: var(--on-surface-variant); font-weight: 700; }
+/* By the state, as the details' label has it. */
+:is(.tg-block, .tg-label).ready { background: var(--primary-container); color: var(--on-primary-container); }
+:is(.tg-block, .tg-label).overdue { background: var(--error-container); color: var(--error); }
+:is(.tg-block, .tg-label).waiting { background: var(--surface-highest); color: var(--on-surface-variant); }
+:is(.tg-block, .tg-label):is(.done, .dropped) { background: var(--surface-container); color: var(--outline); }
+:is(.tg-block, .tg-label):is(.done, .dropped):not(.merged) { text-decoration: line-through; }
+:is(.tg-block, .tg-label).later { background: var(--group-bg); box-shadow: inset 0 0 0 1px var(--outline-variant); color: var(--primary); }
+:is(.tg-block, .tg-label).ready.fc { background: var(--tc); color: var(--tc-on); }
+:is(.tg-block, .tg-label).later.fc { color: var(--tc-text); }
+:is(.tg-block, .tg-label):is(.done, .dropped).fc { background: var(--tc-faint); }
+/* Others' (docs/ui/sharing.md): under a wash of what they are on, half through; solid, so that no line
+   behind shows. */
+:is(.tg-block, .tg-label).theirs::before { content: ""; position: absolute; inset: 0; background: var(--surface); opacity: .5; pointer-events: none; }
+:is(.tg-block, .tg-label):active::after { content: ""; position: absolute; inset: 0; background: var(--press); }
+/* The half hour picked to add to, under what is added there. */
+.tg-new { position: absolute; z-index: 1; display: grid; place-items: center; border: 1.5px solid var(--primary); border-radius: 6px; color: var(--primary); }
+.tg-new::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--primary); opacity: .08; }
+/* A task dragged to another day (docs/ui/drag.md): where it would go, lit or framed; faint where it was;
+   its copy following the pointer over everything. */
+.cal-page [data-day][data-drop] { background: var(--primary-container); }
+.cal-page [data-task][data-lifted] { opacity: .4; }
+.cal-ghost { z-index: 50; margin: 0; pointer-events: none; opacity: .9; box-shadow: var(--shadow-3); background: var(--surface); }
+.tg-drop { z-index: 3; }
+
+/* Hours and minutes, side by side. */
+.time-menu { min-width: 0; padding: 6px; }
+.time-input { display: block; width: 100%; min-height: 40px; margin-bottom: 6px; border: 1px solid transparent; border-radius: 10px; background: var(--surface-container); padding: 0 8px; text-align: center; font: 400 16px var(--font); font-variant-numeric: tabular-nums; color: var(--on-surface); outline: none; }
+.time-input:focus { border-color: var(--primary); }
+.time-input[aria-invalid="true"] { border-color: var(--error); }
+/* Two wheels, five rows in sight (due.tsx's ROW high), a band across their middle: what is in it is picked;
+   fading away above and below it. */
+.time-cols { position: relative; display: flex; gap: 4px; margin-bottom: 4px; }
+.time-cols::before { content: ""; position: absolute; left: 0; right: 0; top: 80px; height: 40px; border-radius: 10px; background: var(--primary); opacity: .12; pointer-events: none; }
+/* Sharing the width the field above gives, as much as it is: no room beside them under the band. Not
+   anchored: a minute typed comes in under the middle row, which keeps its place. */
+.time-cols > div { flex: 1 0 76px; height: 200px; overflow-y: auto; display: flex; flex-direction: column; scroll-snap-type: y mandatory; overscroll-behavior: contain; overflow-anchor: none; scrollbar-width: none;
+  mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); }
+.time-cols > div::-webkit-scrollbar { display: none; }
+/* Room for the first and the last to come to the middle. */
+.time-cols > div::before, .time-cols > div::after { content: ""; flex: none; height: 80px; }
+.time-cols button { flex: none; height: 40px; border-radius: 10px; scroll-snap-align: center; font-size: 17px; font-variant-numeric: tabular-nums; text-align: center; color: var(--on-surface-variant); outline: none; transition: background-color .15s, color .15s; }
+.time-cols button.on { color: var(--primary); font-weight: 600; }
+:where([data-keys]) .time-cols button:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); }
+@media (hover: hover) { .time-cols button:not(.on):hover { background: var(--press); } }
+.time-menu > .menu-item, .until-menu > .menu-item { width: 100%; justify-content: center; color: var(--primary); font-weight: 500; }
+.time-menu > .menu-item:hover, :where([data-keys]) .time-menu > .menu-item:focus-visible, .until-menu > .menu-item:hover, :where([data-keys]) .until-menu > .menu-item:focus-visible { background: var(--press); }
+/* The month to pick the last day of a repeat in, in a menu of its own. */
+.until-menu { width: 300px; max-width: calc(100vw - 16px); padding: 6px; }
+/* Room at the sides for the 休 and 班 over the tiles' corners, which the group would cut. */
+.until-menu .cal { margin: 0; padding: 4px 3px 2px; background: none; }
+
+/* The days of the week or month a repeat falls on, seven a line. */
+.days { display: grid; grid-template-columns: repeat(7, 30px); gap: 4px; }
+.days button { width: 30px; min-height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-variant-numeric: tabular-nums; background: var(--surface-container); color: var(--on-surface); }
+.days [aria-pressed="true"] { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.days.lunar button { font-size: 11px; }
+.days button:disabled { cursor: default; }
+.days button:not(:disabled):active { filter: brightness(.92); }
+:where([data-keys]) .days :focus-visible { box-shadow: 0 0 0 2px var(--group-bg), 0 0 0 4px var(--primary); outline: none; }

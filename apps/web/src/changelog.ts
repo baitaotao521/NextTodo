@@ -1,9 +1,17 @@
 // What each release changed, from CHANGELOG.md, and which of those to tell of after an update
-// (docs/design.md#更新日志).
+// (docs/design/updates.md#更新日志).
 
-import source from "../../../CHANGELOG.md?raw";
-import { newer } from "./server-update";
+import { webLocal } from "./api/http";
+import { language } from "./i18n";
+import { newer } from "./updates";
 import { signedInBefore } from "./session";
+
+// In Chinese and English only: languages added later read the English one
+// (docs/design/languages.md#官网readme-和更新日志).
+const [source, KINDS] =
+  language === "zh"
+    ? [(await import("../../../CHANGELOG.md?raw")).default, ["新功能", "改进", "修复"]]
+    : [(await import("../../../CHANGELOG.en.md?raw")).default, ["New features", "Improvements", "Fixes"]];
 
 /** A release: its version, the day it came out, and what it changed. */
 export type Release = { version: string; date: string; changes: Change[] };
@@ -11,7 +19,7 @@ export type Release = { version: string; date: string; changes: Change[] };
 /** One item of a release's notes: its kind, the heading it is under, such as 新功能. */
 export type Change = { kind: string; text: string; version: string };
 
-/** All the releases, the latest first, as CHANGELOG.md has them: each a section headed
+/** All the releases, the latest first, as the changelog has them: each a section headed
  * `## 0.1.212 · 2026-11-15`, its items under `### 新功能` and the like. */
 export const RELEASES: Release[] = source
   .split(/^## /m)
@@ -28,9 +36,7 @@ export const RELEASES: Release[] = source
     return { version, date, changes };
   });
 
-/** The kinds in the order they are listed in; any other after them. */
-const KINDS = ["新功能", "改进", "修复"];
-
+/** In the order of `KINDS`; any other after them. */
 const rank = (kind: string) => {
   const i = KINDS.indexOf(kind);
   return i < 0 ? KINDS.length : i;
@@ -54,8 +60,9 @@ const UNNOTED = "0.1.201";
 /** The releases since the version this device last ran, up to this one, the latest first, and that
  * version: none the first time, nor for a development build. */
 export function unseen(): { since: string; releases: Release[] } | null {
-  // With none noted, a device signed in to before ran 0.1.201 or an earlier version.
-  const since = localStorage.getItem(SEEN) ?? (signedInBefore ? UNNOTED : null);
+  // With none noted, a device signed in to before ran 0.1.201 or an earlier version. The app page came
+  // later, and signs in as it opens.
+  const since = localStorage.getItem(SEEN) ?? (signedInBefore && !webLocal ? UNNOTED : null);
   if (import.meta.env.WEB_DEV || !since) return null;
   const releases = RELEASES.filter((r) => newer(r.version, since) && !newer(r.version, current));
   return releases.length ? { since, releases } : null;

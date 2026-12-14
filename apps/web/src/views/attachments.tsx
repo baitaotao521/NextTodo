@@ -1,16 +1,17 @@
-// Attachments (docs/ui.md#附件): a task's in its details, pictures as thumbnails and other files as
+// Attachments (docs/ui/attachments.md): a task's in its details, pictures as thumbnails and other files as
 // rows, which open, save, are renamed and deleted there; the picture viewer; and the files staged in an
 // add box to go with what is added there.
 
 import {
   Camera,
-  ChevronLeft,
-  ChevronRight,
   CircleAlert,
   CloudOff,
+  Copy,
   Download,
+  ExternalLink,
   FileText,
   File as FileIcon,
+  Folder as FolderIcon,
   FolderOpen,
   Image as ImageIcon,
   Images,
@@ -22,25 +23,28 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Dialog } from "radix-ui";
-import { useContext, useEffect, useRef, useState } from "react";
-import { NextTodo, writeAttachment } from "../android";
-import { ApiError, app } from "../api/http";
+import { App } from "../capacitor";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { NextTodo, writeAttachment } from "../mobile";
+import { accountKey } from "../accounts";
+import { ApiError, app, phoneApp } from "../api/http";
 import type { Attachment } from "../api/types/Attachment";
+import type { AttachmentId } from "../api/types/AttachmentId";
 import type { Mutation } from "../api/types/Mutation";
 import type { TaskId } from "../api/types/TaskId";
-import { PICTURES, type Planned, addOps, bytesOf, isPicture, plan, split } from "../attach";
+import { PICTURES, type Planned, addOps, bytesOf, isPicture, pathLink, plan, split } from "../attach";
 import * as desktop from "../desktop";
 import { checkFileName } from "../domain/text";
 import { useCommit, useConnection, useSession, useUndo, useView } from "../session";
 import type { Staged } from "../sync/drafts";
 import { dropFiles } from "../sync/files";
-import { useBack } from "../ui/back";
-import { RootContext, Tip, forUser, useFeedback } from "../ui/feedback";
+import { download } from "../ui/files";
+import { Tip, forUser, useFeedback } from "../ui/feedback";
 import { useMedia } from "../ui/hooks";
 import { Icon } from "../ui/icons";
-import { useLeave } from "../ui/leave";
 import { ContextMenu, MenuButton, type MenuItem } from "../ui/menu";
+import { tr } from "../i18n";
+import { PictureViewer } from "./picture-viewer";
 
 /** What a browser opens in a tab of its own rather than downloading: what runs no script there
  * (docs/web.md#附件). Text is opened as plain text. */
@@ -53,67 +57,90 @@ export function sizeLabel(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1).replace(/\.0$/, "")} MB`;
 }
 
-export const fileIcon = (type: string): LucideIcon => (type.startsWith("image/") ? ImageIcon : type.startsWith("text/") || type === "application/pdf" ? FileText : FileIcon);
+const fileIcon = (type: string): LucideIcon => (type.startsWith("image/") ? ImageIcon : type.startsWith("text/") || type === "application/pdf" ? FileText : FileIcon);
 
-/** The attachments the outbox has yet to send, waiting for their files to be uploaded. */
-const waitingIn = (queued: Mutation[]) => new Set(queued.flatMap((m) => m.ops.flatMap((op) => (op.op === "attachment.add" ? [op.id] : []))));
+/** The files the outbox has yet to send, waiting to be uploaded: added, or saved back. */
+export const waitingIn = (queued: Mutation[]) => new Set(queued.flatMap((m) => m.ops.flatMap((op) => (op.op === "attachment.add" ? [op.id] : op.op === "attachment.save" ? [op.file] : []))));
 
 /** An object URL of the file, kept here or downloaded, while it is shown; `failed` when it could not
  * be had, tried again once the server can be reached, or when the picture is one the browser cannot
  * show, as its `<img>` says by calling `unreadable`. */
-function useFileUrl(id: string, type: string) {
+function useFileUrl(file: string, type: string) {
   const { files } = useSession();
   const online = useConnection() === "online";
-  const [shown, setShown] = useState<{ url?: string; failed?: "unreached" | "unreadable" }>({});
-  const again = shown.failed === "unreached" && online;
+  const [shown, setShown] = useState<{ file?: string; url?: string; failed?: "unreached" | "unreadable" }>({});
+  // Of the file shown before, as the viewer goes to another, while this one comes: not this one's.
+  const now = shown.file === file ? shown : {};
+  const again = now.failed === "unreached" && online;
   useEffect(() => {
     let live = true;
     let url: string | undefined;
-    files.blob({ id, type }).then(
+    files.blob({ file, type }).then(
       (b) => {
         if (!live) return;
         url = URL.createObjectURL(b);
-        setShown({ url });
+        setShown({ file, url });
       },
       (e) => {
         if (!(e instanceof ApiError)) throw e;
-        if (live) setShown({ failed: "unreached" });
+        if (live) setShown({ file, failed: "unreached" });
       },
     );
     return () => {
       live = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [files, id, type, again]);
-  return { url: shown.url, failed: !!shown.failed, unreadable: () => setShown({ failed: "unreadable" }) };
+  }, [files, file, type, again]);
+  return { url: now.url, failed: !!now.failed, unreadable: () => setShown({ file, failed: "unreadable" }) };
 }
 
-function download(name: string, b: Blob) {
-  const url = URL.createObjectURL(b);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  // Once the browser has taken it.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+/** Saves `file`, what `as` says it is: in the apps where the user picks, in a browser as a download.
+ * What to say of where it went; nothing when the user cancelled, or when the browser has it. */
+export async function saveFile(as: Pick<Attachment, "id" | "name" | "type">, file: Blob): Promise<string | undefined> {
+  if (phoneApp) {
+    await writeAttachment(as, file);
+    const { saved } = await NextTodo.saveAttachment({ id: as.id, name: as.name, type: as.type });
+    return saved && tr("已保存“{{saved}}”", { saved });
+  }
+  if (app === "desktop") {
+    const to = await desktop.saveAttachment(as, file);
+    return to ? tr("已保存到 {{to}}", { to }) : undefined;
+  }
+  download(as.name, file);
 }
 
 /** Opening and saving attachments' files: in the app by its native part, in a browser in a tab or as
  * a download (docs/web.md#附件). */
 function useFileActions() {
-  const { files } = useSession();
+  const { files, user } = useSession();
   const { snack } = useFeedback();
   const failed = (what: string) => (e: unknown) => snack(forUser(what, e));
   return {
     open(a: Attachment) {
-      if (app === "android") {
+      if (phoneApp) {
         return void files
           .blob(a)
           .then((b) => writeAttachment(a, b))
           .then(() => NextTodo.openAttachment({ id: a.id, name: a.name, type: a.type }))
-          .catch(failed("打开附件"));
+          .catch(failed(tr("打开附件")));
       }
-      if (app === "desktop") return void files.blob(a).then((b) => desktop.openAttachment(a, b)).catch(failed("打开附件"));
+      if (app === "desktop") {
+        const account = accountKey(user.id);
+        return void files
+          .blob(a)
+          .then((b) => desktop.openAttachment(a, b, account))
+          .then(
+            (left) =>
+              left &&
+              snack({
+                text: tr("“{{name}}”的改动未保存，已打开电脑上的副本", { name: a.name }),
+                action: tr("显示文件"),
+                onAction: () => void desktop.savingBack.reveal(account, a.id).catch(failed(tr("在文件管理器中显示"))),
+                news: true,
+              }),
+          )
+          .catch(failed(tr("打开附件")));
+      }
       const text = a.type.startsWith("text/");
       // The tab opens now, while the click still allows it; the file comes after.
       const tab = text || TABBED.has(a.type) ? window.open("", "_blank") : null;
@@ -127,51 +154,72 @@ function useFileActions() {
         },
         (e) => {
           tab?.close();
-          failed("打开附件")(e);
+          failed(tr("打开附件"))(e);
         },
       );
     },
     save(a: Attachment) {
-      if (app === "android") {
-        return void files
-          .blob(a)
-          .then((b) => writeAttachment(a, b))
-          .then(() => NextTodo.saveAttachment({ id: a.id, name: a.name, type: a.type }))
-          .then(({ saved }) => saved && snack(`已保存“${saved}”`), failed("保存附件"));
-      }
-      if (app === "desktop") {
-        return void files
-          .blob(a)
-          .then((b) => desktop.saveAttachment(a, b))
-          .then((to) => to && snack(`已保存到 ${to}`), failed("保存附件"));
-      }
-      files.blob(a).then((b) => download(a.name, b), failed("下载附件"));
+      files
+        .blob(a)
+        .then((b) => saveFile(a, b))
+        .then((said) => said && snack(said), failed(app ? tr("保存附件") : tr("下载附件")));
+    },
+    copy(a: Attachment) {
+      // Written now, while the click or key still allows it, with the picture to come.
+      void navigator.clipboard.write([new ClipboardItem({ "image/png": files.blob(a).then(png) })]).then(() => snack(tr("已拷贝图片")), failed(tr("拷贝图片")));
     },
   };
 }
 
-/** What can be done to an attachment, from its menu and the viewer's bar. */
-function useAttachmentActions(refer: (a: Attachment) => void) {
+/** Whether pictures can be copied: not in the phone apps, nor where the page is not served securely
+ * (a server on plain HTTP), as there is no clipboard to write to then. */
+const copyable = !phoneApp && "ClipboardItem" in window;
+
+/** A picture as PNG, the one kind of picture every clipboard takes. */
+async function png(b: Blob): Promise<Blob> {
+  if (b.type === "image/png") return b;
+  const picture = await createImageBitmap(b);
+  const canvas = new OffscreenCanvas(picture.width, picture.height);
+  canvas.getContext("2d")!.drawImage(picture, 0, 0);
+  return canvas.convertToBlob();
+}
+
+/** What can be done to an attachment, from its menu and the viewer's bar: only opening and saving it
+ * unless its task can be changed (`editable`); referring to it in the description, with `refer`, where
+ * it is that description being edited. */
+export function useAttachmentActions(editable: (a: Attachment) => boolean, refer?: (a: Attachment) => void) {
   const commit = useCommit();
   const undo = useUndo();
   const { prompt, snack } = useFeedback();
   const file = useFileActions();
   const rename = async (a: Attachment) => {
-    const name = await prompt({ title: "重命名附件", label: "名称", value: a.name, select: split(a.name)[0].length, ok: "保存", check: checkFileName });
+    const name = await prompt({ title: tr("重命名附件"), label: tr("名称"), value: a.name, select: split(a.name)[0].length, ok: tr("保存"), check: checkFileName });
     if (name !== null && name !== a.name) commit([{ op: "attachment.update", id: a.id, name }]);
   };
-  const remove = (a: Attachment) => {
+  /** `afterRemove`: what follows deleting it, once deleted. */
+  const remove = (a: Attachment, afterRemove?: () => void) => {
     const r = commit([{ op: "attachment.delete", id: a.id }]);
-    if (r) snack({ text: `已删除“${a.name}”`, action: "撤销", onAction: () => undo(r.id) });
+    if (!r) return;
+    snack({ text: tr("已删除“{{name}}”", { name: a.name }), action: tr("撤销"), onAction: () => undo(r.id) });
+    afterRemove?.();
   };
-  const menu = (a: Attachment): MenuItem[] => [
-    { icon: Quote, label: "在描述中引用", onSelect: () => refer(a) },
-    { icon: Pencil, label: "重命名", onSelect: () => void rename(a) },
-    { icon: Download, label: app ? "保存到…" : "下载", onSelect: () => file.save(a) },
-    { icon: Trash2, label: "删除", danger: true, onSelect: () => remove(a) },
-  ];
-  return { ...file, refer, rename, remove, menu };
+  const menu = (a: Attachment, afterRemove?: () => void): MenuItem[] => {
+    const picture = isPicture(a.type);
+    const editing = editable(a);
+    return [
+      ...(editing && refer ? [{ icon: Quote, label: tr("在描述中引用"), onSelect: () => refer(a) }] : []),
+      ...(editing ? [{ icon: Pencil, label: tr("重命名"), onSelect: () => void rename(a) }] : []),
+      ...(picture && copyable ? [{ icon: Copy, label: tr("拷贝图片"), onSelect: () => file.copy(a) }] : []),
+      // Any other file opens so as it is clicked.
+      ...(picture && app === "desktop" ? [{ icon: ExternalLink, label: tr("用默认应用打开"), onSelect: () => file.open(a) }] : []),
+      { icon: Download, label: app ? tr("保存到…") : tr("下载"), onSelect: () => file.save(a) },
+      ...(editing ? [{ icon: Trash2, label: tr("删除"), danger: true, onSelect: () => remove(a, afterRemove) }] : []),
+    ];
+  };
+  return { open: file.open, copy: file.copy, refer, remove, menu, editable };
 }
+
+export type AttachmentActions = ReturnType<typeof useAttachmentActions>;
 
 /** Keeps planned files on the device, to be uploaded once added: those kept, to act on at once; none
  * once the session has ended. Tells the user of each that could not be, such as a photo still too
@@ -187,7 +235,7 @@ export function useKeepFiles() {
         await files.keep(p.id, blob);
         kept.push({ id: p.id, name: p.name, type: p.type, size: blob.size });
       } catch (e) {
-        snack(forUser(`添加“${p.name}”`, e));
+        snack(forUser(tr("添加“{{name}}”", { name: p.name }), e));
       }
     }
     // Ended meanwhile: what was kept goes with the rest of the user's data.
@@ -224,33 +272,35 @@ export function useAddFiles() {
   };
 }
 
-/** Choosing files to add: on a touch screen from the camera, the photos or the files, else from the
- * files. Calls `add` with those chosen. */
-function AddRow({ onAdd }: { onAdd(files: File[]): void }) {
-  return (
-    <PickFiles onAdd={onAdd} className="row add-row" align="start">
-      <div className="row-inner">
-        <Icon of={Plus} />
-        添加附件
-      </div>
-    </PickFiles>
-  );
+/** Whether a chooser this page opened is up: hidden under it, the page has not been left. */
+let choosing = false;
+export const choosingFiles = () => choosing;
+
+/** Opens the chooser of `input`, as choosing until the page shows again, or the input hears what was
+ * chosen or that none was. A chooser over half the screen, Android's for photos, leaves the page shown,
+ * and WebViews before Chromium 113 tell nothing of it cancelled: the files' and photos' choosers are done
+ * with once the window is back in front too. Not the camera: asking for it first brings the window back
+ * before it opens; it covers the whole screen. */
+function choose(input: HTMLInputElement) {
+  choosing = true;
+  const resumed = input.capture ? null : App.addListener("resume", () => done());
+  const done = () => {
+    choosing = false;
+    document.removeEventListener("visibilitychange", shown);
+    input.removeEventListener("change", done);
+    input.removeEventListener("cancel", done);
+    void resumed?.then((l) => l.remove());
+  };
+  const shown = () => document.visibilityState === "visible" && done();
+  document.addEventListener("visibilitychange", shown);
+  input.addEventListener("change", done);
+  input.addEventListener("cancel", done);
+  input.click();
 }
 
-/** Picking files to add: on a touch screen a menu of camera, photos and files, else the file picker
- * opens directly. `children` is what the button shows; `className` and `align` go to the button or
- * its menu. */
-export function PickFiles({
-  onAdd,
-  children,
-  className,
-  align,
-}: {
-  onAdd(files: File[]): void;
-  children: React.ReactNode;
-  className?: string;
-  align?: "start" | "end";
-}) {
+/** Choosing files to add, with the button `children` makes: on a touch screen from the camera, the
+ * photos or the files, else from the files. Calls `onAdd` with those chosen. */
+export function ChooseFiles({ className, label, onAdd, children }: { className: string; label?: string; onAdd(files: File[]): void; children: ReactNode }) {
   const touch = useMedia("(pointer: coarse)");
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
@@ -261,29 +311,85 @@ export function PickFiles({
     e.target.value = "";
     onAdd(list);
   };
+  const button = (
+    <button type="button" className={className} onClick={() => choose(files.current!)}>
+      {children}
+    </button>
+  );
   return (
     <>
       {touch ? (
         <MenuButton
           className={className}
-          align={align}
+          label={label}
+          align="start"
           items={[
-            { icon: Camera, label: "拍照", onSelect: () => camera.current!.click() },
-            { icon: Images, label: "相册", onSelect: () => photos.current!.click() },
-            { icon: FolderOpen, label: "文件", onSelect: () => files.current!.click() },
+            { icon: Camera, label: tr("拍照"), onSelect: () => choose(camera.current!) },
+            { icon: Images, label: tr("相册"), onSelect: () => choose(photos.current!) },
+            { icon: FolderOpen, label: tr("文件"), onSelect: () => choose(files.current!) },
           ]}
         >
           {children}
         </MenuButton>
+      ) : label ? (
+        <Tip label={label}>{button}</Tip>
       ) : (
-        <button type="button" className={className} onClick={() => files.current!.click()}>
-          {children}
-        </button>
+        button
       )}
       <input ref={files} type="file" multiple hidden onChange={chosen} />
       <input ref={photos} type="file" accept="image/*" multiple hidden onChange={chosen} />
       <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={chosen} />
     </>
+  );
+}
+
+/** Picking files for a chat message, from the same chooser as anywhere else: on a touch screen a
+ * menu of camera, photos and files, else the file picker opens directly. `children` is what the
+ * button shows. */
+export function PickFiles({ onAdd, children, className }: { onAdd(files: File[]): void; children: ReactNode; className?: string }) {
+  return (
+    <ChooseFiles className={className ?? ""} onAdd={onAdd}>
+      {children}
+    </ChooseFiles>
+  );
+}
+
+/** Links to `folders`, dropped in, for `link` to put in a description, as {@link LinkPaths} makes them;
+ * where the app can't tell their paths, says folders are no attachments (docs/ui/attachments.md). */
+export function useLinkDropped() {
+  const { snack } = useFeedback();
+  return (folders: File[], link: (links: string) => void) => {
+    if (!folders.length) return;
+    void (app === "desktop" ? desktop.droppedPaths(folders) : Promise.resolve([])).then(
+      (paths) => (paths.length ? link(paths.map(pathLink).join("\n")) : snack(tr("文件夹不能作为附件"))),
+      (e: unknown) => snack(forUser(tr("链接电脑上的文件"), e)),
+    );
+  };
+}
+
+/** In the desktop app, linking files or folders on this computer from a description, with the button
+ * `children` makes: `onLink` gets the links, a line each (docs/ui/attachments.md). Nothing elsewhere,
+ * where they would not open. */
+export function LinkPaths({ className, label, onLink, children }: { className: string; label?: string; onLink(links: string): void; children: ReactNode }) {
+  const { snack } = useFeedback();
+  if (app !== "desktop") return null;
+  const pick = (folders: boolean) => () =>
+    void desktop.pickPaths(folders).then(
+      (paths) => paths.length > 0 && onLink(paths.map(pathLink).join("\n")),
+      (e: unknown) => snack(forUser(tr("选择文件"), e)),
+    );
+  return (
+    <MenuButton
+      className={className}
+      label={label}
+      align="start"
+      items={[
+        { icon: FileIcon, label: tr("文件"), onSelect: pick(false) },
+        { icon: FolderIcon, label: tr("文件夹", { context: "pick" }), onSelect: pick(true) },
+      ]}
+    >
+      {children}
+    </MenuButton>
   );
 }
 
@@ -293,36 +399,84 @@ function Waiting() {
   return <span className={`att-state${offline ? "" : " spin"}`}>{<Icon of={offline ? CloudOff : LoaderCircle} size={14} />}</span>;
 }
 
-function Thumb({ a, waiting, menu, onOpen }: { a: Attachment; waiting: boolean; menu: MenuItem[]; onOpen(): void }) {
-  const { url, failed, unreadable } = useFileUrl(a.id, a.type);
+/** Whether `el` has come near the screen, as it is scrolled to; once it has, it stays so. */
+function useNear(el: RefObject<HTMLElement | null>) {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (near) return;
+    const seen = new IntersectionObserver(([e]) => e.isIntersecting && setNear(true), { rootMargin: "300px" });
+    seen.observe(el.current!);
+    return () => seen.disconnect();
+  }, [el, near]);
+  return near;
+}
+
+function Picture({ a }: { a: Attachment }) {
+  const { url, failed, unreadable } = useFileUrl(a.file, a.type);
+  return url ? (
+    <img src={url} alt="" draggable={false} onError={unreadable} />
+  ) : (
+    <span className={`att-empty${failed ? "" : " spin"}`}>
+      <Icon of={failed ? ImageIcon : LoaderCircle} />
+    </span>
+  );
+}
+
+/** A picture's thumbnail, the picture got, downloaded maybe, once it is near the screen; `menu`, its own,
+ * or the attachment's. With a mouse over it, where it can be referred to, the actions most used on it in
+ * its corner. */
+export function Thumb({ a, waiting, actions, menu, onOpen }: { a: Attachment; waiting: boolean; actions: AttachmentActions; menu?: MenuItem[]; onOpen(): void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const near = useNear(box);
   return (
-    <ContextMenu items={menu}>
-      <button type="button" className="att-thumb" onClick={onOpen} aria-label={a.name}>
-        {url ? (
-          <img src={url} alt="" draggable={false} onError={unreadable} />
-        ) : (
-          <span className={`att-empty${failed ? "" : " spin"}`}>
-            <Icon of={failed ? ImageIcon : LoaderCircle} />
+    <ContextMenu items={menu ?? actions.menu(a)}>
+      <div ref={box} className="att-thumb">
+        <button type="button" className="att-open" onClick={onOpen} aria-label={a.name}>
+          {near ? <Picture a={a} /> : <span className="att-empty" />}
+          {waiting && <Waiting />}
+        </button>
+        {actions.refer && actions.editable(a) && (
+          <span className="att-quick">
+            <Tip label={tr("在描述中引用")}>
+              <button type="button" onClick={() => actions.refer!(a)}>
+                <Icon of={Quote} size={16} />
+              </button>
+            </Tip>
+            <Tip label={tr("删除")}>
+              <button type="button" onClick={() => actions.remove(a)}>
+                <Icon of={Trash2} size={16} />
+              </button>
+            </Tip>
           </span>
         )}
-        {waiting && <Waiting />}
-      </button>
+      </div>
     </ContextMenu>
   );
 }
 
-function FileRow({ a, waiting, menu, onOpen }: { a: Attachment; waiting: boolean; menu: MenuItem[]; onOpen(): void }) {
+/** A file's row; `sub`, a line under its name. */
+export function FileRow({ a, waiting, menu, sub, onOpen }: { a: Attachment; waiting: boolean; menu: MenuItem[]; sub?: ReactNode; onOpen(): void }) {
+  // The whole row opens it; this button is how keyboards and screen readers get there.
+  const name = (
+    <button type="button" className="att-name">
+      {a.name}
+    </button>
+  );
   return (
     <ContextMenu items={menu}>
       <div className="row att-file" onClick={onOpen}>
         <div className="row-inner">
           <Icon of={fileIcon(a.type)} />
-          {/* The whole row opens it; this button is how keyboards and screen readers get there. */}
-          <button type="button" className="att-name">
-            {a.name}
-          </button>
-          <span className="att-size">{waiting ? "等待上传" : sizeLabel(a.size)}</span>
-          <MenuButton label="附件操作" items={menu} className="icon-btn sm" />
+          {sub ? (
+            <span className="att-lines">
+              {name}
+              <span className="att-sub">{sub}</span>
+            </span>
+          ) : (
+            name
+          )}
+          <span className="att-size">{waiting ? tr("等待上传") : sizeLabel(a.size)}</span>
+          <MenuButton label={tr("附件操作")} items={menu} className="icon-btn sm" />
         </div>
       </div>
     </ContextMenu>
@@ -330,253 +484,127 @@ function FileRow({ a, waiting, menu, onOpen }: { a: Attachment; waiting: boolean
 }
 
 /** Task `task`'s attachments: the section in its details, below the description, and opening one, as
- * from a reference to it. `refer` puts a reference to one in the description; `onAdd` adds files. */
-export function useAttachments(task: TaskId, refer: (a: Attachment) => void, onAdd: (files: File[]) => void) {
+ * from a reference to it. `refer` puts a reference to one in the description, `onLink` links to paths
+ * there; `onAdd` adds files. Not `editing` where the task can only be viewed (docs/ui/sharing.md): the
+ * section is there only with some. */
+export function useAttachments(task: TaskId, refer: (a: Attachment) => void, onLink: (links: string) => void, onAdd: (files: File[]) => void, editing: boolean) {
   const { board } = useView();
   const { store } = useSession();
-  const actions = useAttachmentActions(refer);
+  const actions = useAttachmentActions(() => editing, refer);
   const [viewing, setViewing] = useState<number | null>(null);
   const list = board.attachments(task);
   const pictures = list.filter((a) => isPicture(a.type));
-  // The last one deleted in the viewer closes it.
+  // All deleted meanwhile, as on another device, it closes.
   if (viewing !== null && !pictures.length) setViewing(null);
   const waiting = waitingIn(store.queued);
   const open = (a: Attachment) => (isPicture(a.type) ? setViewing(pictures.findIndex((p) => p.id === a.id)) : actions.open(a));
   const section = (
     <>
-      <div className="d-sec">
-        <h3>附件</h3>
-      </div>
-      <div className="group">
-        {pictures.length > 0 && (
-          <div className="att-grid">
-            {pictures.map((a) => (
-              <Thumb key={a.id} a={a} waiting={waiting.has(a.id)} menu={actions.menu(a)} onOpen={() => open(a)} />
-            ))}
+      {(editing || list.length > 0) && (
+        <>
+          <div className="d-sec">
+            <h3>{tr("附件")}</h3>
           </div>
-        )}
-        {list
-          .filter((a) => !isPicture(a.type))
-          .map((a) => (
-            <FileRow key={a.id} a={a} waiting={waiting.has(a.id)} menu={actions.menu(a)} onOpen={() => open(a)} />
-          ))}
-        <AddRow onAdd={onAdd} />
-      </div>
+          <div className="group attachments">
+            {pictures.length > 0 && (
+              <div className="att-grid">
+                {pictures.map((a) => (
+                  <Thumb key={a.id} a={a} waiting={waiting.has(a.file)} actions={actions} onOpen={() => open(a)} />
+                ))}
+              </div>
+            )}
+            {list
+              .filter((a) => !isPicture(a.type))
+              .map((a) => (
+                <FileRow key={a.id} a={a} waiting={waiting.has(a.file)} menu={actions.menu(a)} onOpen={() => open(a)} />
+              ))}
+            {editing && (
+              <ChooseFiles className="row add-row" onAdd={onAdd}>
+                <div className="row-inner">
+                  <Icon of={Plus} />
+                  {tr("添加附件")}
+                </div>
+              </ChooseFiles>
+            )}
+            {editing && (
+              <LinkPaths className="row add-row" onLink={onLink}>
+                <div className="row-inner">
+                  <Icon of={Plus} />
+                  {tr("链接电脑上的文件")}
+                </div>
+              </LinkPaths>
+            )}
+          </div>
+        </>
+      )}
       {viewing !== null && <Viewer key={viewing} pictures={pictures} start={viewing} actions={actions} onClose={() => setViewing(null)} />}
     </>
   );
   return { section, open };
 }
 
-/** How far the viewer zooms in, at most, from fitting the screen. */
-const MAX_ZOOM = 8;
-
-type Zoom = { scale: number; x: number; y: number };
-const FIT: Zoom = { scale: 1, x: 0, y: 0 };
-
-/** `z` zoomed to `scale` about the point (`fx`, `fy`) of the stage, from its centre: that point stays
- * where it is. */
-function zoomAt(z: Zoom, scale: number, fx: number, fy: number): Zoom {
-  const s = Math.min(MAX_ZOOM, Math.max(1, scale));
-  if (s === 1) return FIT;
-  return { scale: s, x: fx - ((fx - z.x) * s) / z.scale, y: fy - ((fy - z.y) * s) / z.scale };
+/** Opening an attachment from elsewhere than its task's details, as from a search: a picture in the
+ * viewer among its task's, as there, any other file as there too; and the viewer, to put on the page. */
+export function useOpenAttachment() {
+  const { board } = useView();
+  const [viewing, setViewing] = useState<{ id: AttachmentId; task: TaskId } | null>(null);
+  const task = viewing && board.task(viewing.task);
+  const actions = useAttachmentActions(() => !!task && board.editable(task.folder_id));
+  const pictures = task ? board.attachments(task.id).filter((p) => isPicture(p.type)) : [];
+  // Gone meanwhile, as on another device.
+  if (viewing && !pictures.length) setViewing(null);
+  const at = viewing ? pictures.findIndex((p) => p.id === viewing.id) : -1;
+  return {
+    open: (a: Attachment, task: TaskId) => (isPicture(a.type) ? setViewing({ id: a.id, task }) : actions.open(a)),
+    viewer: viewing && pictures.length > 0 && <Viewer key={viewing.id} pictures={pictures} start={Math.max(at, 0)} actions={actions} onClose={() => setViewing(null)} />,
+  };
 }
 
-/** The pictures full screen, one at a time from `start`: zoomed by pinching, Ctrl + wheel or a
- * trackpad's pinch, and dragged about then; a double tap or click goes between fitting the screen and
- * the picture's own size. Not zoomed, a swipe, the arrow keys or the ‹ › go to the next or the one
- * before. */
-function Viewer({ pictures, start, actions, onClose }: { pictures: Attachment[]; start: number; actions: ReturnType<typeof useAttachmentActions>; onClose(): void }) {
-  const root = useContext(RootContext);
-  const wide = !useMedia("(pointer: coarse)");
+/** Attachments' pictures full screen, from the `start`-th, as `PictureViewer` shows them: one deleted
+ * meanwhile, as on another device, gives its place to the next. `footer`, a bar along the bottom for the picture
+ * shown, the `at`-th. */
+export function Viewer({
+  pictures,
+  start,
+  actions,
+  footer,
+  onClose,
+}: {
+  pictures: Attachment[];
+  start: number;
+  actions: AttachmentActions;
+  footer?: (at: number) => ReactNode;
+  onClose(): void;
+}) {
   const [index, setIndex] = useState(start);
-  // Deleted from here, the next one takes its place.
   const at = Math.min(index, pictures.length - 1);
   const a = pictures[at];
-  const [zoom, setZoom] = useState(FIT);
-  const page = useRef<HTMLDivElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
-  const img = useRef<HTMLImageElement>(null);
-  const { url, failed, unreadable } = useFileUrl(a.id, a.type);
-  useLeave([page]);
-  useBack("dialog", onClose);
-  const go = (by: number) => {
-    const next = at + by;
-    if (next < 0 || next >= pictures.length) return;
-    setIndex(next);
-    setZoom(FIT);
-  };
-
-  const latest = useRef({ zoom, go });
-  useEffect(() => {
-    latest.current = { zoom, go };
-  });
-
-  useEffect(() => {
-    const el = stage.current!;
-    const centre = (x: number, y: number) => {
-      const r = el.getBoundingClientRect();
-      return [x - r.left - r.width / 2, y - r.top - r.height / 2] as const;
-    };
-    /** The picture's own size, as a scale of fitting the screen; twice that for one smaller. */
-    const own = () => {
-      const i = img.current;
-      return i?.naturalWidth ? Math.max(2, i.naturalWidth / i.getBoundingClientRect().width) * latest.current.zoom.scale : 2;
-    };
-    const pointers = new Map<number, { x: number; y: number }>();
-    let pinch: { distance: number; zoom: Zoom } | null = null;
-    let press: { x: number; y: number; at: number; moved: boolean } | null = null;
-    let lastTap: { x: number; y: number; at: number } | null = null;
-    const distance = () => {
-      const [p, q] = [...pointers.values()];
-      return Math.hypot(p.x - q.x, p.y - q.y);
-    };
-    const down = (e: PointerEvent) => {
-      el.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 2) {
-        pinch = { distance: distance(), zoom: latest.current.zoom };
-        press = null;
-      } else press = { x: e.clientX, y: e.clientY, at: e.timeStamp, moved: false };
-    };
-    const move = (e: PointerEvent) => {
-      const last = pointers.get(e.pointerId);
-      if (!last) return;
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pinch && pointers.size === 2) {
-        const [p, q] = [...pointers.values()];
-        const [fx, fy] = centre((p.x + q.x) / 2, (p.y + q.y) / 2);
-        setZoom(zoomAt(pinch.zoom, (pinch.zoom.scale * distance()) / pinch.distance, fx, fy));
-        return;
-      }
-      if (!press) return;
-      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) press.moved = true;
-      // Zoomed in, it follows; not zoomed, the swipe is told when it ends.
-      if (latest.current.zoom.scale > 1) setZoom((z) => ({ ...z, x: z.x + e.clientX - last.x, y: z.y + e.clientY - last.y }));
-    };
-    const up = (e: PointerEvent) => {
-      pointers.delete(e.pointerId);
-      if (pointers.size < 2) pinch = null;
-      const p = press;
-      press = null;
-      if (!p || pointers.size) return;
-      const dx = e.clientX - p.x;
-      if (p.moved) {
-        if (latest.current.zoom.scale === 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(e.clientY - p.y)) latest.current.go(dx < 0 ? 1 : -1);
-        return;
-      }
-      // A tap: a second one soon after, near the first, zooms.
-      if (lastTap && e.timeStamp - lastTap.at < 300 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
-        lastTap = null;
-        const [fx, fy] = centre(e.clientX, e.clientY);
-        setZoom((z) => (z.scale > 1 ? FIT : zoomAt(z, own(), fx, fy)));
-      } else lastTap = { x: e.clientX, y: e.clientY, at: e.timeStamp };
-    };
-    const wheel = (e: WheelEvent) => {
-      // A trackpad's pinch comes as the wheel with Ctrl.
-      if (!e.ctrlKey) return;
-      e.preventDefault();
-      const [fx, fy] = centre(e.clientX, e.clientY);
-      setZoom((z) => zoomAt(z, z.scale * Math.exp(-e.deltaY / 100), fx, fy));
-    };
-    el.addEventListener("pointerdown", down);
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", up);
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => {
-      el.removeEventListener("pointerdown", down);
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", up);
-      el.removeEventListener("wheel", wheel);
-    };
-  }, []);
-
-  const bar: [LucideIcon, string, () => void][] = [
-    [Quote, "在描述中引用", () => actions.refer(a)],
-    [Pencil, "重命名", () => void actions.rename(a)],
-    [Download, app ? "保存到…" : "下载", () => actions.save(a)],
-    [Trash2, "删除", () => actions.remove(a)],
-  ];
+  const { url, failed, unreadable } = useFileUrl(a.file, a.type);
   return (
-    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal container={root}>
-        <Dialog.Content
-          ref={page}
-          className="viewer enter"
-          aria-describedby={undefined}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowLeft") go(-1);
-            if (e.key === "ArrowRight") go(1);
-          }}
-          // The snackbar over it tells of what was done here, such as deleting a picture, and its undo
-          // leaves the viewer open.
-          onInteractOutside={(e) => (e.target as Element).closest(".snackbar") && e.preventDefault()}
-        >
-          <div className="viewer-bar">
-            <Tip label="关闭">
-              <Dialog.Close className="icon-btn">
-                <Icon of={X} />
-              </Dialog.Close>
-            </Tip>
-            <Dialog.Title className="viewer-title">
-              <span>{a.name}</span>
-              {pictures.length > 1 && (
-                <span className="tabular-nums">
-                  {at + 1}/{pictures.length}
-                </span>
-              )}
-            </Dialog.Title>
-            {bar.map(([icon, label, act]) => (
-              <Tip key={label} label={label}>
-                <button className="icon-btn" onClick={act}>
-                  <Icon of={icon} />
-                </button>
-              </Tip>
-            ))}
-          </div>
-          <div ref={stage} className="viewer-stage">
-            {url ? (
-              <img
-                ref={img}
-                key={a.id}
-                src={url}
-                alt={a.name}
-                draggable={false}
-                onError={unreadable}
-                style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}
-              />
-            ) : (
-              <span className={`viewer-empty${failed ? "" : " spin"}`}>
-                <Icon of={failed ? ImageIcon : LoaderCircle} size={32} />
-              </span>
-            )}
-          </div>
-          {wide && pictures.length > 1 && (
-            <>
-              <button className="viewer-step prev" disabled={at === 0} onClick={() => go(-1)} aria-label="上一张">
-                <Icon of={ChevronLeft} size={28} />
-              </button>
-              <button className="viewer-step next" disabled={at === pictures.length - 1} onClick={() => go(1)} aria-label="下一张">
-                <Icon of={ChevronRight} size={28} />
-              </button>
-            </>
-          )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <PictureViewer
+      count={pictures.length}
+      at={at}
+      onGo={setIndex}
+      shown={{ key: a.id, name: a.name, url, failed, unreadable }}
+      bar={actions.menu(a, onClose)}
+      copy={copyable ? () => actions.copy(a) : undefined}
+      footer={footer?.(at)}
+      onClose={onClose}
+    />
   );
 }
 
 /** A file staged in an add box: a picture's thumbnail or the file's name, with × to take it out; one
  * the server turned down is marked, and says why when tapped. */
-function StagedFile({ f, unseen, onRemove }: { f: Staged; unseen?: string; onRemove(): void }) {
+function StagedFile({ f, unseen, toVision, onRemove }: { f: Staged; unseen?: string; toVision?: () => void; onRemove(): void }) {
   const picture = isPicture(f.type);
   const { snack } = useFeedback();
   const tapped = () => {
-    if (f.error) snack(`“${f.name}”传不上去：${f.error}`);
-    else if (unseen) snack(`AI 看不到“${f.name}”：${unseen}，只会把名称发给它`);
+    if (f.error) snack(tr("“{{name}}”上传失败：{{error}}", { name: f.name, error: f.error }));
+    else if (unseen) {
+      const text = tr("AI 无法查看“{{name}}”：{{unseen}}，仅发送名称和类型", { name: f.name, unseen });
+      snack(toVision ? { text, action: tr("设置"), onAction: toVision } : text);
+    }
   };
   return (
     <div className={`staged${picture ? " picture" : ""}${f.error ? " refused" : ""}`} title={f.name}>
@@ -589,14 +617,14 @@ function StagedFile({ f, unseen, onRemove }: { f: Staged; unseen?: string; onRem
             <span>{f.name}</span>
           </>
         )}
-        {unseen && <span className="staged-unseen">AI 看不到</span>}
+        {unseen && <span className="staged-unseen">{tr("AI 无法查看")}</span>}
       </button>
       {f.error && (
         <span className="staged-error">
           <Icon of={CircleAlert} size={14} />
         </span>
       )}
-      <Tip label="去掉">
+      <Tip label={tr("移除")}>
         <button type="button" className="staged-remove" onMouseDown={(e) => e.preventDefault()} onClick={onRemove}>
           <Icon of={X} size={12} width={2.4} />
         </button>
@@ -611,13 +639,15 @@ function StagedPicture({ f }: { f: Staged }) {
 }
 
 /** The files staged in an add box, above where its text is typed; scrolling sideways when they do not
- * fit. Those AI organizing does not show the model, `unseen`, say so. */
-export function StagedFiles({ files, unseen, onRemove }: { files: Staged[]; unseen?: Map<string, string>; onRemove(f: Staged): void }) {
+ * fit. Those AI organizing does not show the model, `unseen`, say so; with `toVision`, which opens where
+ * the model is set to see pictures, when that is why. */
+export function StagedFiles(props: { files: Staged[]; unseen?: Map<string, string>; toVision?: () => void; onRemove(f: Staged): void }) {
+  const { files, unseen, toVision, onRemove } = props;
   if (!files.length) return null;
   return (
     <div className="staged-list">
       {files.map((f) => (
-        <StagedFile key={f.id} f={f} unseen={unseen?.get(f.id)} onRemove={() => onRemove(f)} />
+        <StagedFile key={f.id} f={f} unseen={unseen?.get(f.id)} toVision={toVision} onRemove={() => onRemove(f)} />
       ))}
     </div>
   );

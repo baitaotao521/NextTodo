@@ -1,0 +1,503 @@
+//! Moving data between local mode and a server account: an account's export, and a backup imported
+//! into one (docs/local/backup.md#搬到服务器和搬回本机).
+
+use std::io::Read;
+use std::path::PathBuf;
+
+use crate::common::{Reply, TestApp, id};
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use nexttodo_server::attachments;
+use rusqlite::Connection;
+use serde_json::{Map, Value, json};
+
+/// Alice's data on a server, and what others have there: `/工作` with `/工作/周报` in it, `/共享`
+/// shared with Bob, who added a task to it, and Bob's `/Bob 的`, shared with Alice, where she added
+/// a task and a job of her own.
+struct Source {
+    t: TestApp,
+    alice: String,
+    attachment: String,
+}
+
+async fn source() -> Source {
+    let t = TestApp::new();
+    let alice = t.admin().await;
+    let bob = t.user(&alice, "bob").await;
+    let (work, weekly, shared, theirs) = (id(), id(), id(), id());
+    let (outline, draft, daily, attached) = (id(), id(), id(), id());
+    let due = json!({ "date": "2026-11-10", "repeat": { "every": 1, "unit": "day", "from": "due" } });
+    let r = t
+        .mutate(
+            &alice,
+            json!([
+                { "op": "folder.create", "id": work, "name": "工作" },
+                { "op": "folder.create", "id": weekly, "name": "周报", "parent_id": work },
+                { "op": "folder.create", "id": shared, "name": "共享" },
+                { "op": "task.create", "id": id(), "title": "根目录的事" },
+                { "op": "task.create", "id": outline, "title": "写提纲", "folder_id": work },
+                { "op": "task.create", "id": draft, "title": "写正文", "folder_id": work },
+                { "op": "dep.add", "before": outline, "after": draft },
+                { "op": "task.create", "id": daily, "title": "背单词", "folder_id": weekly, "due": due },
+                { "op": "task.create", "id": attached, "title": "带附件的", "folder_id": work },
+                { "op": "ai_job.create", "id": id(), "text": "下周开会", "local_time": "2026-11-04 16:30 星期三", "folder_id": work },
+            ]),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = t.mutate(&alice, json!([{ "op": "task.update", "id": daily, "done": true, "today": "2026-11-10" }])).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let attachment = t.attach(&alice, &attached, "清单.txt", b"milk").await;
+    let description = format!("见 [清单](attachment:{attachment})");
+    let r = t.mutate(&alice, json!([{ "op": "task.update", "id": attached, "description": description }])).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    t.ok(&alice, "share", json!({ "folder": "/共享", "users": ["bob"] })).await;
+    let r = t.mutate(&bob, json!([{ "op": "task.create", "id": id(), "title": "Bob 加的", "folder_id": shared }])).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = t.mutate(&bob, json!([{ "op": "folder.create", "id": theirs, "name": "Bob 的" }])).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    t.ok(&bob, "share", json!({ "folder": "/Bob 的", "users": ["alice"] })).await;
+    let r = t
+        .mutate(
+            &alice,
+            json!([
+                { "op": "task.create", "id": id(), "title": "Alice 在 Bob 那里加的", "folder_id": theirs },
+                { "op": "ai_job.create", "id": id(), "text": "Bob 那里的", "local_time": "2026-11-04 16:30 星期三", "folder_id": theirs },
+            ]),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    for (folder, text) in [(Value::from(work), "工作说明"), (Value::Null, "全局说明"), (Value::from(theirs), "Bob 那里的说明")]
+    {
+        let r = t.call("PUT", "/ai/notes", Some(&alice), Some(json!({ "folder_id": folder, "text": text }))).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    }
+    Source { t, alice, attachment }
+}
+
+async fn export(t: &TestApp, secret: &str) -> Vec<u8> {
+    let req = Request::builder().uri("/api/v1/export?today=2026-11-25").header(header::AUTHORIZATION, format!("Bearer {secret}"));
+    let (status, headers, bytes) = t.raw(req, Body::empty()).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment; filename*=UTF-8''NextTodo-alice-2026-11-25.tar");
+    bytes
+}
+
+/// The entries of a tar, by name, in order.
+fn entries(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut archive = tar::Archive::new(tar);
+    let read = |e: std::io::Result<tar::Entry<'_, &[u8]>>| {
+        let mut e = e.unwrap();
+        let mut data = Vec::new();
+        e.read_to_end(&mut data).unwrap();
+        (e.path().unwrap().display().to_string(), data)
+    };
+    archive.entries().unwrap().map(read).collect()
+}
+
+fn temp(extension: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("nexttodo-transfer-{}.{extension}", id()))
+}
+
+/// A tar's database, written to a file of its own to be read.
+fn database(tar: &[u8]) -> PathBuf {
+    let path = temp("db");
+    std::fs::write(&path, &entries(tar).into_iter().find(|(name, _)| name == "nexttodo.db").unwrap().1).unwrap();
+    path
+}
+
+fn column(c: &Connection, sql: &str) -> Vec<String> {
+    c.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+#[tokio::test]
+async fn an_export_is_the_accounts_own_data_and_restores_in_local_mode() {
+    let s = source().await;
+    s.t.mutate(&s.alice, json!([{ "op": "prefs.set", "keep_done": 4 }])).await;
+    let tar = export(&s.t, &s.alice).await;
+    let names: Vec<String> = entries(&tar).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["backup.json".to_owned(), format!("files/{}", s.attachment), "nexttodo.db".to_owned()]);
+
+    let path = database(&tar);
+    let c = Connection::open(&path).unwrap();
+    let alice = s.t.me(&s.alice).await;
+    assert_eq!(column(&c, "SELECT id || ' ' || username || ' ' || password_hash FROM users"), [format!("{alice} alice ")]);
+    assert_eq!(column(&c, "SELECT prefs FROM users"), [r#"{"keep_done":4}"#]);
+    assert_eq!(column(&c, "SELECT name FROM folders ORDER BY name"), ["共享", "周报", "工作"]);
+    let titles = column(&c, "SELECT title FROM tasks ORDER BY number");
+    assert_eq!(titles, ["根目录的事", "写提纲", "写正文", "背单词", "带附件的", "Bob 加的"]);
+    assert_eq!(column(&c, "SELECT DISTINCT created_by || updated_by FROM tasks"), [format!("{alice}{alice}")], "the one user there");
+    assert_eq!(column(&c, "SELECT text FROM ai_jobs"), ["下周开会"]);
+    assert_eq!(column(&c, "SELECT text FROM ai_notes ORDER BY text"), ["全局说明", "工作说明"]);
+    for table in ["members", "assignees", "tokens", "invites", "mutations", "ai_configs"] {
+        assert_eq!(column(&c, &format!("SELECT count(*) || '' FROM {table}")), ["0"], "{table}");
+    }
+    drop(c);
+    // Not even left over in the file's free space.
+    let hash: String =
+        s.t.state
+            .db
+            .call(|c| Ok(c.query_row("SELECT password_hash FROM users WHERE username = 'alice'", [], |r| r.get(0))?))
+            .await
+            .unwrap();
+    let raw = std::fs::read(&path).unwrap();
+    let leaked: Vec<&[u8; 16]> =
+        hash.as_bytes().as_chunks::<16>().0.iter().filter(|piece| raw.windows(16).any(|w| w == piece.as_slice())).collect();
+    assert!(hash.len() > 32 && leaked.is_empty(), "{:?}", leaked.iter().map(|p| String::from_utf8_lossy(p.as_slice())).collect::<Vec<_>>());
+
+    let dir = temp("d");
+    nexttodo_server::backup::prepare(&dir, &{
+        let file = temp("tar");
+        std::fs::write(&file, &tar).unwrap();
+        file
+    })
+    .unwrap();
+    nexttodo_server::backup::commit(&dir).unwrap();
+    let local = nexttodo_server::local::Local::start(&dir).await.unwrap();
+    let restored = Connection::open(dir.join("db").join("nexttodo.db")).unwrap();
+    assert_eq!(column(&restored, "SELECT title FROM tasks ORDER BY number"), titles);
+    assert_eq!(column(&restored, "SELECT prefs FROM users"), [r#"{"keep_done":4}"#]);
+    assert_eq!(std::fs::read(dir.join("db").join("files").join(&s.attachment)).unwrap(), b"milk");
+    drop((restored, local));
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_file(path);
+}
+
+/// Uploads a backup's files as `secret`'s, each under a new id: what `POST /import` is to be given,
+/// but for its id.
+async fn upload(t: &TestApp, secret: &str, tar: &[u8]) -> Value {
+    let (mut database, mut files) = (Value::Null, Map::new());
+    for (name, bytes) in entries(tar) {
+        let new = id();
+        let media_type = match name.strip_prefix("files/") {
+            Some(old) => {
+                files.insert(old.to_owned(), new.clone().into());
+                "application/octet-stream"
+            }
+            None if name == "nexttodo.db" => {
+                database = new.clone().into();
+                "application/vnd.sqlite3"
+            }
+            None => continue,
+        };
+        let r = t.upload(secret, &new, media_type, &bytes).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    json!({ "database": database, "files": files })
+}
+
+async fn import(t: &TestApp, secret: &str, change: &str, uploaded: &Value) -> Reply {
+    let mut body = uploaded.clone();
+    body["id"] = change.into();
+    t.call("POST", "/import", Some(secret), Some(body)).await
+}
+
+fn tasks(snap: &Value) -> Vec<(i64, &str)> {
+    let mut tasks: Vec<(i64, &str)> =
+        snap["tasks"].as_array().unwrap().iter().map(|t| (t["number"].as_i64().unwrap(), t["title"].as_str().unwrap())).collect();
+    tasks.sort();
+    tasks
+}
+
+fn roots(snap: &Value) -> Vec<&str> {
+    let mut names: Vec<&str> =
+        snap["folders"].as_array().unwrap().iter().filter(|f| f["parent_id"].is_null()).map(|f| f["name"].as_str().unwrap()).collect();
+    names.sort();
+    names
+}
+
+fn find<'a>(snap: &'a Value, list: &str, key: &str, value: &str) -> &'a Value {
+    snap[list].as_array().unwrap().iter().find(|v| v[key] == value).unwrap_or_else(|| panic!("no {list} with {key} {value}"))
+}
+
+#[tokio::test]
+async fn an_import_adds_the_backup_anew_and_is_undone_whole() {
+    let s = source().await;
+    let tar = export(&s.t, &s.alice).await;
+    let before = s.t.snapshot(&s.alice).await;
+
+    let t = TestApp::new();
+    let me = t.admin().await;
+    let r = t
+        .mutate(
+            &me,
+            json!([{ "op": "folder.create", "id": id(), "name": "工作" }, { "op": "task.create", "id": id(), "title": "本来就有" }]),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = t.call("PUT", "/ai/notes", Some(&me), Some(json!({ "folder_id": null, "text": "原来的说明" }))).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+
+    let (first, uploaded) = (id(), upload(&t, &me, &tar).await);
+    let r = import(&t, &me, &first, &uploaded).await;
+    assert_eq!((r.status, &r.body["tasks"], &r.body["folders"]), (StatusCode::OK, &json!(6), &json!(3)), "{}", r.body);
+    let made = r.body;
+    // In the history, though made of no operations.
+    assert_eq!(t.ok(&me, "log", json!({ "limit": 1 })).await["data"][0]["batch"], made["batch"]);
+    let snap = t.snapshot(&me).await;
+    assert_eq!(roots(&snap), ["共享", "工作", "工作 副本"], "beside what was there, under a name of its own");
+    assert_eq!(
+        tasks(&snap),
+        [(1, "本来就有"), (2, "根目录的事"), (3, "写提纲"), (4, "写正文"), (5, "背单词"), (6, "带附件的"), (7, "Bob 加的")],
+        "numbered after what was there, in the order they were"
+    );
+    let old: Vec<&Value> =
+        ["tasks", "folders", "ai_jobs", "attachments"].iter().flat_map(|l| before[*l].as_array().unwrap()).map(|v| &v["id"]).collect();
+    for list in ["tasks", "folders", "ai_jobs", "attachments"] {
+        assert!(snap[list].as_array().unwrap().iter().all(|v| !old.contains(&&v["id"])), "{list} have new ids");
+    }
+    let me_id = t.me(&me).await;
+    assert!(snap["tasks"].as_array().unwrap().iter().all(|t| t["created_by"] == me_id.as_str()));
+    let (outline, draft) = (find(&snap, "tasks", "title", "写提纲"), find(&snap, "tasks", "title", "写正文"));
+    assert_eq!(snap["dependencies"][0]["before"], outline["id"]);
+    assert_eq!(snap["dependencies"][0]["after"], draft["id"]);
+    let daily = find(&snap, "tasks", "title", "背单词");
+    assert_eq!(daily["completions"]["count"], 1);
+    assert_eq!(snap["completions"][0]["task_id"], daily["id"]);
+    let copy = find(&snap, "folders", "name", "工作 副本");
+    assert_eq!(find(&snap, "folders", "name", "周报")["parent_id"], copy["id"]);
+
+    let attached = find(&snap, "tasks", "title", "带附件的");
+    let a = &snap["attachments"][0];
+    assert_eq!((&a["name"], &a["type"], &a["task_id"]), (&json!("清单.txt"), &json!("text/plain"), &attached["id"]));
+    assert_eq!(a["file"], uploaded["files"][&s.attachment]);
+    assert_eq!(attached["description"], format!("见 [清单](attachment:{})", a["id"].as_str().unwrap()));
+    assert_eq!(t.download(&me, a["file"].as_str().unwrap()).await.2, b"milk");
+    // Its id no longer its file's, it goes with an export again.
+    let again = database(&export(&t, &me).await);
+    assert_eq!(column(&Connection::open(&again).unwrap(), "SELECT file_id FROM attachments"), [a["file"].as_str().unwrap()]);
+    let _ = std::fs::remove_file(again);
+
+    let job = &snap["ai_jobs"][0];
+    assert_eq!((&job["state"], &job["error"], &job["folder_id"]), (&json!("failed"), &json!("导入的请求，重试后整理"), &copy["id"]));
+    let notes = t.call("GET", "/ai/notes", Some(&me), None).await.body;
+    let mut notes: Vec<(&Value, &str)> = notes.as_array().unwrap().iter().map(|n| (&n["folder_id"], n["text"].as_str().unwrap())).collect();
+    notes.sort_by_key(|n| n.1);
+    assert_eq!(notes, [(&Value::Null, "原来的说明"), (&copy["id"], "工作说明")], "a global note already there stays");
+    assert_eq!(snap["shares"], json!([]));
+
+    // Sent again, as when the reply was lost: what it did then.
+    let r = import(&t, &me, &first, &uploaded).await;
+    assert_eq!((r.status, &r.body), (StatusCode::OK, &made));
+    assert_eq!(tasks(&t.snapshot(&me).await).len(), 7);
+    // Imported again: another copy.
+    let r = import(&t, &me, &id(), &upload(&t, &me, &tar).await).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let snap = t.snapshot(&me).await;
+    assert_eq!(roots(&snap), ["共享", "共享 副本", "工作", "工作 副本", "工作 副本 2"]);
+    assert_eq!(tasks(&snap).last(), Some(&(13, "Bob 加的")));
+
+    t.ok(&me, "undo", json!({ "batch": made["batch"] })).await;
+    let snap = t.snapshot(&me).await;
+    assert_eq!(roots(&snap), ["共享 副本", "工作", "工作 副本 2"]);
+    assert_eq!(tasks(&snap).len(), 7);
+    assert_eq!(snap["attachments"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn plugins_go_with_an_export_and_come_back_off() {
+    use crate::plugins::{check, install, package};
+    let t = TestApp::new();
+    let alice = t.admin().await;
+    let (_, before) = check(&t, &alice, &package("0.9.0")).await;
+    assert_eq!(t.mutate(&alice, json!([install(&before)])).await.status, StatusCode::OK);
+    let (_, checked) = check(&t, &alice, &package("1.0.0")).await;
+    assert_eq!(t.mutate(&alice, json!([install(&checked)])).await.status, StatusCode::OK);
+    let tar = export(&t, &alice).await;
+    let package = checked["file"].as_str().unwrap();
+    assert!(entries(&tar).iter().any(|(name, _)| *name == format!("files/{package}")), "its package goes with it");
+    // Not the version before: its package stays behind, and so what refers to it.
+    let before = before["file"].as_str().unwrap();
+    assert!(!entries(&tar).iter().any(|(name, _)| *name == format!("files/{before}")));
+    let path = database(&tar);
+    let previous =
+        Connection::open(&path).unwrap().query_row("SELECT package -> '$.previous' FROM plugins", [], |r| r.get::<_, Option<String>>(0));
+    assert_eq!(previous.unwrap(), None);
+    let _ = std::fs::remove_file(path);
+
+    let me = t.user(&alice, "bob").await;
+    let (first, uploaded) = (id(), upload(&t, &me, &tar).await);
+    // One whose id is not the one its package gives, built in say, as installing it would not be.
+    let path = database(&tar);
+    for wrong in ["calendar", "file/tomato"] {
+        let edited = temp("db");
+        std::fs::copy(&path, &edited).unwrap();
+        Connection::open(&edited).unwrap().execute("UPDATE plugins SET id = ?1", [wrong]).unwrap();
+        let mut body = uploaded.clone();
+        body["database"] = id().into();
+        t.upload(&me, body["database"].as_str().unwrap(), "application/vnd.sqlite3", &std::fs::read(&edited).unwrap()).await;
+        let r = import(&t, &me, &id(), &body).await;
+        assert_eq!(
+            (r.status, r.body["message"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("这不是 NextTodo 的备份，或文件已损坏")),
+            "{}",
+            r.body
+        );
+        let _ = std::fs::remove_file(edited);
+    }
+    // One from GitHub is known by its repository.
+    let carol = t.user(&alice, "carol").await;
+    let edited = temp("db");
+    std::fs::copy(&path, &edited).unwrap();
+    Connection::open(&edited).unwrap().execute("UPDATE plugins SET id = 'juniexd/pomodoro'", []).unwrap();
+    let mut body = upload(&t, &carol, &tar).await;
+    body["database"] = id().into();
+    t.upload(&carol, body["database"].as_str().unwrap(), "application/vnd.sqlite3", &std::fs::read(&edited).unwrap()).await;
+    assert_eq!(import(&t, &carol, &id(), &body).await.status, StatusCode::OK);
+    assert_eq!(t.snapshot(&carol).await["plugins"][0]["id"], "juniexd/pomodoro");
+    let _ = std::fs::remove_file(edited);
+    let _ = std::fs::remove_file(path);
+    let r = import(&t, &me, &first, &uploaded).await;
+    assert_eq!((r.status, &r.body["plugins"], &r.body["skipped_plugins"]), (StatusCode::OK, &json!(["番茄钟"]), &json!([])), "{}", r.body);
+    let made = r.body;
+    let plugin = t.snapshot(&me).await["plugins"][0].clone();
+    assert_eq!((&plugin["id"], &plugin["on"], &plugin["package"]["unconfirmed"]), (&json!("file/pomodoro"), &json!("none"), &json!(true)));
+    let file = plugin["package"]["file"].as_str().unwrap().to_owned();
+    assert_eq!(file, uploaded["files"][package]);
+    let (db, files, later) = (t.state.db.clone(), t.state.files.clone(), t.state.clock.now() + 182 * 24 * 3600 * 1000);
+    db.call(move |c| attachments::clear(c, &files, later)).await.unwrap();
+    assert_eq!(t.download(&me, &file).await.0, StatusCode::OK, "in use, not cleared");
+
+    // Imported again: the one there stays as it was.
+    let r = import(&t, &me, &id(), &upload(&t, &me, &tar).await).await;
+    assert_eq!((&r.body["plugins"], &r.body["skipped_plugins"]), (&json!([]), &json!(["番茄钟"])), "{}", r.body);
+    // Undone, an import leaves its plugins, as plugins are never undone.
+    t.ok(&me, "undo", json!({ "batch": made["batch"] })).await;
+    assert_eq!(t.snapshot(&me).await["plugins"][0], plugin);
+
+    // Updated but left off, what it may do is still to be agreed to; turned on, it is.
+    let (_, newer) = check(&t, &me, &crate::plugins::package("1.1.0")).await;
+    assert_eq!(t.mutate(&me, json!([install(&newer)])).await.status, StatusCode::OK);
+    assert_eq!(t.snapshot(&me).await["plugins"][0]["package"]["unconfirmed"], true);
+    assert_eq!(t.mutate(&me, json!([{ "op": "plugin.enable", "plugin": "file/pomodoro", "on": "all" }])).await.status, StatusCode::OK);
+    assert_eq!(t.snapshot(&me).await["plugins"][0]["package"].get("unconfirmed"), None);
+}
+
+/// What Pomodoro keeps, of `task` in `folder`: keyed by the task, the folder in it, the task in some text.
+fn kept(task: &str, folder: &str) -> Value {
+    let mut value = Map::new();
+    value.insert("folder".into(), folder.into());
+    value.insert("note".into(), format!("见 {task}").into());
+    value.insert(task.into(), json!([task]));
+    value.into()
+}
+
+#[tokio::test]
+async fn a_plugins_data_and_badges_come_with_it_by_the_new_ids() {
+    use crate::plugins::{check, install, package};
+    let t = TestApp::new();
+    let alice = t.admin().await;
+    let installed = async |s: &str| {
+        let (_, checked) = check(&t, s, &package("1.0.0")).await;
+        assert_eq!(t.mutate(s, json!([install(&checked)])).await.status, StatusCode::OK);
+        checked["file"].clone()
+    };
+    let set = |generation: &Value, key: &str, value: Value| json!({ "op": "plugin.set", "plugin": "file/pomodoro", "generation": generation, "key": key, "value": value });
+    let generation = installed(&alice).await;
+    let (folder, task) = (id(), id());
+    let badge = json!({ "op": "plugin.badge", "plugin": "file/pomodoro", "generation": generation, "task": task, "badge": { "text": "3", "color": "primary" } });
+    let r = t
+        .mutate(
+            &alice,
+            json!([
+                { "op": "folder.create", "id": folder, "name": "习惯" },
+                { "op": "task.create", "id": task, "title": "跑步", "folder_id": folder },
+                set(&generation, &task, kept(&task, &folder)),
+                badge,
+            ]),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let tar = export(&t, &alice).await;
+
+    let me = t.user(&alice, "bob").await;
+    let r = import(&t, &me, &id(), &upload(&t, &me, &tar).await).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let snap = t.snapshot(&me).await;
+    let (folder2, task2) =
+        (find(&snap, "folders", "name", "习惯")["id"].as_str().unwrap(), find(&snap, "tasks", "title", "跑步")["id"].as_str().unwrap());
+    let mut renewed = kept(task2, folder2);
+    // Within other text, it is as it was.
+    renewed["note"] = format!("见 {task}").into();
+    assert_eq!(snap["plugin_data"], json!([{ "plugin": "file/pomodoro", "key": task2, "value": renewed }]));
+    assert_eq!(snap["plugin_badges"], json!([{ "plugin": "file/pomodoro", "task": task2, "text": "3", "color": "primary" }]));
+    assert_eq!(snap["plugins"][0]["package"]["generation"], snap["plugins"][0]["package"]["file"], "its data as of its package");
+
+    // Removed with its data kept, a plugin is there still: not imported over it.
+    let carol = t.user(&alice, "carol").await;
+    let generation = installed(&carol).await;
+    t.mutate(&carol, json!([set(&generation, "goal", json!(8))])).await;
+    t.mutate(&carol, json!([{ "op": "plugin.remove", "plugin": "file/pomodoro", "keep_data": true }])).await;
+    let r = import(&t, &carol, &id(), &upload(&t, &carol, &tar).await).await;
+    assert_eq!((&r.body["plugins"], &r.body["skipped_plugins"]), (&json!([]), &json!(["番茄钟"])), "{}", r.body);
+    let snap = t.snapshot(&carol).await;
+    assert_eq!((&snap["plugins"], snap["plugin_data"].as_array().unwrap().len(), &snap["plugin_badges"]), (&json!([]), 1, &json!([])));
+}
+
+#[tokio::test]
+async fn an_import_that_wont_do_adds_nothing() {
+    let s = source().await;
+    let tar = export(&s.t, &s.alice).await;
+    let t = TestApp::new();
+    let me = t.admin().await;
+    let uploaded = upload(&t, &me, &tar).await;
+    let refused = |r: Reply, message: &str| {
+        assert_eq!((r.status, r.body["message"].as_str()), (StatusCode::BAD_REQUEST, Some(message)), "{}", r.body);
+    };
+
+    let read = t.call("POST", "/tokens", Some(&me), Some(json!({ "name": "看看", "scope": "read" }))).await.body["secret"].clone();
+    assert_eq!(import(&t, read.as_str().unwrap(), &id(), &uploaded).await.status, StatusCode::FORBIDDEN);
+
+    let mut without = uploaded.clone();
+    without["files"] = json!({});
+    refused(import(&t, &me, &id(), &without).await, "以下附件或插件的文件未上传成功：清单.txt");
+    let mut other = uploaded.clone();
+    let wrong = id();
+    t.upload(&me, &wrong, "application/octet-stream", b"eggs and milk").await;
+    other["files"][&s.attachment] = wrong.into();
+    refused(import(&t, &me, &id(), &other).await, "以下附件或插件的文件未上传成功：清单.txt");
+    let mut missing = uploaded.clone();
+    missing["database"] = id().into();
+    refused(import(&t, &me, &id(), &missing).await, "备份的数据库未上传");
+
+    let path = database(&tar);
+    let edits = [
+        (
+            "INSERT INTO users (id, username, display_name, password_hash, created_at) VALUES ('x', 'bob', 'Bob', '', 0)",
+            "备份中有多个用户，无法导入",
+        ),
+        ("DELETE FROM users", "备份中无数据"),
+        ("PRAGMA user_version = 100000", "备份来自更新版本的 NextTodo，请先更新服务端"),
+        // Folders in one another, shared as the live data's are read; and dependencies round in a circle.
+        (
+            "INSERT INTO members (folder_id, user_id) SELECT id, (SELECT id FROM users) FROM folders WHERE name = '工作';
+             UPDATE folders SET parent_id = (SELECT id FROM folders WHERE name = '周报') WHERE name = '工作'",
+            "这不是 NextTodo 的备份，或文件已损坏",
+        ),
+        (
+            "INSERT INTO dependencies (before_id, after_id, owner_id, created_at) SELECT after_id, before_id, owner_id, created_at FROM dependencies",
+            "这不是 NextTodo 的备份，或文件已损坏",
+        ),
+    ];
+    for (sql, message) in edits {
+        let edited = temp("db");
+        std::fs::copy(&path, &edited).unwrap();
+        Connection::open(&edited).unwrap().execute_batch(sql).unwrap();
+        let mut body = uploaded.clone();
+        body["database"] = id().into();
+        t.upload(&me, body["database"].as_str().unwrap(), "application/vnd.sqlite3", &std::fs::read(&edited).unwrap()).await;
+        refused(import(&t, &me, &id(), &body).await, message);
+        let _ = std::fs::remove_file(edited);
+    }
+    let mut body = uploaded.clone();
+    body["database"] = id().into();
+    t.upload(&me, body["database"].as_str().unwrap(), "application/vnd.sqlite3", b"not a database").await;
+    refused(import(&t, &me, &id(), &body).await, "这不是 NextTodo 的备份，或文件已损坏");
+
+    let snap = t.snapshot(&me).await;
+    assert_eq!((snap["tasks"].as_array().unwrap().len(), snap["folders"].as_array().unwrap().len()), (0, 0));
+    // What failed took none of the files: the backup imports with them still.
+    assert_eq!(import(&t, &me, &id(), &uploaded).await.status, StatusCode::OK);
+    let _ = std::fs::remove_file(path);
+}

@@ -1,7 +1,10 @@
 package cn.juniexd.nexttodo
 
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import com.getcapacitor.plugin.WebView
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -98,11 +101,11 @@ object WebUpdate {
      * version; nothing when there is none to download. Fails while another download is under way,
      * one the page before a recreated activity started say, so that this check is not taken as done. */
     suspend fun update(context: Context, server: String): String? = withContext(Dispatchers.IO) {
-        if (!busy.compareAndSet(false, true)) throw Unavailable("正在下载另一个版本")
+        if (!busy.compareAndSet(false, true)) throw Unavailable("another version is downloading")
         try {
             val info = JSONObject(String(download("$server/app/web.json")))
             // A commit, which names a directory here.
-            val version = info.getString("version").takeIf { it.matches(Regex("[0-9a-f]{7,40}")) } ?: throw Unavailable("版本号无效")
+            val version = info.getString("version").takeIf { it.matches(Regex("[0-9a-f]{7,40}")) } ?: throw Unavailable("the version given is not a commit")
             val prefs = prefs(context)
             val known = setOf(running, prefs.getString("staged", null)) + prefs.getStringSet("bad", null).orEmpty()
             if (version in known || info.getInt("native") > BuildConfig.NATIVE) return@withContext null
@@ -110,7 +113,7 @@ object WebUpdate {
             val files = info.getJSONArray("files")
             for (i in 0 until files.length()) {
                 val path = files.getString(i)
-                if (path.split('/').any { it.isEmpty() || it == "." || it == ".." }) throw Unavailable("文件路径无效：$path")
+                if (path.split('/').any { it.isEmpty() || it == "." || it == ".." }) throw Unavailable("file path $path is not one inside")
                 val to = File(part, path).apply { parentFile!!.mkdirs() }
                 // Vite names these after their content: the same name is the same file.
                 val have = if (path.startsWith("assets/")) current(context, path) else null
@@ -121,7 +124,7 @@ object WebUpdate {
                 }
             }
             // Released again meanwhile, the server may have given files of the next build.
-            if (JSONObject(String(download("$server/app/web.json"))).getString("version") != version) throw Unavailable("服务器上的版本已更新，下次再下载")
+            if (JSONObject(String(download("$server/app/web.json"))).getString("version") != version) throw Unavailable("the server's version has changed since; next time")
             File(part, "app").mkdirs()
             File(part, "app/web.json").writeText(info.toString())
             stage(context, part, version)
@@ -138,7 +141,7 @@ object WebUpdate {
         val into = File(builds(context), version)
         into.deleteRecursively()
         into.parentFile!!.mkdirs()
-        if (!part.renameTo(into)) throw IOException("下载新版本失败：无法保存新版本")
+        if (!part.renameTo(into)) throw UserError(Language.speaking(context).getString(R.string.version_not_saved))
         prefs.getString("staged", null)?.let { File(builds(context), it).deleteRecursively() }
         prefs.edit().putString("staged", version).commit()
     }
@@ -160,13 +163,53 @@ object WebUpdate {
 class Unavailable(message: String) : IOException(message)
 
 /** The file at `url`; throws `Unavailable` when the server does not give it. */
-fun download(url: String): ByteArray {
+fun download(url: String): ByteArray = download(url, hurried = false) {}
+
+/** The file at the first of `urls`, the same file in other places, that gives it in good time; and
+ * which that was. One that fails, sends nothing for 20 s, or after 10 s would at its pace take over two
+ * minutes more, gives way to the next; the last is waited for (docs/design/updates.md#下载源). Tells
+ * `percent` how much of the one downloading has come, as it grows, should its size be known; and that
+ * it is not, `null`, on going to the next. */
+fun downloadFirst(urls: List<String>, percent: (Int?) -> Unit): Pair<ByteArray, Int> {
+    for ((i, url) in urls.withIndex().toList().dropLast(1)) {
+        try {
+            return download(url, hurried = true, percent) to i
+        } catch (e: IOException) {
+            Log.w(NextTodoApp.TAG, "downloading $url given up, trying the next", e)
+            percent(null)
+        }
+    }
+    return download(urls.last(), hurried = false, percent) to urls.lastIndex
+}
+
+private fun download(url: String, hurried: Boolean, percent: (Int?) -> Unit): ByteArray {
     val c = URL(url).openConnection() as HttpURLConnection
     try {
         c.connectTimeout = 10_000
-        c.readTimeout = 30_000
+        c.readTimeout = if (hurried) 20_000 else 30_000
         if (c.responseCode != 200) throw Unavailable("${c.responseCode}：$url")
-        return c.inputStream.use { it.readBytes() }
+        val total = c.contentLengthLong
+        val out = ByteArrayOutputStream(maxOf(total, 0).toInt())
+        val start = SystemClock.elapsedRealtime()
+        var told = -1
+        c.inputStream.use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                val done = if (total > 0) (out.size() * 100L / total).toInt() else -1
+                if (done != told) {
+                    told = done
+                    percent(done)
+                }
+                val ms = SystemClock.elapsedRealtime() - start
+                if (hurried && total > 0 && ms > 10_000 && (total - out.size()) * ms / out.size() > 120_000) {
+                    throw IOException("too slow: ${out.size()} of $total bytes in $ms ms")
+                }
+            }
+        }
+        return out.toByteArray()
     } finally {
         c.disconnect()
     }

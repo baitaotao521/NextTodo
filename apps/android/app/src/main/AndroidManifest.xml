@@ -14,26 +14,166 @@
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
-            android:name=".MainActivity"
+            android:name=".AppActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
             android:exported="true">
 
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
-            <!-- The widget and reminders open a task, the home page or quick add as
-                 nexttodo://task/<id>, nexttodo://home, nexttodo://add. -->
+            <!-- The widgets and reminders open a task, the home page or the calendar as
+                 nexttodo://task/<id>, nexttodo://home, nexttodo://calendar; the quick add card
+                 another page as nexttodo://page/<path>. nexttodo://add is the card's. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="nexttodo" />
+                <data android:host="task" />
+                <data android:host="home" />
+                <data android:host="calendar" />
+                <data android:host="page" />
             </intent-filter>
 
         </activity>
+
+        <!-- The home screen's way in, one for each app icon, one enabled at a time; long pressed, the
+             quick add card. The default keeps the name the app's launcher entry has always had, so the
+             home screen keeps its icon. docs/android.md#app-图标. -->
+        <activity-alias android:name=".MainActivity" android:icon="@mipmap/ic_launcher" android:enabled="true" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.emerald_white" android:icon="@mipmap/ic_launcher_emerald_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.lime_dark" android:icon="@mipmap/ic_launcher_lime_dark" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.lime_white" android:icon="@mipmap/ic_launcher_lime_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.cyan_dark" android:icon="@mipmap/ic_launcher_cyan_dark" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.cyan_white" android:icon="@mipmap/ic_launcher_cyan_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.blue_dark" android:icon="@mipmap/ic_launcher_blue_dark" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.blue_white" android:icon="@mipmap/ic_launcher_blue_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.indigo_dark" android:icon="@mipmap/ic_launcher_indigo_dark" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.indigo_white" android:icon="@mipmap/ic_launcher_indigo_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.purple_dark" android:icon="@mipmap/ic_launcher_purple_dark" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.purple_white" android:icon="@mipmap/ic_launcher_purple_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.pink_dark" android:icon="@mipmap/ic_launcher_pink_dark" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.pink_white" android:icon="@mipmap/ic_launcher_pink_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.gray_dark" android:icon="@mipmap/ic_launcher_gray_dark" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.gray_white" android:icon="@mipmap/ic_launcher_gray_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.mono_dark" android:icon="@mipmap/ic_launcher_mono_dark" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".icon.mono_white" android:icon="@mipmap/ic_launcher_mono_white" android:enabled="false" android:exported="true" android:targetActivity=".AppActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <!-- The quick add card over another app, also what other apps share: a task of its own, not
+             one to come back to. docs/android.md#快速添加小窗. -->
+        <activity
+            android:name=".QuickAddActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:theme="@style/QuickAdd">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- "Add to NextTodo" in the menu of text selected in other apps. -->
+            <intent-filter android:label="@string/add_to_nexttodo">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- From tools that open links, with the text to add: nexttodo://add?text=… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nexttodo" android:host="add" />
+            </intent-filter>
+        </activity>
+
+        <!-- The quick add card as a shortcut made the old way, by home screens and tools that only
+             know that: docs/android.md#快速添加小窗. -->
+        <activity
+            android:name=".QuickAddShortcut"
+            android:exported="true"
+            android:label="@string/quick_add"
+            android:icon="@drawable/ic_shortcut_add"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".QuickAddTile"
+            android:exported="true"
+            android:icon="@drawable/ic_add"
+            android:label="@string/quick_add"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Scanning the QR code a desktop shows to pair with: docs/android.md#扫码连接. -->
+        <activity
+            android:name=".ScanActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar" />
 
         <!-- Restarts the app from a process of its own: Restart.kt. -->
         <activity
@@ -44,7 +184,7 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- The reminder card opened from a notification: a card at the bottom over what is on screen,
-             not a task to come back to. docs/android.md#通知. -->
+             not a task to come back to. docs/android/reminders.md#通知. -->
         <activity
             android:name=".reminders.SnoozeActivity"
             android:exported="false"
@@ -53,7 +193,7 @@
             android:launchMode="singleTask"
             android:theme="@style/Popup" />
 
-        <!-- The reminders' alarm, and what may have missed it. docs/android.md#截止提醒. -->
+        <!-- The reminders' alarm, and what may have missed it. docs/android/reminders.md#提醒. -->
         <receiver
             android:name=".reminders.ReminderReceiver"
             android:exported="false">
@@ -65,7 +205,7 @@
 
         <receiver
             android:name=".widget.NextWidgetReceiver"
-            android:label="@string/app_name"
+            android:label="@string/next_widget_name"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -73,6 +213,61 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/next_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.AgendaWidgetReceiver"
+            android:label="@string/agenda_widget_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <!-- To set the alarm that draws it and “一周” again on time: Agenda.redrawAt. -->
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/agenda_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.WeekWidgetReceiver"
+            android:label="@string/week_widget_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/week_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TimelineWidgetReceiver"
+            android:label="@string/timeline_widget_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/timeline_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MonthWidgetReceiver"
+            android:label="@string/month_widget_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/month_widget_info" />
         </receiver>
 
         <provider
@@ -91,12 +286,24 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To install the newer APK the server offers: docs/android.md#更新. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- To write the tasks with a deadline into the system calendar: docs/android.md#写进系统日历. -->
+    <!-- To write the tasks with a deadline into the system calendar: docs/android.md#写入系统日历. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
-    <!-- Reminders: docs/android.md#截止提醒. The card draws over other apps: #弹窗提醒. -->
+    <!-- Reminders: docs/android/reminders.md#提醒. The card draws over other apps: #弹窗提醒. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Scanning a QR code to pair with a desktop: docs/android.md#扫码连接. Not needed to install. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Finding the paired computer when its address has changed: docs/local/lan.md#地址变了. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- The camera app, for 拍照 in attachments: unseen, Capacitor falls back to the photo picker. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
 </manifest>

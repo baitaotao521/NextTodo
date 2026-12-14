@@ -1,0 +1,6 @@
+{
+  "float": [
+    { "name": "in_light", "value": "1" },
+    { "name": "in_dark", "value": "0" }
+  ]
+}

@@ -1,0 +1,296 @@
+{
+  "string": [
+    {
+      "name": "setting_reminders",
+      "value": "设置提醒"
+    },
+    {
+      "name": "clearing_reminders",
+      "value": "清除提醒"
+    },
+    {
+      "name": "failed_retry",
+      "value": "%s失败，请稍后重试"
+    },
+    {
+      "name": "list_separator",
+      "value": "、"
+    },
+    {
+      "name": "reading_calendar_permission",
+      "value": "读取日历权限"
+    },
+    {
+      "name": "asking_calendar",
+      "value": "请求日历权限"
+    },
+    {
+      "name": "reminders_calendar",
+      "value": "NextTodo 提醒"
+    },
+    {
+      "name": "calendar_reason",
+      "value": "提醒写入系统日历，由日历弹出"
+    },
+    {
+      "name": "reading_attachment",
+      "value": "读取附件"
+    },
+    {
+      "name": "opening_attachment",
+      "value": "打开附件"
+    },
+    {
+      "name": "saving_attachment",
+      "value": "保存附件"
+    },
+    {
+      "name": "no_app_for_file",
+      "value": "无可打开此类文件的应用"
+    },
+    {
+      "name": "reading_shared",
+      "value": "读取分享的内容"
+    },
+    {
+      "name": "reading_shared_file",
+      "value": "读取分享的第 %d 个文件"
+    },
+    {
+      "name": "language",
+      "value": "zh"
+    },
+    {
+      "name": "opening_local",
+      "value": "打开本机模式"
+    },
+    {
+      "name": "starting_local",
+      "value": "启动本机模式"
+    },
+    {
+      "name": "switching_local",
+      "value": "切换本机模式"
+    },
+    {
+      "name": "backing_up",
+      "value": "备份"
+    },
+    {
+      "name": "reading_backup",
+      "value": "读取备份"
+    },
+    {
+      "name": "restoring",
+      "value": "恢复"
+    },
+    {
+      "name": "reading_calendar_settings",
+      "value": "读取日历设置"
+    },
+    {
+      "name": "updating_calendar",
+      "value": "更新系统日历"
+    },
+    {
+      "name": "clearing_calendar",
+      "value": "删除写入日历的日程"
+    },
+    {
+      "name": "widget_next",
+      "value": "接下来"
+    },
+    {
+      "name": "widget_next_description",
+      "value": "显示当前可做的事项，点按圆圈即可完成"
+    },
+    {
+      "name": "widget_agenda",
+      "value": "日程"
+    },
+    {
+      "name": "widget_agenda_description",
+      "value": "按天列出今天起 7 天截止的事项"
+    },
+    {
+      "name": "widget_week",
+      "value": "一周"
+    },
+    {
+      "name": "widget_week_description",
+      "value": "选择一天，查看当天截止的事项，点按圆圈即可完成"
+    },
+    {
+      "name": "nothing_due_on_day",
+      "value": "这天无截止的事项"
+    },
+    {
+      "name": "nothing_open_on_day",
+      "value": "这天无未完成的事项"
+    },
+    {
+      "name": "today_in_week",
+      "value": "今"
+    },
+    {
+      "name": "day_off_mark",
+      "value": "休"
+    },
+    {
+      "name": "workday_mark",
+      "value": "班"
+    },
+    {
+      "name": "widget_timeline",
+      "value": "时间轴"
+    },
+    {
+      "name": "widget_timeline_description",
+      "value": "按钟点查看一周截止的事项，点按空格添加到该钟点"
+    },
+    {
+      "name": "all_day",
+      "value": "全天"
+    },
+    {
+      "name": "widget_month",
+      "value": "月历"
+    },
+    {
+      "name": "widget_month_description",
+      "value": "按月查看每天截止的事项"
+    },
+    {
+      "name": "overdue",
+      "value": "已逾期"
+    },
+    {
+      "name": "today",
+      "value": "今天"
+    },
+    {
+      "name": "tomorrow",
+      "value": "明天"
+    },
+    {
+      "name": "weekday_date",
+      "value": "%s %s"
+    },
+    {
+      "name": "a_later_time",
+      "value": "之后的一次"
+    },
+    {
+      "name": "open_to_sign_in",
+      "value": "打开 NextTodo 登录"
+    },
+    {
+      "name": "nothing_ready",
+      "value": "暂无可做的事项"
+    },
+    {
+      "name": "nothing_due_today",
+      "value": "今天暂无要截止的可做事项"
+    },
+    {
+      "name": "nothing_due_in_week",
+      "value": "7 天内暂无要截止的可做事项"
+    },
+    {
+      "name": "done_today",
+      "value": "今天已完成"
+    },
+    {
+      "name": "follow_up_due",
+      "value": "后续 %s"
+    },
+    {
+      "name": "later_than_follow_up",
+      "value": "晚于后续"
+    },
+    {
+      "name": "due_today",
+      "value": "今天%s"
+    },
+    {
+      "name": "due_yesterday",
+      "value": "昨天%s"
+    },
+    {
+      "name": "due_tomorrow",
+      "value": "明天%s"
+    },
+    {
+      "name": "left",
+      "value": "剩余 %s"
+    },
+    {
+      "name": "overdue_by",
+      "value": "逾期 %s"
+    },
+    {
+      "name": "completing",
+      "value": "完成“%s”"
+    },
+    {
+      "name": "failed_because",
+      "value": "%s失败：%s"
+    },
+    {
+      "name": "failed_offline",
+      "value": "%s失败：无法连接，请检查网络后重试"
+    },
+    {
+      "name": "refreshing",
+      "value": "刷新"
+    },
+    {
+      "name": "server_error",
+      "value": "服务器错误（%d），请稍后重试"
+    },
+    {
+      "name": "reading_widgets",
+      "value": "读取小组件"
+    },
+    {
+      "name": "setting_widget_filter",
+      "value": "设置小组件的筛选"
+    },
+    {
+      "name": "updating_widgets",
+      "value": "更新小组件"
+    },
+    {
+      "name": "updating_days",
+      "value": "更新小组件的日子"
+    },
+    {
+      "name": "updating_colors",
+      "value": "更新小组件的颜色"
+    },
+    {
+      "name": "updating_countdown",
+      "value": "更新小组件的倒数日"
+    },
+    {
+      "name": "setting_look",
+      "value": "设置小组件的外观"
+    },
+    {
+      "name": "reading_changes",
+      "value": "读取小组件中的改动"
+    },
+    {
+      "name": "deleting_changes",
+      "value": "删除小组件中的改动"
+    },
+    {
+      "name": "deleting_others_changes",
+      "value": "删除小组件中其他账号的改动"
+    },
+    {
+      "name": "setting_language",
+      "value": "设置语言"
+    }
+  ]
+}

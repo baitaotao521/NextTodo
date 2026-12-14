@@ -1,0 +1,46 @@
+{
+  "name": "@nexttodo/plugin",
+  "version": "1.0.0",
+  "description": "The types, build and check tool of NextTodo plugins",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JunieXD/NextTodo.git",
+    "directory": "packages/plugin"
+  },
+  "type": "module",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts"
+    },
+    "./plugin.schema.json": "./plugin.schema.json"
+  },
+  "bin": {
+    "nexttodo-plugin": "bin/nexttodo-plugin.js"
+  },
+  "files": [
+    "bin",
+    "index.d.ts",
+    "types",
+    "wasm",
+    "plugin.schema.json"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "bash scripts/wasm.sh && pnpm types",
+    "prepack": "pnpm build",
+    "types": "tsc -p tsconfig.types.json && cp ../../apps/web/src/api/types/Manifest.schema.json plugin.schema.json",
+    "check": "pnpm build && tsc && tsc -p test && cd test && node ../bin/nexttodo-plugin.js build && node ../bin/nexttodo-plugin.js check --strict"
+  },
+  "peerDependencies": {
+    "vite": ">=8"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "6.0.3",
+    "vite": "8.3.5"
+  }
+}

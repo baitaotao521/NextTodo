@@ -1,0 +1,2 @@
+-- The settings that go with the account may keep a chain's finished tasks in place (docs/ui/settings.md).
+-- The tables stay as they are, but older versions must turn down snapshots and backups with it.

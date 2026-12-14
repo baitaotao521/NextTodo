@@ -1,0 +1,308 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "NextTodo"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "NextTodo"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "NextTodo"
+    },
+    {
+      "name": "setting_reminders",
+      "value": "Setting the reminders"
+    },
+    {
+      "name": "clearing_reminders",
+      "value": "Clearing the reminders"
+    },
+    {
+      "name": "failed_retry",
+      "value": "%s failed. Please try again later"
+    },
+    {
+      "name": "list_separator",
+      "value": ", "
+    },
+    {
+      "name": "reading_calendar_permission",
+      "value": "Reading the calendar permission"
+    },
+    {
+      "name": "asking_calendar",
+      "value": "Asking for the calendar"
+    },
+    {
+      "name": "reminders_calendar",
+      "value": "NextTodo reminders"
+    },
+    {
+      "name": "calendar_reason",
+      "value": "Reminders are written to the system calendar, which shows them"
+    },
+    {
+      "name": "reading_attachment",
+      "value": "Reading the attachment"
+    },
+    {
+      "name": "opening_attachment",
+      "value": "Opening the attachment"
+    },
+    {
+      "name": "saving_attachment",
+      "value": "Saving the attachment"
+    },
+    {
+      "name": "no_app_for_file",
+      "value": "No app can open this kind of file"
+    },
+    {
+      "name": "reading_shared",
+      "value": "Reading what was shared"
+    },
+    {
+      "name": "reading_shared_file",
+      "value": "Reading shared file %d"
+    },
+    {
+      "name": "language",
+      "value": "en"
+    },
+    {
+      "name": "opening_local",
+      "value": "Opening local mode"
+    },
+    {
+      "name": "starting_local",
+      "value": "Starting local mode"
+    },
+    {
+      "name": "switching_local",
+      "value": "Switching local mode"
+    },
+    {
+      "name": "backing_up",
+      "value": "Backing up"
+    },
+    {
+      "name": "reading_backup",
+      "value": "Reading the backup"
+    },
+    {
+      "name": "restoring",
+      "value": "Restoring"
+    },
+    {
+      "name": "reading_calendar_settings",
+      "value": "Reading the calendar settings"
+    },
+    {
+      "name": "updating_calendar",
+      "value": "Updating the system calendar"
+    },
+    {
+      "name": "clearing_calendar",
+      "value": "Deleting the events written to the calendar"
+    },
+    {
+      "name": "widget_next",
+      "value": "Next"
+    },
+    {
+      "name": "widget_next_description",
+      "value": "Shows what you can do now; tap a circle to complete it"
+    },
+    {
+      "name": "widget_agenda",
+      "value": "Agenda"
+    },
+    {
+      "name": "widget_agenda_description",
+      "value": "Tasks due in the 7 days from today, by day"
+    },
+    {
+      "name": "widget_week",
+      "value": "Week"
+    },
+    {
+      "name": "widget_week_description",
+      "value": "Pick a day to see what's due; tap a circle to complete it"
+    },
+    {
+      "name": "nothing_due_on_day",
+      "value": "Nothing due this day"
+    },
+    {
+      "name": "nothing_open_on_day",
+      "value": "Nothing left open this day"
+    },
+    {
+      "name": "today_in_week",
+      "value": "Today"
+    },
+    {
+      "name": "day_off_mark",
+      "value": "H"
+    },
+    {
+      "name": "workday_mark",
+      "value": "W"
+    },
+    {
+      "name": "widget_timeline",
+      "value": "Timeline"
+    },
+    {
+      "name": "widget_timeline_description",
+      "value": "The week's tasks hour by hour; tap an empty slot to add one at that hour"
+    },
+    {
+      "name": "all_day",
+      "value": "All day"
+    },
+    {
+      "name": "widget_month",
+      "value": "Month"
+    },
+    {
+      "name": "widget_month_description",
+      "value": "What's due each day, month by month"
+    },
+    {
+      "name": "overdue",
+      "value": "Overdue"
+    },
+    {
+      "name": "today",
+      "value": "Today"
+    },
+    {
+      "name": "tomorrow",
+      "value": "Tomorrow"
+    },
+    {
+      "name": "weekday_date",
+      "value": "%s, %s"
+    },
+    {
+      "name": "a_later_time",
+      "value": "A later time"
+    },
+    {
+      "name": "open_to_sign_in",
+      "value": "Open NextTodo to sign in"
+    },
+    {
+      "name": "nothing_ready",
+      "value": "Nothing ready"
+    },
+    {
+      "name": "nothing_due_today",
+      "value": "Nothing ready is due today"
+    },
+    {
+      "name": "nothing_due_in_week",
+      "value": "Nothing ready is due in the next 7 days"
+    },
+    {
+      "name": "done_today",
+      "value": "Done today"
+    },
+    {
+      "name": "follow_up_due",
+      "value": "Follow-up %s"
+    },
+    {
+      "name": "later_than_follow_up",
+      "value": "Later than follow-up"
+    },
+    {
+      "name": "due_today",
+      "value": "today%s"
+    },
+    {
+      "name": "due_yesterday",
+      "value": "yesterday%s"
+    },
+    {
+      "name": "due_tomorrow",
+      "value": "tomorrow%s"
+    },
+    {
+      "name": "left",
+      "value": "%s left"
+    },
+    {
+      "name": "overdue_by",
+      "value": "%s overdue"
+    },
+    {
+      "name": "completing",
+      "value": "Completing “%s”"
+    },
+    {
+      "name": "failed_because",
+      "value": "%s failed: %s"
+    },
+    {
+      "name": "failed_offline",
+      "value": "%s failed: can't connect; check your network and try again"
+    },
+    {
+      "name": "refreshing",
+      "value": "Refreshing"
+    },
+    {
+      "name": "server_error",
+      "value": "Server error (%d). Please try again later"
+    },
+    {
+      "name": "reading_widgets",
+      "value": "Reading the widgets"
+    },
+    {
+      "name": "setting_widget_filter",
+      "value": "Setting the widget's filter"
+    },
+    {
+      "name": "updating_widgets",
+      "value": "Updating the widgets"
+    },
+    {
+      "name": "updating_days",
+      "value": "Updating the widgets' days"
+    },
+    {
+      "name": "updating_colors",
+      "value": "Updating the widgets' colors"
+    },
+    {
+      "name": "updating_countdown",
+      "value": "Updating the widgets' countdown"
+    },
+    {
+      "name": "setting_look",
+      "value": "Setting the widgets' look"
+    },
+    {
+      "name": "reading_changes",
+      "value": "Reading the changes from the widgets"
+    },
+    {
+      "name": "deleting_changes",
+      "value": "Deleting the changes from the widgets"
+    },
+    {
+      "name": "deleting_others_changes",
+      "value": "Deleting other accounts' changes from the widgets"
+    },
+    {
+      "name": "setting_language",
+      "value": "Setting the language"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[
+  {"why": "given a time, the defaults for one at a time", "was": null, "now": true, "reminders": [], "expect": [{"before": 15}]},
+  {"why": "given a date alone, the defaults for one", "was": null, "now": false, "reminders": [], "expect": [{"days": 0, "time": "09:00"}]},
+  {"why": "removed, none", "was": true, "now": null, "reminders": [{"before": 15}], "expect": []},
+  {"why": "moved, timed as before, kept", "was": true, "now": true, "reminders": [{"before": 60}], "expect": [{"before": 60}]},
+  {"why": "the defaults for a date go with the time given", "was": false, "now": true, "reminders": [{"days": 0, "time": "09:00"}], "expect": [{"before": 15}]},
+  {"why": "the defaults for a time go with it", "was": true, "now": false, "reminders": [{"before": 15}], "expect": [{"days": 0, "time": "09:00"}]},
+  {"why": "the defaults in another order are still the defaults", "was": true, "now": false, "reminders": [{"before": 60}, {"before": 15}], "defaults": {"timed": [{"before": 15}, {"before": 60}], "dated": [{"days": 0, "time": "09:00"}]}, "expect": [{"days": 0, "time": "09:00"}]},
+  {"why": "changed by hand, those some time before go with the time", "was": true, "now": false, "reminders": [{"before": 30}, {"days": 1, "time": "20:00"}], "expect": [{"days": 1, "time": "20:00"}]},
+  {"why": "changed by hand, all kept as a time comes", "was": false, "now": true, "reminders": [{"days": 1, "time": "20:00"}], "expect": [{"days": 1, "time": "20:00"}]},
+  {"why": "fewer than the defaults are not them", "was": true, "now": false, "reminders": [{"before": 15}], "defaults": {"timed": [{"before": 15}, {"before": 60}], "dated": []}, "expect": []},
+  {"why": "no defaults set, none were and none come", "was": false, "now": true, "reminders": [], "defaults": {"timed": [], "dated": []}, "expect": []},
+  {"why": "none set by hand on a date alone are the defaults when there are none", "was": false, "now": true, "reminders": [], "defaults": {"timed": [{"before": 0}], "dated": []}, "expect": [{"before": 0}]},
+  {"why": "too many with the others, none given", "was": null, "now": true, "reminders": [], "others": 100, "expect": []},
+  {"why": "too many with the others, the defaults not swapped", "was": false, "now": true, "reminders": [{"days": 0, "time": "09:00"}], "others": 99, "defaults": {"timed": [{"before": 15}, {"before": 5}], "dated": [{"days": 0, "time": "09:00"}]}, "expect": [{"days": 0, "time": "09:00"}]}
+]

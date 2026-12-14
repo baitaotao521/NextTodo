@@ -2,70 +2,76 @@
 // at the top of their folder and of what is next; and what can be done with each. See
 // docs/ai.md#整理请求.
 
-import { CircleAlert, FilePlus, ListChecks, LoaderCircle, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { CircleAlert, FilePlus, Lightbulb, LoaderCircle, RotateCw, Sparkles, Trash2, WandSparkles } from "lucide-react";
 import { useState } from "react";
 import { v7 as uuidv7 } from "uuid";
+import { useAiVision } from "../ai";
 import type { AiJob } from "../api/types/AiJob";
-import type { Op } from "../api/types/Op";
-import { lastKey } from "../domain/apply";
+import { isPicture, seesAny } from "../attach";
+import { asIs, filesOf, firstLine, originalTaskOps } from "../domain/jobs";
 import type { Board } from "../domain/board";
-import { checkJobText } from "../domain/text";
-import { useCommit, useUndo } from "../session";
+import { blank, checkJobText } from "../domain/text";
+import { jobReminders } from "../remind-settings";
+import { useCommit, useConnection, useSession, useUndo, useView } from "../session";
 import { Modal, useFeedback } from "../ui/feedback";
 import { Icon } from "../ui/icons";
 import { ContextMenu, type MenuItem } from "../ui/menu";
+import { useTidy } from "./FolderMenu";
 import { Suggestions } from "./suggestions";
+import { useFolderPaths } from "../widget";
+import { tr } from "../i18n";
 
-const firstLine = (j: AiJob) => j.text.trim().split("\n")[0];
-
-/** A job's row's title: its text's first line, or for a tidying, what it is. */
-const heading = (j: AiJob) => (j.kind === "tidy" ? "整理已有事项" : firstLine(j));
-
-function status(j: AiJob): string {
-  if (j.state === "waiting") return "等待整理";
-  if (j.state === "running") return "正在整理";
-  if (j.state === "ready") return j.suggestions!.length ? `${j.suggestions!.length} 条建议，待确认` : "无需修改";
-  return `整理失败：${j.error}`;
+/** A job's row's title: its text's first line; with none, what its files are (docs/ai.md#附件); for a
+ * tidying, what it is. */
+function heading(j: AiJob, board: Board): string {
+  if (j.kind === "tidy") return tr("整理已有事项");
+  const line = firstLine(j);
+  if (line) return line;
+  const files = filesOf(j, board);
+  if (!files.length) return tr("无原文");
+  if (files.length === 1) return files[0].name;
+  return files.every((a) => isPicture(a.type)) ? tr("{{count}} 张图片", { count: files.length }) : tr("{{count}} 个附件", { count: files.length });
 }
 
-const STATE_ICONS = { waiting: Sparkles, running: LoaderCircle, failed: CircleAlert, ready: ListChecks };
+function status(j: AiJob): string {
+  if (j.state === "waiting") return tr("等待整理");
+  if (j.state === "running") return tr("正在整理");
+  if (j.state === "ready") return j.suggestions!.length ? tr("{{count}} 条建议，待确认", { count: j.suggestions!.length }) : tr("无需修改");
+  // Not a failure: what was left for tidying the folder says so.
+  return j.to_tidy ? `${j.error}` : tr("整理失败：{{error}}", { error: j.error });
+}
+
+const STATE_ICONS = { waiting: Sparkles, running: LoaderCircle, failed: CircleAlert, ready: Lightbulb };
 
 /** What can be done with a job, here and in its details. */
 function useJobActions() {
+  const { board } = useView();
   const commit = useCommit();
   const undo = useUndo();
   const { snack } = useFeedback();
   return {
     retry(j: AiJob, text?: string) {
-      commit([{ op: "ai_job.retry", id: j.id, ...(text !== undefined && text !== j.text && { text }) }]);
+      const reminders = jobReminders(board);
+      commit([{ op: "ai_job.retry", id: j.id, ...(text !== undefined && text !== j.text && { text }), ...(reminders && { reminders }) }]);
     },
     remove(j: AiJob) {
       const r = commit([{ op: "ai_job.delete", id: j.id }]);
-      if (r) snack({ text: "已删除整理请求", action: "撤销", onAction: () => undo(r.id) });
+      if (r) snack({ text: tr("已删除整理请求"), action: tr("撤销"), onAction: () => undo(r.id) });
     },
-    /** Adds the text as it is: its first line the title, all of it the description when there is more. */
+    /** Adds the text as it is, its title as `asIs` has it, all of it the description when there is more,
+     * with the job's files. */
     addAsIs(j: AiJob, board: Board) {
-      const text = j.text.trim();
-      const title = [...firstLine(j).replace(/\t/g, " ").trim()].slice(0, 200).join("");
-      const ops: Op[] = [
-        {
-          op: "task.create",
-          id: uuidv7(),
-          title,
-          ...(text !== title && { description: text }),
-          sort_key: lastKey(board.contents(j.folder_id).map((t) => t.sort_key)),
-          ...(j.folder_id && { folder_id: j.folder_id }),
-        },
-        { op: "ai_job.delete", id: j.id },
-      ];
+      const { title, ops } = originalTaskOps(j, board, uuidv7());
       const r = commit(ops);
-      if (r) snack({ text: `已添加“${title}”`, action: "撤销", onAction: () => undo(r.id) });
+      if (r) snack({ text: tr("已添加“{{title}}”", { title }), action: tr("撤销"), onAction: () => undo(r.id) });
     },
   };
 }
 
 /** Rows for `jobs`, inside a group; `path` shows each one's folder. */
 export function JobRows({ jobs, board, path }: { jobs: AiJob[]; board: Board; path?: boolean }) {
+  const actions = useJobActions();
+  const tidy = useTidy();
   const [open, setOpen] = useState<AiJob | null>(null);
   // The job as it is now, or gone.
   const shown = open && board.snapshot.ai_jobs.find((j) => j.id === open.id);
@@ -73,30 +79,44 @@ export function JobRows({ jobs, board, path }: { jobs: AiJob[]; board: Board; pa
   return (
     <>
       {jobs.map((j) => (
-        <JobRow key={j.id} job={j} board={board} path={path} onOpen={() => setOpen(j)} />
+        <JobRow key={j.id} job={j} board={board} path={path} onOpen={() => setOpen(j)} onTidy={() => tidy.start(j.folder_id, j)} />
       ))}
       {shown &&
         (shown.state === "ready" ? (
-          <Suggestions job={shown} board={board} onClose={close} />
+          <Suggestions job={shown} board={board} onRetry={() => actions.retry(shown)} onClose={close} />
         ) : (
-          <JobDetails job={shown} board={board} onClose={close} />
+          // Afresh once left for tidying, with what was taken out of its text.
+          <JobDetails
+            key={String(!!shown.to_tidy)}
+            job={shown}
+            board={board}
+            onTidy={(text) => tidy.start(shown.folder_id, { ...shown, text })}
+            onClose={close}
+          />
         ))}
+      {tidy.panel}
     </>
   );
 }
 
-function JobRow({ job: j, board, path, onOpen }: { job: AiJob; board: Board; path?: boolean; onOpen(): void }) {
+/** The button that hands what an organizing job left to tidying the folder. */
+const TO_TIDY = tr("交给 AI 整理事项");
+
+function JobRow({ job: j, board, path, onOpen, onTidy }: { job: AiJob; board: Board; path?: boolean; onOpen(): void; onTidy(): void }) {
   const actions = useJobActions();
+  const paths = useFolderPaths();
+  const retries = j.state === "failed" && !j.to_tidy;
   const menu: MenuItem[] = [
-    ...(j.state === "failed" ? [{ icon: RotateCcw, label: "重试", onSelect: () => actions.retry(j) }] : []),
-    ...(j.state === "failed" && j.kind === "organize" ? [{ icon: FilePlus, label: "按原文添加", onSelect: () => actions.addAsIs(j, board) }] : []),
+    ...(j.to_tidy ? [{ icon: WandSparkles, label: TO_TIDY, onSelect: onTidy }] : []),
+    ...(retries ? [{ icon: RotateCw, label: tr("重试"), onSelect: () => actions.retry(j) }] : []),
+    ...(retries && j.kind === "organize" && asIs(j, board) ? [{ icon: FilePlus, label: tr("按原文添加"), onSelect: () => actions.addAsIs(j, board) }] : []),
     ...(j.state === "ready"
       ? [
-          { icon: ListChecks, label: "查看建议", onSelect: onOpen },
-          { icon: RotateCcw, label: "重新整理", onSelect: () => actions.retry(j) },
+          { icon: Lightbulb, label: tr("查看建议"), onSelect: onOpen },
+          { icon: RotateCw, label: tr("重新整理"), onSelect: () => actions.retry(j) },
         ]
       : []),
-    { icon: Trash2, label: "删除", danger: true, onSelect: () => actions.remove(j) },
+    { icon: Trash2, label: tr("删除"), danger: true, onSelect: () => actions.remove(j) },
   ];
   return (
     <ContextMenu items={menu}>
@@ -106,9 +126,9 @@ function JobRow({ job: j, board, path, onOpen }: { job: AiJob; board: Board; pat
             <Icon of={STATE_ICONS[j.state]} size={20} />
           </span>
           <button type="button" className="task-main">
-            <span className="task-title">{heading(j)}</span>
+            <span className="task-title">{heading(j, board)}</span>
             <span className="task-meta">
-              {path && j.folder_id && <span className="m-path">{board.place(j.folder_id)}</span>}
+              {path && paths && j.folder_id && <span className="m-path">{board.place(j.folder_id)}</span>}
               <span className="job-status">{status(j)}</span>
             </span>
           </button>
@@ -118,15 +138,16 @@ function JobRow({ job: j, board, path, onOpen }: { job: AiJob; board: Board; pat
               className="text-btn"
               onClick={(e) => {
                 e.stopPropagation();
-                actions.retry(j);
+                if (j.to_tidy) onTidy();
+                else actions.retry(j);
               }}
             >
-              重试
+              {j.to_tidy ? TO_TIDY : tr("重试")}
             </button>
           )}
           {j.state === "ready" && (
             <button type="button" className="text-btn">
-              查看
+              {tr("查看")}
             </button>
           )}
         </div>
@@ -136,45 +157,65 @@ function JobRow({ job: j, board, path, onOpen }: { job: AiJob; board: Board; pat
 }
 
 /** The whole text, or what a tidying asks for, and how the job stands; a failed one's text can be
- * changed before retrying. */
-function JobDetails({ job: j, board, onClose }: { job: AiJob; board: Board; onClose(): void }) {
+ * changed before retrying, or what was left for tidying before handing it there (`onTidy`). */
+function JobDetails({ job: j, board, onTidy, onClose }: { job: AiJob; board: Board; onTidy(text: string): void; onClose(): void }) {
   const actions = useJobActions();
   const { snack } = useFeedback();
+  const { user } = useSession();
   const [text, setText] = useState(j.text);
   const failed = j.state === "failed";
   const tidy = j.kind === "tidy";
-  /** Does `act` with the text as it stands in the box. */
-  const withText = (act: (text: string) => void) => () => {
+  const files = filesOf(j, board);
+  const pictures = failed && !tidy && files.some((a) => isPicture(a.type));
+  const online = useConnection() === "online";
+  const vision = useAiVision(user.id, pictures && online);
+  // With no text, the task is named after the first file.
+  const named = asIs({ ...j, text: "" }, board) !== "";
+  /** Does `act` with the text as it stands in the box, which may be empty when `empty` says the job's
+   * files are enough: pictures the model sees, or a first file to name the task. */
+  const withText = (act: (text: string) => void, empty: boolean) => () => {
     const c = checkJobText(text);
     if (!c.ok) return snack(c.error);
+    if (!c.value.trim() && !empty) return snack(tidy ? tr("要求不能为空") : tr("内容不能为空"));
     act(c.value);
     onClose();
   };
   return (
-    <Modal title="AI 整理" onClose={onClose}>
+    <Modal
+      title={tr("AI 整理")}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="text-btn danger-text" onClick={() => (actions.remove(j), onClose())}>
+            {tr("删除")}
+          </button>
+          {j.to_tidy ? (
+            <button className="filled-btn" onClick={withText(onTidy, false)}>
+              {TO_TIDY}
+            </button>
+          ) : (
+            failed && (
+              <>
+                {!tidy && (!blank(text) || named) && (
+                  <button className="tonal-btn" onClick={withText((text) => actions.addAsIs({ ...j, text }, board), named)}>
+                    {tr("按原文添加")}
+                  </button>
+                )}
+                <button className="filled-btn" onClick={withText((text) => actions.retry(j, text), pictures && vision !== undefined && seesAny(files, vision))}>
+                  {tr("重试")}
+                </button>
+              </>
+            )
+          )}
+        </>
+      }
+    >
       <p className={`job-detail-status ${j.state}`}>{status(j)}</p>
       <label className="field">
-        {tidy ? "要求" : "原文"}
+        {tidy ? tr("要求") : tr("原文")}
         <textarea className="job-text" value={text} readOnly={!failed} onChange={(e) => setText(e.target.value)} rows={8} />
       </label>
-      {!failed && <p className="empty">{j.state === "running" ? "正在整理，整理完再改。" : `等待整理；整理失败后可以修改${tidy ? "要求" : "原文"}再试。`}</p>}
-      <div className="actions">
-        <button className="text-btn danger-text" onClick={() => (actions.remove(j), onClose())}>
-          删除
-        </button>
-        {failed && (
-          <>
-            {!tidy && (
-              <button className="tonal-btn" onClick={withText((text) => actions.addAsIs({ ...j, text }, board))}>
-                按原文添加
-              </button>
-            )}
-            <button className="filled-btn" onClick={withText((text) => actions.retry(j, text))}>
-              重试
-            </button>
-          </>
-        )}
-      </div>
+      {!failed && <p className="empty">{j.state === "running" ? tr("正在整理，完成后可修改。") : tidy ? tr("等待整理；整理失败后可修改要求并重试。") : tr("等待整理；整理失败后可修改原文并重试。")}</p>}
     </Modal>
   );
 }

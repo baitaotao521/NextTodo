@@ -15,14 +15,20 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.7.4", features = [] }
 
 [dependencies]
+# This computer announced on the local network, for the devices paired with it to find (src/lan.rs).
+mdns-sd = { version = "0.22.1", default-features = false }
+# The addresses other devices reach local mode at: those on networks with a router (src/lan.rs).
+netdev = { version = "0.48.1", default-features = false, features = ["gateway"] }
 # Attachments' names as files (src/attachments.rs).
 nexttodo-core = { path = "../../../crates/core" }
 # Local mode: the server, inside the app (src/local.rs).
-nexttodo-server = { path = "../../../crates/server", features = ["agent-port"] }
+nexttodo-server = { path = "../../../crates/server", default-features = false, features = ["agent-port", "lan"] }
 # Links from the page, in the default browser or mail app.
 open = "5.4.5"
 # The attachment's name, URL-encoded in a header with its file (src/attachments.rs).
 percent-encoding = "2.3.2"
+# The link to pair a device with, as a QR code (src/lan.rs).
+qrcode = { version = "0.15.0", default-features = false }
 # The TLS crypto the updater's downloads need: its client brings none (src/updates.rs).
 rustls = { version = "0.23.46", default-features = false, features = ["ring"] }
 serde = { version = "1", features = ["derive"] }
@@ -34,23 +40,84 @@ tauri-plugin-autostart = "2.7.0"
 # Where local mode's backups go and come from.
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-global-shortcut = "2.4.1"
-# Without the default cookie jar: the app signs in with its token only.
-tauri-plugin-http = { version = "2.8.3", default-features = false, features = ["rustls-tls", "http2", "charset", "system-proxy"] }
-tauri-plugin-notification = "2.8.0"
+# Without the default cookie jar: the app signs in with its token only. Its TLS roots by system, below.
+tauri-plugin-http = { version = "2.8.3", default-features = false, features = ["http2", "charset", "system-proxy"] }
 # Started again on Windows, the app shows the window of the one running, as macOS does by itself.
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
+# Timing an update's download, to fetch it from the release's mirror when it is slow (src/updates.rs).
+tokio = { version = "1.54.1", features = ["macros", "sync", "time"] }
 tracing = "0.1.44"
 # The log, the server's and the plugins', on standard error (docs/local.md#可靠性).
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
-# Putting the command line on the user's PATH, and seeing whether it is (src/cli.rs).
+# Closing the panel gives the focus back to the app it was opened from (src/panel.rs); the desktop widget
+# stays put as the desktop is shown (src/widget.rs), and waits for the mouse to be let go of to come
+# into sight at an edge (src/widget/dock.rs); the reminder card shows over apps full screen, answers the
+# mouse without bringing the app to the front, rings, and waits out a slideshow (src/card.rs). Tao uses
+# them too.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+# Whether the system takes what is on the clipboard for an event, without reading it (src/clipboard.rs).
+block2 = "0.6.2"
+# Looking up AppKit's constant for an event on the clipboard, which macOS before 15.4 has not (src/clipboard.rs).
+libc = "0.2.191"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSAccessibility", "NSApplication", "NSEvent", "NSGraphics", "NSImage", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-quartz-core"] }
+# The app icon in the Dock (src/app_icon.rs).
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSDistributedNotificationCenter", "NSError", "NSSet", "NSString"] }
+# A docked widget shows only what is beside the Dock or the menu bar (src/widget/dock.rs).
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColor"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CATransaction", "objc2-core-graphics"] }
+
+# Reminders, where Windows has its own (src/reminders.rs).
+[target.'cfg(not(windows))'.dependencies]
+tauri-plugin-notification = "2.8.0"
+
+# The proxy in the desktop's settings, which requests made in Rust follow too (src/proxy.rs); GTK uses
+# it. SOCKS ones too: the HTTP plugin's reqwest and the updater's, this one. And the HTTP plugin
+# trusting the system's TLS roots, as the WebView does, a server's own CA among them; elsewhere
+# Mozilla's, as Windows fetches a root it trusts only when its own checks need it.
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.18.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["socks"] }
+tauri-plugin-http = { version = "2.8.3", default-features = false, features = ["rustls-tls-native-roots", "socks"] }
+tempfile = "3.27.0"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tauri-plugin-http = { version = "2.8.3", default-features = false, features = ["rustls-tls"] }
+
+# Putting the command line on the user's PATH, and seeing whether it is (src/cli.rs); the desktop's
+# window, which owns the desktop widget (src/widget.rs), the version Tauri takes its handle in, and the
+# mouse's buttons (src/widget/dock.rs); the reminder card shown without taking the focus, sliding in
+# without the system's animation, ringing, and waiting out what is full screen (src/card.rs); and
+# reminders that open their task by a `nexttodo://` link, also from the notification center or with
+# the app quit (src/reminders.rs): the link is the app's, and the app started anew hands it over.
 [target.'cfg(windows)'.dependencies]
+# Reading the clipboard's text (src/clipboard.rs); not its pictures.
+arboard = { version = "3.7.0", default-features = false }
 base64 = "0.22.1"
+tauri-plugin-deep-link = "2.6.3"
+tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Media_Audio", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.6.1"
+# The paths of folders dropped on a page, which WebView2 tells for the files posted to it (src/reveal.rs);
+# as Wry has it.
+webview2-com = "0.39.1"
 
 [lints.rust]
-unsafe_code = "forbid"
+# Denied, not forbidden: Win32 calls, which the windows crate marks unsafe, are let through where they
+# are made (src/card.rs, src/seen.rs, src/widget.rs, src/widget/dock.rs).
+unsafe_code = "deny"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+
+# As in the main workspace: only files and lines in debug builds.
+[profile.dev]
+debug = "line-tables-only"
+
+# Without the symbols: a third smaller (docs/desktop.md#构建).
+[profile.release]
+strip = true

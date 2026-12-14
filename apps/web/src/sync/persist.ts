@@ -8,32 +8,57 @@
 //   out when a tab hears the server's verdict, in the same transaction as that tab's copy, which then
 //   includes it.
 //
-// - `files`, keyed by [user id, attachment id]: attachments' files (`files.ts`).
+// - `files` and `fileInfo`, keyed by [user id, file id]: attachments' files, and what is known
+//   of them (`files.ts`).
 //
 // The drafts of the add boxes, and the AI settings kept on the device (ai.ts), are in localStorage
 // and go along with the rest.
 
 import { type IDBPDatabase, openDB } from "idb";
+import type { AiJob } from "../api/types/AiJob";
+import type { Change } from "../api/types/Change";
+import type { Completion } from "../api/types/Completion";
+import type { Due } from "../api/types/Due";
+import type { Effect } from "../api/types/Effect";
+import type { Folder } from "../api/types/Folder";
+import type { Link } from "../api/types/Link";
 import type { MutationId } from "../api/types/MutationId";
+import type { Suggestion } from "../api/types/Suggestion";
+import type { Task } from "../api/types/Task";
 import type { User } from "../api/types/User";
+import type { Was } from "../api/types/Was";
 import { forgetAiConfig, forgetOtherAiConfigs } from "../ai";
 import { forgetDrafts, forgetOtherDrafts, withdrawn } from "./drafts";
+import { forgetNotices, forgetOtherNotices } from "../plugins/notices";
+import { forgetAdded, forgetOtherAdded } from "../added";
 import type { Copy, Pending, Saved } from "./store";
+import { UserError, tr } from "../i18n";
+import { type OlderAttachment, type OlderDevice, type OlderFolder, type OlderShare, attachment, device, folder, share } from "./older";
+
+/** How copies are kept: one more each time a copy an earlier version kept may lack what that version
+ * could not read; such a copy is downloaded afresh (docs/web.md#同步). 2: a time of a repeating task
+ * done again on the same due date keeps a record each time, of which an earlier version kept one. 3: the
+ * settings that go with the account (docs/ui/settings.md#跟着账号的设置), which an earlier version let by. 4: who
+ * can only view a shared folder (docs/design/sharing.md), which an earlier version let by too. */
+export const COPY_FORMAT = 4;
 
 let opened: Promise<IDBPDatabase> | undefined;
 export const db = () =>
   (opened ??= new Promise<IDBPDatabase>((resolve, reject) => {
-    openDB("nexttodo", 2, {
+    openDB("nexttodo", 3, {
       upgrade(db, from) {
         if (from < 1) {
           db.createObjectStore("copies");
           db.createObjectStore("outbox");
         }
+        // Version 2, never released, kept a file's bytes in one record with what changes of it.
+        if (from === 2) db.deleteObjectStore("files");
         db.createObjectStore("files");
+        db.createObjectStore("fileInfo");
       },
       // A page of an earlier version of the app has it open and does not give way: only closing that
       // page lets this one upgrade it.
-      blocked: () => reject(new Error("其他开着的 NextTodo 页面还是旧版本，请关闭它们后刷新这一页")),
+      blocked: () => reject(new UserError(tr("其他已打开的 NextTodo 页面仍是旧版本，请关闭后刷新此页"))),
       // A later version of the app is opening it in another tab: this page gives way, and loads as that
       // version.
       blocking(_, __, e) {
@@ -53,9 +78,19 @@ export const db = () =>
 /** All of a user's records in a store: arrays sort after strings. */
 export const all = (userId: string) => IDBKeyRange.bound([userId], [userId, []]);
 
-/** Everyone's records but the user's: arrays sort after strings, so their keys lie below `[userId]`
- * or above `[userId, []]`. */
-const others = (userId: string) => [IDBKeyRange.upperBound([userId], true), IDBKeyRange.lowerBound([userId, []], true)];
+/** Everyone's records but those of `user` and `users`: arrays sort after strings, so each one's keys lie
+ * from `[id]` to `[id, []]`, and the rest below, between and above them. IndexedDB orders strings as
+ * `sort` does, by UTF-16 code unit. */
+function others(user: string, users: string[]) {
+  const [first, ...rest] = [...new Set([user, ...users])].sort();
+  const ranges = [IDBKeyRange.upperBound([first], true)];
+  let last = first;
+  for (const id of rest) {
+    ranges.push(IDBKeyRange.bound([last, []], [id], true, true));
+    last = id;
+  }
+  return [...ranges, IDBKeyRange.lowerBound([last, []], true)];
+}
 
 /** The user's data saved on this device: the newest copy, and the outbox in the order the changes
  * were made (mutation ids are UUIDv7). The newest copy becomes `copyId`, in place of the others; a
@@ -66,16 +101,19 @@ export async function load(user: User, copyId: string): Promise<Saved | undefine
   const gone = withdrawn(user.id);
   const tx = (await db()).transaction(["copies", "outbox"], "readwrite");
   const copies = tx.objectStore("copies");
-  const found: Copy[] = await copies.getAll(all(user.id));
+  const found: SavedCopy[] = await copies.getAll(all(user.id));
   if (!found.length) return undefined;
-  const newest = current(found.reduce((a, b) => (b.seq > a.seq ? b : a)), user);
+  const saved = found.reduce((a, b) => (b.seq > a.seq ? b : a));
+  // Kept by an earlier version, it shows until the server sends everything afresh, which it does for a
+  // copy from before the first change.
+  const newest = { ...current(saved, user), ...(saved.format !== COPY_FORMAT && { seq: -1 }) };
   const outbox = tx.objectStore("outbox");
   for (const id of gone) await outbox.delete([user.id, id]);
   const pending: Pending[] = await outbox.getAll(all(user.id));
   await copies.delete(all(user.id));
-  await copies.put(newest, [user.id, copyId]);
+  await copies.put({ ...newest, format: COPY_FORMAT }, [user.id, copyId]);
   await tx.done;
-  return { ...newest, outbox: pending };
+  return { ...newest, outbox: pending.map(pendingOf) };
 }
 
 /** The changes in the user's outbox, as every tab has saved them. */
@@ -88,23 +126,121 @@ export async function unqueue(userId: string, id: MutationId) {
   await (await db()).delete("outbox", [userId, id]);
 }
 
+/** A due date as kept before a task could have several reminders: with one before its time, if any. */
+const dueOf = ({ remind_before, ...due }: Due & { remind_before?: number }): Due =>
+  remind_before === undefined ? due : { ...due, reminders: [{ before: remind_before }] };
+
+type SavedTask = Omit<Task, "dropped"> & Partial<Pick<Task, "dropped">>;
+const taskOf = (t: SavedTask): Task => ({ ...t, dropped: t.dropped ?? false, ...(t.due && { due: dueOf(t.due) }) });
+const wasOf = (w: Was): Was => (w.due ? { ...w, due: dueOf(w.due) } : w);
+
+function suggestionOf(s: Suggestion): Suggestion {
+  if ("create" in s) return s.due ? { ...s, due: dueOf(s.due) } : s;
+  if ("delete" in s) return { ...s, was: wasOf(s.was) };
+  if ("task" in s) return { ...s, ...(s.due && { due: dueOf(s.due) }), was: wasOf(s.was) };
+  return s;
+}
+
+const jobOf = (j: AiJob): AiJob => (j.suggestions ? { ...j, suggestions: j.suggestions.map(suggestionOf) } : j);
+
+/** A change saved by an earlier version, as one is now: due dates as they are. */
+const pendingOf = (p: Pending): Pending => ({
+  ...p,
+  mutation: { ...p.mutation, ops: p.mutation.ops.map((op) => ((op.op === "task.create" || op.op === "task.update") && op.due ? { ...op, due: dueOf(op.due) } : op)) },
+});
+
+type SavedFolder = Omit<OlderFolder, "color" | "icon"> & Partial<Pick<Folder, "color" | "icon">>;
+type SavedCompletion = Omit<Completion, "again"> & Partial<Pick<Completion, "again">>;
+type SavedEffect =
+  | Exclude<Effect, { kind: "folder" | "completion" | "task" | "share" | "attachment" | "device" }>
+  | ({ kind: "share" } & Change<OlderShare>)
+  | ({ kind: "device" } & Change<OlderDevice>)
+  | ({ kind: "attachment" } & Change<OlderAttachment>)
+  | ({ kind: "task" } & Change<SavedTask>)
+  | ({ kind: "folder" } & Change<SavedFolder>)
+  | ({ kind: "completion" } & Link<SavedCompletion>);
+type SavedBase = Omit<Copy["base"], "tasks" | "folders" | "attachments" | "completions" | "ai_jobs" | "shares" | "devices" | "plugins" | "plugin_data" | "plugin_badges" | "reminder_handles"> &
+  Partial<Pick<Copy["base"], "ai_jobs" | "plugins" | "plugin_data" | "plugin_badges" | "reminder_handles">> & {
+    devices?: OlderDevice[];
+    tasks: SavedTask[];
+    folders: SavedFolder[];
+    attachments?: OlderAttachment[];
+    completions?: SavedCompletion[];
+    shares: OlderShare[];
+  };
+
+/** A copy as an earlier version may have saved it: without what came later. */
+type SavedCopy = Omit<Copy, "base" | "log"> & {
+  format?: number;
+  base:
+    | SavedBase
+    | (Omit<SavedBase, "tasks" | "shares" | "people"> & {
+        tasks: Omit<SavedTask, "assignees" | "created_by" | "updated_by">[];
+        shares?: undefined;
+        people?: undefined;
+      });
+  log: [MutationId, SavedEffect[]][];
+};
+
 /** A copy saved by an earlier version, as one is now. Before folders could be shared, nothing was,
  * every task was the user's, and the user was the only one in it; its log of changes goes, being of
- * tasks as they were then. Before AI organizing there were no jobs, and before attachments none. */
-function current(saved: Copy, { id, username, display_name }: User): Copy {
-  const c = { ...saved, base: { ...saved.base, attachments: saved.base.attachments ?? [] } };
-  if (c.base.people) return c;
-  const tasks = c.base.tasks.map((t) => ({ ...t, assignees: [], created_by: id, updated_by: id }));
-  const people = [{ id, username, display_name }];
-  return { ...c, base: { ...c.base, tasks, ai_jobs: c.base.ai_jobs ?? [], shares: [], people }, log: [] };
+ * tasks as they were then. Before AI organizing there were no jobs, before attachments none, before
+ * completion records none, and before folders had colours, icons and descriptions, none of those: neither for
+ * folders kept nor for those its log of changes brings back when one is undone; nor was a task given
+ * up, in the log too. A record kept while a
+ * time had only its latest is that time's first, in the log too. Due dates, of tasks and AI's
+ * suggestions, in the log too, are as they are now. Before members could only view a shared folder,
+ * none could, in the log too; before attachments could be saved back from a computer, each had the
+ * file it was added with, in the log too; and before every app and browser was on the list of devices,
+ * those on it said only whether they were the desktop app, in the log too; and before plugins, there were
+ * none, those the server's upgrade set coming as it is connected to. */
+function current(saved: SavedCopy, { id, username, display_name }: User): Copy {
+  const looked = (f: SavedFolder): Folder => folder({ ...f, color: f.color ?? null, icon: f.icon ?? null });
+  const recorded = (c: SavedCompletion): Completion => ({ ...c, again: c.again ?? 0 });
+  const kept = {
+    folders: saved.base.folders.map(looked),
+    attachments: (saved.base.attachments ?? []).map(attachment),
+    completions: (saved.base.completions ?? []).map(recorded),
+    ai_jobs: (saved.base.ai_jobs ?? []).map(jobOf),
+    devices: saved.base.devices?.map(device),
+    plugins: saved.base.plugins ?? [],
+    plugin_data: saved.base.plugin_data ?? [],
+    plugin_badges: saved.base.plugin_badges ?? [],
+    reminder_handles: saved.base.reminder_handles ?? [],
+  };
+  if (!saved.base.people) {
+    const tasks = saved.base.tasks.map((t) => taskOf({ ...t, assignees: [], created_by: id, updated_by: id }));
+    return { ...saved, base: { ...saved.base, ...kept, tasks, shares: [], people: [{ id, username, display_name }] }, log: [] };
+  }
+  const log = saved.log.map(([m, effects]): [MutationId, Effect[]] => [
+    m,
+    effects.map((e) =>
+      e.kind === "folder"
+        ? { ...e, before: e.before && looked(e.before), after: e.after && looked(e.after) }
+        : e.kind === "task"
+          ? { ...e, before: e.before && taskOf(e.before), after: e.after && taskOf(e.after) }
+          : e.kind === "ai_job"
+            ? { ...e, before: e.before && jobOf(e.before), after: e.after && jobOf(e.after) }
+            : e.kind === "completion"
+              ? { ...e, before: e.before && recorded(e.before), after: e.after && recorded(e.after) }
+              : e.kind === "share"
+                ? { ...e, before: e.before && share(e.before), after: e.after && share(e.after) }
+                : e.kind === "attachment"
+                  ? { ...e, before: e.before && attachment(e.before), after: e.after && attachment(e.after) }
+                  : e.kind === "device"
+                    ? { ...e, before: e.before && device(e.before), after: e.after && device(e.after) }
+                    : e,
+    ),
+  ]);
+  return { ...saved, base: { ...saved.base, ...kept, tasks: saved.base.tasks.map(taskOf), shares: saved.base.shares.map(share) }, log };
 }
 
 export interface Saver {
   /** Saves the copy and the changes that joined and left the outbox. Writes go one at a time: one
    * waiting for its turn takes the latest copy and everything since the last write. Resolves once
-   * written, or once a write has failed: then `failed` hears of it, and what is not written yet goes
-   * with the next save. */
-  save(copy: Copy, queued: Pending[], settled: MutationId[]): Promise<void>;
+   * written, true, or once a write has failed: then `failed` hears of it, and what is not written yet
+   * goes with the next save. */
+  save(copy: Copy, queued: Pending[], settled: MutationId[]): Promise<boolean>;
   /** Stops saving, once what was saved so far is written; a failed write gets one more try. */
   close(): Promise<void>;
 }
@@ -114,7 +250,7 @@ export function saver(userId: string, copyId: string, failed: (e: unknown) => vo
   const queued = new Map<MutationId, Pending>();
   const settled = new Set<MutationId>();
   /** Resolves the saves gathered for the next write. */
-  let gathered: { promise: Promise<void>; resolve(): void } | undefined;
+  let gathered: { promise: Promise<boolean>; resolve(written: boolean): void } | undefined;
   let writing: Promise<void> | null = null;
   let closed = false;
 
@@ -136,12 +272,12 @@ export function saver(userId: string, copyId: string, failed: (e: unknown) => vo
           const tx = (await db()).transaction(["copies", "outbox"], "readwrite");
           const outbox = tx.objectStore("outbox");
           await Promise.all([
-            tx.objectStore("copies").put(batch.copy, [userId, copyId]),
+            tx.objectStore("copies").put({ ...batch.copy, format: COPY_FORMAT }, [userId, copyId]),
             ...batch.queued.map((p) => outbox.put(p, [userId, p.mutation.id])),
             ...batch.settled.map((id) => outbox.delete([userId, id])),
             tx.done,
           ]);
-          batch.gathered?.resolve();
+          batch.gathered?.resolve(true);
         } catch (e) {
           copy ??= batch.copy;
           for (const p of batch.queued) if (!settled.has(p.mutation.id)) queued.set(p.mutation.id, p);
@@ -149,8 +285,8 @@ export function saver(userId: string, copyId: string, failed: (e: unknown) => vo
           failed(e);
           // Saves waiting for the next write hear of the failure too, instead of waiting for a save
           // that may not come; in the order they were made, which is the order changes go out in.
-          batch.gathered?.resolve();
-          gathered?.resolve();
+          batch.gathered?.resolve(false);
+          gathered?.resolve(false);
           gathered = undefined;
           break;
         }
@@ -160,7 +296,7 @@ export function saver(userId: string, copyId: string, failed: (e: unknown) => vo
 
   return {
     save(c, joined, left) {
-      if (closed) return Promise.resolve();
+      if (closed) return Promise.resolve(false);
       copy = c;
       for (const p of joined) queued.set(p.mutation.id, p);
       for (const id of left) {
@@ -168,7 +304,7 @@ export function saver(userId: string, copyId: string, failed: (e: unknown) => vo
         settled.add(id);
       }
       if (!gathered) {
-        let resolve!: () => void;
+        let resolve!: (written: boolean) => void;
         gathered = { promise: new Promise((r) => (resolve = r)), resolve };
       }
       const done = gathered.promise;
@@ -188,8 +324,11 @@ export function saver(userId: string, copyId: string, failed: (e: unknown) => vo
 export async function forget(userId: string) {
   forgetDrafts(userId);
   forgetAiConfig(userId);
+  forgetNotices(userId);
+  forgetAdded(userId);
   await forgetSynced(userId);
-  await (await db()).delete("files", all(userId));
+  const tx = (await db()).transaction(["files", "fileInfo"], "readwrite");
+  await Promise.all([tx.objectStore("files").delete(all(userId)), tx.objectStore("fileInfo").delete(all(userId)), tx.done]);
 }
 
 /** Deletes the user's copies and outbox, which belong to the server's history of their data; the
@@ -204,20 +343,24 @@ export async function unsent() {
   return (await db()).count("outbox");
 }
 
-/** How many changes of everyone but the user wait on this device to be sent. */
-export async function unsentOfOthers(userId: string) {
+/** How many changes of everyone but the user and the accounts `kept` wait on this device to be sent. */
+export async function unsentOfOthers(userId: string, kept: string[]) {
   const outbox = (await db()).transaction("outbox").store;
-  const [below, above] = await Promise.all(others(userId).map((r) => outbox.count(r)));
-  return below + above;
+  const counts = await Promise.all(others(userId, kept).map((r) => outbox.count(r)));
+  return counts.reduce((a, b) => a + b, 0);
 }
 
-/** Deletes everyone's data on this device but the user's. */
-export async function forgetOthers(userId: string) {
-  forgetOtherDrafts(userId);
-  forgetOtherAiConfigs(userId);
-  const tx = (await db()).transaction(["copies", "outbox", "files"], "readwrite");
-  const stores = ["copies", "outbox", "files"].map((s) => tx.objectStore(s));
-  await Promise.all([...others(userId).flatMap((r) => stores.map((s) => s.delete(r))), tx.done]);
+/** Deletes everyone's data on this device but the user's and that of the accounts `kept` in the app
+ * (docs/design/accounts.md). */
+export async function forgetOthers(userId: string, kept: string[]) {
+  forgetOtherDrafts([userId, ...kept]);
+  forgetOtherAiConfigs([userId, ...kept]);
+  forgetOtherNotices([userId, ...kept]);
+  forgetOtherAdded([userId, ...kept]);
+  const names = ["copies", "outbox", "files", "fileInfo"];
+  const tx = (await db()).transaction(names, "readwrite");
+  const stores = names.map((s) => tx.objectStore(s));
+  await Promise.all([...others(userId, kept).flatMap((r) => stores.map((s) => s.delete(r))), tx.done]);
 }
 
 /** Deletes one session's copy of the user's data. */

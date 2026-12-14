@@ -9,6 +9,9 @@ hero:
       text: 快速上手
       link: /guide/
     - theme: alt
+      text: 在线体验
+      link: https://juniexd.github.io/NextTodo/app/
+    - theme: alt
       text: 下载
       link: https://github.com/JunieXD/NextTodo/releases/latest
     - theme: alt
@@ -20,13 +23,13 @@ features:
   - title: 先后一目了然
     details: 文件夹列表左侧的轨道画出依赖；关系图里可以直接连线添加依赖。
   - title: AI 整理
-    details: 把随手写下的一大段话交给自己配置的大模型，在对话里流式回复、补充要求，每个文件夹可以有多段对话；也可以整理文件夹里已有的事项，逐条确认后再应用。
+    details: 把随手写下的一大段话（也可以带上截图和照片）交给自己配置的大模型，在 AI 对话里流式回复、接着补充，每个文件夹有多段对话；也可以整理文件夹里已有的事项，逐条确认后再应用，或者整理完直接应用。
   - title: agent 接入
     details: 命令行和 MCP 可以管理全部待办，支持一次提交整份计划；每次改动都有记录，可以撤销。
   - title: 本机或服务器
-    details: App 可以只在本机使用，不需要服务器和账号；也可以连接自己部署的服务器，在多台设备之间同步。
+    details: App 可以只在本机使用，不需要服务器和账号，几台设备之间可以借坚果云这类网盘同步；也可以连接自己部署的服务器，实时同步，和别人共享文件夹。
   - title: 各端一致，离线可用
-    details: 网页、Android、macOS 和 Windows 使用同一套界面；操作在本地立即生效，联网后自动同步。
+    details: 网页、Android、iOS、鸿蒙、macOS、Windows 和 Linux 使用同一套界面；操作在本地立即生效，联网后自动同步。
 ---
 
 ## 视频介绍

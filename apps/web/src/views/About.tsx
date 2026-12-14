@@ -1,44 +1,51 @@
-// The versions running, and updates: see docs/design.md#app-更新.
+// The versions running, and updates: see docs/design/updates.md.
 
 import { ChevronRight, Copy, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { app } from "../api/http";
 import { inLocalMode } from "../local";
-import { type ServerVersions, checkServer, followUpgrade, newer, upgrade, useServerVersions, useUpgrading } from "../server-update";
+import { checkServer, useServerVersions } from "../server-update";
 import { useSession } from "../session";
 import { ago } from "../domain/dates";
+import { useCopy } from "../ui/clipboard";
+import { Info } from "../ui/controls";
 import { Tip, forUser, useFeedback } from "../ui/feedback";
-import { Help, QQ_GROUP, REPOSITORY } from "../ui/help";
+import { Help, QQ_GROUP, REPOSITORY, SPONSOR } from "../ui/help";
 import { Icon } from "../ui/icons";
-import { appVersion, check, failureText, install, restart, useChecked, useChecking, usePending } from "../updates";
+import { appVersion, check, failureText, install, newer, progressText, restart, useChecked, useChecking, usePending, useProgress, useWorker } from "../updates";
 import { Changelog } from "./Changelog";
+import { tr } from "../i18n";
 
 export function About() {
   const { snack } = useFeedback();
+  const copy = useCopy();
   const pending = usePending();
+  const progress = useProgress();
   const { user } = useSession();
   const server = useServerVersions();
-  const admin = user.is_admin && !inLocalMode();
+  const worker = useWorker();
   const [installed, setInstalled] = useState<string | null>(null);
   const [changelog, setChangelog] = useState(false);
   useEffect(() => {
-    appVersion().then(setInstalled, (e) => snack(forUser("读取版本", e)));
+    appVersion().then(setInstalled, (e) => snack(forUser(tr("读取版本"), e)));
   }, [snack]);
-  // However lately it was asked: an admin come to look may have just heard of a release.
+  // However lately it was asked: the server, or the computer connected to (docs/local/lan.md), may have
+  // been upgraded since it was told to be older than the app. A server's admin has it in its settings.
+  const asks = !!app && !inLocalMode() && !user.is_admin;
   useEffect(() => {
-    if (admin) void checkServer(true);
-  }, [admin]);
+    if (asks) void checkServer({ now: true, latest: false });
+  }, [asks]);
   const version = import.meta.env.WEB_VERSION;
   return (
     <>
       <div className="group">
-        {app ? (
+        {app || worker ? (
           // Checks at once, however lately it did.
-          <button className="row" onClick={() => void check(true)}>
+          <button className="row" onClick={() => void check({ local: user.local, now: true })}>
             <div className="row-inner">
               <span className="folder-main">
-                <span>App 版本</span>
-                {installed && installed !== version && <span className="folder-sub full">安装包 {installed}</span>}
+                <span>{app ? tr("App 版本") : tr("网页版本")}</span>
+                {installed && installed !== version && <span className="folder-sub full">{tr("安装包 {{installed}}", { installed })}</span>}
                 <LastCheck />
               </span>
               <span className="row-value">{version}</span>
@@ -48,23 +55,38 @@ export function About() {
             </div>
           </button>
         ) : (
-          <Row label="网页版本" value={version} />
+          <Info label={tr("网页版本")} value={version} />
         )}
-        {admin && server && <ServerVersion server={server} />}
+        {asks && server && newer(version, server.server) && (
+          <div className="row">
+            <div className="row-inner">
+              <span className="folder-main">
+                <span>{user.local ? tr("电脑上的版本") : tr("服务器版本")}</span>
+                <span className="folder-sub full">{user.local ? tr("比这台设备旧，请更新电脑上的 NextTodo") : tr("比 App 旧，请联系管理员升级服务器")}</span>
+              </span>
+              <span className="row-value">{server.server}</span>
+            </div>
+          </div>
+        )}
         {pending && (
           <div className="row">
             <div className="row-inner">
               <span className="folder-main">
-                <span>{pending.kind === "apk" ? "有新版本" : "新版本已准备好"}</span>
-                <span className="folder-sub">{pending.kind === "apk" ? `${pending.version}，下载后由系统安装` : `${pending.version}，重启后生效`}</span>
+                <span>{pending.kind === "restart" ? tr("新版本已准备好") : tr("有新版本")}</span>
+                <span className="folder-sub">
+                  {progress && pending.kind === "apk"
+                    ? progressText(progress)
+                    : tr("{{version}}，{{v1}}", { version: pending.version, v1: { apk: tr("下载后由系统安装"), restart: tr("重启后生效"), sidestore: tr("在 SideStore 中更新"), sideload: tr("用侧载工具重新安装") }[pending.kind] })}
+                </span>
               </span>
-              {pending.kind === "apk" ? (
-                <button className="text-btn" onClick={() => void install(pending.url, snack)}>
-                  下载安装
+              {pending.kind === "apk" && !progress && (
+                <button className="text-btn" onClick={() => void install(pending, snack)}>
+                  {tr("下载安装")}
                 </button>
-              ) : (
+              )}
+              {pending.kind === "restart" && (
                 <button className="text-btn" onClick={() => void restart(snack)}>
-                  重启
+                  {tr("重启")}
                 </button>
               )}
             </div>
@@ -73,7 +95,7 @@ export function About() {
         <button className="row" onClick={() => setChangelog(true)}>
           <div className="row-inner">
             <span className="folder-main">
-              <span>更新日志</span>
+              <span>{tr("更新日志")}</span>
             </span>
             <span className="chev">
               <Icon of={ChevronRight} size={18} />
@@ -86,17 +108,17 @@ export function About() {
         <div className="row">
           <div className="row-inner">
             <span className="folder-main">
-              <span>QQ 群</span>
-              <span className="folder-sub">反馈和交流</span>
+              <span>{tr("QQ 群")}</span>
+              <span className="folder-sub">{tr("反馈和交流")}</span>
             </span>
-            <Tip label="复制群号">
-              <button className="row-value copy-value" onClick={() => navigator.clipboard.writeText(QQ_GROUP.number).then(() => snack("已复制群号"))}>
+            <Tip label={tr("复制群号")}>
+              <button className="row-value copy-value" onClick={() => copy(QQ_GROUP.number, tr("群号"))}>
                 {QQ_GROUP.number}
                 <Icon of={Copy} size={16} />
               </button>
             </Tip>
             <a className="text-btn" href={QQ_GROUP.url} target="_blank" rel="noreferrer">
-              加入
+              {tr("加入")}
             </a>
           </div>
         </div>
@@ -104,77 +126,32 @@ export function About() {
           <div className="row-inner">
             <span className="folder-main">
               <span>GitHub</span>
-              <span className="folder-sub">开源代码，欢迎点 Star 支持</span>
+              <span className="folder-sub">{tr("开源项目，欢迎 Star 支持")}</span>
             </span>
             <a className="text-btn" href={REPOSITORY} target="_blank" rel="noreferrer">
-              打开
+              {tr("打开")}
+            </a>
+          </div>
+        </div>
+        <div className="row">
+          <div className="row-inner">
+            <span className="folder-main">
+              <span>{tr("赞助")}</span>
+              <span className="folder-sub">{tr("请作者喝杯奶茶")}</span>
+            </span>
+            <a className="text-btn" href={SPONSOR} target="_blank" rel="noreferrer">
+              {tr("打开")}
             </a>
           </div>
         </div>
       </div>
       <p className="help-line">
-        <Help to="">使用教程</Help>
+        <Help to="">{tr("使用教程")}</Help>
       </p>
     </>
   );
 }
 
-/** The server's version, and upgrading it from here where it can (docs/design.md#部署). */
-function ServerVersion({ server }: { server: ServerVersions }) {
-  const { confirm, snack } = useFeedback();
-  const upgrading = useUpgrading();
-  useEffect(() => {
-    followUpgrade().catch((e) => console.warn("查询服务器升级失败", e));
-  }, []);
-  const latest = server.latest !== null && newer(server.latest, server.server) ? server.latest : null;
-  const howTo = <Help to="server#升级">查看升级方法</Help>;
-  const start = async (version: string) => {
-    const body = "服务器会下载约 45 MB，换上新版本时各设备断开几秒。新版本起不来时会自动退回。";
-    if (await confirm({ title: `升级到 ${version}？`, body, ok: "升级" })) await upgrade(version).catch((e) => snack(forUser("升级", e)));
-  };
-  // Once the server can upgrade itself: those that cannot, and those not asked yet, have the way by hand.
-  const button = latest && (upgrading?.state === "idle" || upgrading?.state === "failed") && (
-    <button className="text-btn" onClick={() => void start(latest)}>
-      {upgrading.state === "failed" && upgrading.version === latest ? "重试" : "升级"}
-    </button>
-  );
-  const text =
-    upgrading?.state === "downloading" ? (
-      `正在下载 ${upgrading.version}，${upgrading.total ? Math.floor((upgrading.received * 100) / upgrading.total) : 0}%`
-    ) : upgrading?.state === "switching" || upgrading?.state === "restarting" ? (
-      `正在重启，换上 ${upgrading.version}…`
-    ) : upgrading?.state === "upgraded" ? (
-      `已升级到 ${upgrading.version}`
-    ) : upgrading?.state === "lost" ? (
-      "服务器没有重新启动，请在服务器上查看（docker compose ps）"
-    ) : upgrading?.state === "failed" ? (
-      <>
-        {upgrading.message}，{howTo}
-      </>
-    ) : server.latest === null ? (
-      "无法查询最新版本"
-    ) : !latest ? (
-      `已是最新版本，${ago(server.at, new Date())}检查`
-    ) : button ? (
-      `可升级到 ${latest}`
-    ) : (
-      <>
-        可升级到 {latest}，{howTo}
-      </>
-    );
-  return (
-    <div className="row">
-      <div className="row-inner">
-        <span className="folder-main">
-          <span>服务器版本</span>
-          <span className="folder-sub full">{text}</span>
-        </span>
-        <span className="row-value">{server.server}</span>
-        {button}
-      </div>
-    </div>
-  );
-}
 
 /** How the last check for updates went, under the app's version: why it failed, also with an update
  * waiting, which the row below shows. */
@@ -182,27 +159,22 @@ function LastCheck() {
   const checking = useChecking();
   const checked = useChecked();
   const pending = usePending();
+  const progress = useProgress();
+  // The desktop app's download, under way while it checks.
+  if (progress && !pending) return <span className="folder-sub full">{progressText(progress)}</span>;
   const text = checking
-    ? "正在检查更新…"
+    ? tr("正在检查更新…")
     : !checked
       ? null
       : checked.failure
-        ? failureText("检查更新", checked.failure)
+        ? failureText(tr("检查更新"), checked.failure)
         : pending
           ? null
           : checked.staged
-            ? "新版本已下载，下次打开时生效"
-            : `已是最新版本，${ago(checked.at, new Date())}检查`;
+            ? tr("新版本已下载，下次打开时生效")
+            : checked.server
+              ? tr("已是服务器上的最新版本，{{v1}}检查", { v1: ago(checked.at, new Date()) })
+              : tr("已是最新版本，{{v1}}检查", { v1: ago(checked.at, new Date()) });
   return text && <span className="folder-sub full">{text}</span>;
 }
 
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="row">
-      <div className="row-inner">
-        <span>{label}</span>
-        <span className="row-value">{value}</span>
-      </div>
-    </div>
-  );
-}

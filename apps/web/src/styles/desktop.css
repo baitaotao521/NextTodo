@@ -1,0 +1,195 @@
+/* Clear of the system's bars where there are any, a tablet's say, and of the banners. */
+.app.desk { padding: var(--safe-top) 0 var(--safe-bottom); }
+.desk-cols { --side-w: var(--sidebar); --pane-w: var(--pane); position: relative; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr) var(--pane-w); height: 100%; transition: grid-template-columns .32s var(--ease); }
+.desk-cols.side-closed { --side-w: 0px; }
+.desk-cols.pane-closed { --pane-w: 0px; }
+.desk-cols.resizing, .desk-cols.resizing :is(.sb-inner, .pane-inner, .detail-pane) { transition: none; }
+.desk-cols.resizing { cursor: col-resize; }
+/* What a column is dragged by to be wider or narrower (columns.ts), over the line between it and the
+   middle; that line lights up once the pointer rests on it, at once as it is dragged. */
+.col-edge { position: absolute; z-index: 3; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.sidebar-edge { left: -4px; }
+.pane-edge { right: calc(var(--pane-w) - 4px); }
+.col-edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--primary); opacity: 0; transition: opacity .15s; }
+.col-edge:hover::after { opacity: 1; transition-delay: .25s; }
+.col-edge:active::after { opacity: 1; transition-delay: 0s; }
+.sidebar { background: var(--surface-low); border-right: 1px solid var(--outline-variant); overflow: hidden; min-width: 0; transition: border-color .32s; }
+/* Its width moves with its column's, which the other opening or folding can change. */
+.sb-inner { width: var(--sidebar); height: 100%; display: flex; flex-direction: column; transition: width .32s var(--ease); }
+.side-closed .sidebar { border-right-color: transparent; }
+.sb-foot { display: flex; align-items: center; gap: 4px; padding: 8px; border-top: 1px solid var(--outline-variant); }
+.sb-user { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 12px; transition: background-color .15s; }
+.sb-user:hover { background: var(--press); }
+.sb-user.on { background: var(--secondary-container); }
+.sb-user .folder-sub.warn { color: var(--warn); }
+/* The panel's and widgets' sync button, held up: no room there to say so in words. */
+.panel-head .icon-btn.warn { color: var(--warn); }
+.sb-user .avatar { width: 32px; height: 32px; margin: 0; font-size: 14px; }
+.sb-user .folder-main > span:first-child { font-size: 14px; font-weight: 600; }
+.sb-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 12px 18px; }
+.brand { font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.brand-mark { width: 26px; height: 26px; }
+/* Its edges where the items' are when pressed, its icon over theirs. */
+.sidebar .search { margin: 0 8px 10px; padding: 0 10px; height: 36px; }
+.sb-scroll { position: relative; flex: 1; overflow-y: auto; padding: 0 8px 16px; }
+.sb-item { width: 100%; height: 36px; margin-bottom: 2px; border-radius: 10px; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 14px; color: var(--on-surface); transition: background-color .15s, color .15s; }
+.sb-item:hover { background: var(--press); }
+.sb-item.on { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 600; }
+.sb-item .count { margin-left: auto; font-size: 13px; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
+.sb-item .tw { flex: none; width: 16px; display: grid; place-items: center; color: var(--outline); transition: transform .15s; }
+.sb-item .tw.open { transform: rotate(90deg); }
+.sb-label { margin: 18px 10px 6px; font-size: 12px; font-weight: 600; color: var(--on-surface-variant); display: flex; align-items: center; justify-content: space-between; height: 16px; }
+.sb-label .sb-fold { width: 24px; height: 24px; border-radius: 6px; margin-right: -4px; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.main-tools { display: flex; justify-content: space-between; padding: 10px 14px 0; flex: none; }
+/* Where the actions don't fit beside the title, a narrow middle column, they go on a line below it. */
+.main-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; padding: 2px 28px 14px; flex: none; }
+.crumbs { font-size: 13px; color: var(--on-surface-variant); margin-bottom: 2px; min-height: 18px; }
+.crumbs a, .crumb { color: inherit; transition: color .15s, opacity .15s; }
+.crumbs a:hover, .crumb:hover { color: var(--primary); }
+.crumbs .crumb-back { display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; color: var(--primary); font-weight: 500; }
+.crumbs .crumb-back:hover { opacity: .8; }
+.main-title { margin: 0; font-size: 28px; font-weight: 700; line-height: 1.2; }
+.main-head .seg { min-width: 200px; }
+/* The calendar's views, four with the time grid, each in a line. */
+:is(.main-head, .hero-actions) .seg button { white-space: nowrap; }
+/* Short of room, such as the batch's in a narrow middle column, whole buttons go on to another line. */
+.head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-left: auto; }
+.main-scroll { flex: 1; overflow-y: auto; padding: 0 12px 40px; }
+.main > :not(.main-tools) { animation: fade .2s var(--ease); }
+.main-scroll .group-title:first-child { margin-top: 6px; }
+.desk .quick-add { position: relative; inset: auto; margin: 4px 28px 6px; box-shadow: none; border: 1px solid var(--outline-variant); }
+.desk .graph-tools { padding: 0 28px 10px; }
+/* The graph is outside the scroll's padding: its note starts with the title all the same. */
+.desk .graph-area .empty { margin-inline: 28px; }
+.desk .graph-tools .spacer { flex: 1; }
+.desk .connect-banner { top: 12px; }
+/* Relative: what covers the details while files are dragged over covers the pane, not what scrolls in it. */
+.detail-pane { position: relative; background: var(--surface-low); border-left: 1px solid var(--outline-variant); overflow: hidden; min-width: 0; transition: border-color .32s; }
+.pane-inner { width: var(--pane); height: 100%; overflow-y: auto; padding: 20px 0 32px; scroll-padding-bottom: calc(32px + 45px); transition: width .32s var(--ease); }
+.pane-closed .detail-pane { border-left-color: transparent; }
+/* Narrower, the details lie over the middle, which keeps what it stacks to itself (docs/ui.md#布局). */
+.desk-cols.over { grid-template-columns: var(--side-w) minmax(0, 1fr); }
+.over .main { z-index: 0; }
+.over .detail-pane { position: absolute; z-index: 1; top: 0; right: 0; bottom: 0; width: var(--pane-w); box-shadow: var(--shadow-3); transition: width .32s var(--ease), border-color .32s, box-shadow .32s; }
+.over.pane-closed .detail-pane { box-shadow: none; }
+.detail-empty { height: 100%; display: grid; place-items: center; color: var(--outline); font-size: 14px; text-align: center; padding: 32px; }
+.desk .modal { left: 0; right: 0; margin: 0 auto; bottom: auto; top: calc(12vh + var(--safe-top)); width: 440px; border-radius: 28px; max-height: calc(88vh - 24px - var(--safe-top) - var(--safe-bottom)); padding-bottom: 12px; }
+.desk .modal.wide { width: clamp(440px, 56%, 640px); }
+.desk .modal.enter { animation: dialog-in .25s var(--ease); }
+.desk .modal-scrim.leave { animation-duration: .16s; }
+.desk .modal.leave, .desk .editor.leave { animation: dialog-out .16s var(--ease-exit) forwards; }
+.desk .editor { inset: auto; left: 0; right: 0; top: calc(10vh + var(--safe-top)); margin: 0 auto; width: 640px; height: min(560px, 76vh - var(--safe-top) - var(--safe-bottom)); border-radius: 28px; padding: 0 0 16px; }
+.desk .editor.enter { animation: dialog-in .25s var(--ease); }
+.desk .snackbar { left: 0; right: 0; margin: 0 auto; bottom: calc(24px + var(--safe-bottom)); width: 440px; }
+.desk .row:hover > .row-inner { background: color-mix(in srgb, var(--group-bg), var(--on-surface) 4%); }
+/* Details' rows that open nothing, as where the task can only be viewed. */
+.desk div.prop:hover > .row-inner { background: var(--group-bg); }
+.desk .row.selected > .row-inner { background: var(--secondary-container); }
+.desk .row.chosen > .row-inner { background: var(--secondary-container); }
+
+/* ---------- macOS app ---------- */
+/* The window's buttons sit at the top left, over the page, their middle 28 from the top
+   (tauri.conf.json): the phone layout's bar is 56 high, and the middle column's buttons come up to
+   it. The bars around them move the window (data-tauri-drag-region). */
+.macos { --zoom: 1; }
+.macos .brand { visibility: hidden; }
+.macos .desk .main-tools { padding-top: 8px; transition: padding-left .32s var(--ease); }
+/* The window's buttons don't zoom with the page (docs/desktop.md#界面大小): what lines up with them is
+   placed in the window's points, a pixel being `--zoom` of one. */
+.macos .desk .main-tools > *, .macos .phone .nav > *, .macos .viewer-bar > * { translate: 0 calc(28px / var(--zoom) - 28px); }
+.macos .side-closed .main-tools { padding-left: calc(84px / var(--zoom)); }
+.macos .phone .nav, .macos .viewer-bar { padding-left: calc(84px / var(--zoom)); }
+/* A banner takes the top of the window, the buttons too: beside them, as high as the phone layout's bar. */
+.macos .banners > .banner:first-child { min-height: calc(56px / var(--zoom)); padding-left: calc(84px / var(--zoom)); }
+
+/* ---------- the desktop app's menu bar or tray panel ---------- */
+/* On macOS and Linux the window is clear outside the panel's rounded corners (src-tauri/src/panel.rs). */
+:is(.macos, .linux).in-panel, :is(.macos, .linux).in-panel body { background: transparent; }
+.panel { display: flex; flex-direction: column; background: var(--surface); }
+.macos .panel { border-radius: 12px; border: .5px solid var(--outline-variant); }
+/* Linux draws no shadow around it: a border a whole pixel wide marks its edge. */
+.linux .panel { border-radius: 12px; border: 1px solid var(--outline-variant); }
+/* ---------- the desktop app's reminder card (docs/desktop.md#弹窗提醒) ---------- */
+/* The window is as high as the card; on macOS clear outside its rounded corners, as the panel's. */
+.macos.in-reminder-card, .macos.in-reminder-card body { background: transparent; }
+.reminder-card { padding: 8px 8px 16px 12px; overflow: hidden; background: var(--surface-low); }
+.macos .reminder-card { border-radius: 12px; border: .5px solid var(--outline-variant); }
+.rc-head { display: flex; align-items: flex-start; gap: 4px; }
+/* What is beside the title is 44 high, centred on its first line, 24 high below 10 of padding. */
+.rc-check { width: 40px; height: 44px; display: grid; place-items: center; flex: none; }
+.rc-head > .icon-btn { flex: none; margin-block: 2px; }
+.rc-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 4px; border-radius: 12px; text-align: left; transition: background-color .15s; }
+.rc-text:hover:not(:disabled) { background: var(--press); }
+.rc-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 17px; line-height: 24px; font-weight: 600; color: var(--on-surface); transition: color .2s; }
+.rc-title.done { color: var(--outline); text-decoration: line-through; }
+.rc-meta { font-size: 13px; color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; color: var(--on-surface-variant); }
+.rc-more { font-size: 13px; line-height: 44px; color: var(--on-surface-variant); white-space: nowrap; }
+.rc-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-right: 8px; }
+.rc-gap { flex: 1; }
+.rc-snooze { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding: 0 8px 0 4px; }
+.rc-amount { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding: 0 8px 0 4px; }
+/* Another reminder after the first slides in from the right; on the same one, what takes the place of what
+   was there fades in: the snooze choices, the circle and the back button. The card is as high as it at once. */
+.rc-next > * { animation: page-forth .3s var(--ease); }
+.reminder-card .rc-swap { animation: fade .2s var(--ease); }
+/* Put off: said in place of the buttons, as long as one done stays ticked. */
+.rc-later { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 12px 0 0; padding: 0 8px 0 10px; font-size: 15px; color: var(--on-surface-variant); }
+.rc-later svg { color: var(--primary); }
+/* The desktop widget (docs/desktop.md#桌面小组件): a card in the colour and opacity chosen (widget.ts),
+   its lists and fields clear on it, in its text colour. Menus and dialogs keep the theme's. */
+.in-widget, .in-widget body { background: transparent; }
+.in-widget .panel { background: var(--w-bg); border-radius: 12px; border: none; }
+/* In the edge of the screen (docs/desktop.md#桌面小组件, 贴边收起): the strip of the card left in sight,
+   `--dock-strip` wide, shortened from both ends (`--dock-clip`) and tinted as it goes, to a bar in the
+   widget's main colour (followDock in desktop.ts); nothing on it, a month's lines say. */
+.in-widget[data-dock] body { clip-path: var(--dock-clip); }
+.in-widget[data-dock] .panel > * { visibility: hidden; }
+.in-widget[data-dock] .panel {
+  background: linear-gradient(var(--dock-side), color-mix(in srgb, color-mix(in srgb, var(--w-primary) 70%, transparent) var(--dock-tint), var(--w-bg)) var(--dock-strip), var(--w-bg) var(--dock-strip));
+}
+.in-widget[data-dock="left"] { --dock-side: to left; }
+.in-widget[data-dock="right"] { --dock-side: to right; }
+.in-widget[data-dock="top"] { --dock-side: to top; }
+.in-widget :is(.panel-head, .panel-scroll, .quick-add, .status-note, .batch-bar, .panel-out, .login) {
+  --on-surface: var(--w-text); --on-surface-variant: var(--w-secondary); --outline: var(--w-done); --outline-variant: var(--w-divider);
+  --primary: var(--w-primary); --on-primary: var(--w-on-primary); --error: var(--w-overdue); --warn: var(--w-today);
+  --surface: var(--w-surface); --group-bg: transparent; --bar-bg: transparent; --surface-container: var(--w-divider);
+  --secondary-container: var(--w-divider); --on-secondary-container: var(--w-text);
+  /* The time grid's blocks, in its colours, as the text on them is: the theme's would be off it. */
+  --primary-container: var(--w-primary-container); --on-primary-container: var(--w-on-primary-container);
+  --error-container: var(--w-error-container); --surface-highest: var(--w-divider);
+  color: var(--w-text);
+}
+@supports (color: color-mix(in srgb, red, red)) { .in-widget :is(.panel-head, .panel-scroll, .quick-add, .status-note, .batch-bar, .panel-out, .login) { --press: color-mix(in srgb, var(--w-text) 8%, transparent); } }
+/* The lock screen's fields, clear, are seen by their edges. */
+.in-widget .login { --outline-variant: var(--w-done); }
+/* Tasks in their folders' colours, those for the widget's marks: the theme's light or dark may be off it. */
+.in-widget[data-w-tone="light"] :is(.panel-head, .panel-scroll, .quick-add, .status-note, .batch-bar, .panel-out) .fc { --fc-accent: var(--fc-light); --tc: var(--tc-l); --tc-on: var(--tc-on-l); --tc-text: var(--tc-text-l); --tc-faint: var(--tc-faint-l); }
+.in-widget[data-w-tone="dark"] :is(.panel-head, .panel-scroll, .quick-add, .status-note, .batch-bar, .panel-out) .fc { --fc-accent: var(--fc-dark); --tc: var(--tc-d); --tc-on: var(--tc-on-d); --tc-text: var(--tc-text-d); --tc-faint: var(--tc-faint-d); }
+/* Swiped, the row is opaque over its actions (styles/lists.css). */
+.in-widget .row.swiping > .row-inner { background: var(--surface); }
+/* The page's name starts where the groups do; pressed, the button around it reaches further out. */
+.panel-body { display: contents; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 6px 2px 4px; flex: none; }
+.panel-pages { display: flex; align-items: center; gap: 4px; min-width: 0; height: 36px; padding: 0 8px; border-radius: 10px; font-size: 17px; font-weight: 600; transition: background-color .15s; }
+.panel-pages:hover, .panel-pages[data-state="open"] { background: var(--press); }
+.panel-menu { max-width: 300px; max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; }
+.menu-sep { height: .5px; margin: 6px 8px; background: var(--outline-variant); }
+.menu-label { padding: 10px 12px 4px; font-size: 12px; font-weight: 600; color: var(--on-surface-variant); }
+.panel .quick-add { position: relative; inset: auto; flex: none; margin: 6px 12px; box-shadow: none; border: 1px solid var(--outline-variant); }
+.panel-scroll { flex: 1; overflow-y: auto; padding-bottom: 16px; }
+/* The lists only: dialogs opened from the panel keep their own. */
+.panel-scroll .group-title { margin: 16px 28px 6px; }
+.panel-scroll .group { margin: 0 12px; }
+.panel-scroll .empty { margin: 8px 12px; }
+.widget-list > button:disabled { color: var(--outline); cursor: default; }
+.panel-scroll .agenda-time { flex: none; color: var(--on-surface-variant); font-size: 13px; font-variant-numeric: tabular-nums; }
+.panel-scroll .agenda-time.overdue { color: var(--error); }
+.panel-scroll .tip-card { margin-inline: 12px; }
+.panel .status-note { margin-inline: 12px; }
+.panel .row:hover:not(.swiping) > .row-inner { background: color-mix(in srgb, var(--group-bg), var(--on-surface) 4%); }
+.panel .batch-bar { position: static; flex: none; }
+.panel .snackbar { bottom: 12px; }
+.panel-out { height: 100%; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; color: var(--on-surface-variant); }

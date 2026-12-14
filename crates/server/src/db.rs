@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{anyhow, bail};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::error::ApiError;
+use crate::error::{Said, Say};
+use nexttodo_core::tr;
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
@@ -24,42 +26,111 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/011_share.sql"),
     include_str!("../migrations/012_start_time.sql"),
     include_str!("../migrations/013_ai_notes.sql"),
-    include_str!("../migrations/014_ai_chat.sql"),
-    include_str!("../migrations/015_ai_job_chat.sql"),
-    include_str!("../migrations/016_ai_message_job.sql"),
-    include_str!("../migrations/017_ai_message_ask.sql"),
-    include_str!("../migrations/018_ai_chats.sql"),
-    include_str!("../migrations/019_attachments.sql"),
-    include_str!("../migrations/020_ai_vision.sql"),
-    include_str!("../migrations/021_sync.sql"),
-    include_str!("../migrations/022_ai_message_attachments.sql"),
+    include_str!("../migrations/014_attachments.sql"),
+    include_str!("../migrations/015_ai_vision.sql"),
+    include_str!("../migrations/016_sync.sql"),
+    include_str!("../migrations/017_repeat_until.sql"),
+    include_str!("../migrations/018_folder_style.sql"),
+    include_str!("../migrations/019_repeat_lunar.sql"),
+    include_str!("../migrations/020_completions.sql"),
+    include_str!("../migrations/021_reminders.sql"),
+    include_str!("../migrations/022_completions_again.sql"),
+    include_str!("../migrations/023_folder_colors.sql"),
+    include_str!("../migrations/024_job_reminders.sql"),
+    include_str!("../migrations/025_task_due_after.sql"),
+    include_str!("../migrations/026_task_dropped.sql"),
+    include_str!("../migrations/027_tidy_styles.sql"),
+    include_str!("../migrations/028_repeat_legal.sql"),
+    include_str!("../migrations/029_task_reminders.sql"),
+    include_str!("../migrations/030_completion_times.sql"),
+    include_str!("../migrations/031_job_calendar.sql"),
+    include_str!("../migrations/032_prefs.sql"),
+    include_str!("../migrations/033_ai_synced.sql"),
+    include_str!("../migrations/034_job_apply.sql"),
+    include_str!("../migrations/035_job_to_tidy.sql"),
+    include_str!("../migrations/036_ai_format.sql"),
+    include_str!("../migrations/037_ai_configs.sql"),
+    include_str!("../migrations/038_ai_usage.sql"),
+    include_str!("../migrations/039_member_role.sql"),
+    include_str!("../migrations/040_calendar_tokens.sql"),
+    include_str!("../migrations/041_host_session.sql"),
+    include_str!("../migrations/042_email.sql"),
+    include_str!("../migrations/043_repeat_moved_from.sql"),
+    include_str!("../migrations/044_tags.sql"),
+    include_str!("../migrations/045_repeat_region.sql"),
+    include_str!("../migrations/046_devices.sql"),
+    include_str!("../migrations/047_new_tasks.sql"),
+    include_str!("../migrations/048_hidden_from_next.sql"),
+    include_str!("../migrations/049_tag_countdown.sql"),
+    include_str!("../migrations/050_tag_groups.sql"),
+    include_str!("../migrations/051_device_names.sql"),
+    include_str!("../migrations/052_server_mail.sql"),
+    include_str!("../migrations/053_channels.sql"),
+    include_str!("../migrations/054_backup_upload.sql"),
+    include_str!("../migrations/055_keep_chains.sql"),
+    include_str!("../migrations/056_start_defaults.sql"),
+    include_str!("../migrations/057_saved_back.sql"),
+    include_str!("../migrations/058_device_kinds.sql"),
+    include_str!("../migrations/059_plugins.sql"),
+    include_str!("../migrations/060_plugin_packages.sql"),
+    include_str!("../migrations/061_plugin_data.sql"),
+    include_str!("../migrations/062_mutation_plugin.sql"),
+    include_str!("../migrations/063_file_release.sql"),
+    include_str!("../migrations/064_folder_description.sql"),
+    include_str!("../migrations/065_device_note.sql"),
+    include_str!("../migrations/066_folder_sort.sql"),
+    include_str!("../migrations/067_paused.sql"),
+    include_str!("../migrations/068_reminder_handles.sql"),
+    include_str!("../migrations/069_ai_chat.sql"),
+    include_str!("../migrations/070_ai_job_chat.sql"),
+    include_str!("../migrations/071_ai_message_job.sql"),
+    include_str!("../migrations/072_ai_message_ask.sql"),
+    include_str!("../migrations/073_ai_chats.sql"),
+    include_str!("../migrations/074_ai_message_attachments.sql"),
 ];
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
 
-/// The migrations a database at `version` still needs; an error when it is not one of ours, or from
-/// a newer version of NextTodo.
-pub(crate) fn pending(version: i64) -> anyhow::Result<&'static [&'static str]> {
-    let Ok(done) = usize::try_from(version) else { bail!("数据库损坏") };
-    match MIGRATIONS.get(done..) {
-        Some(pending) => Ok(pending),
-        None => bail!("数据来自更高版本的 NextTodo，请先更新"),
+/// Data a newer version of NextTodo wrote, which this one can't read.
+#[derive(Debug)]
+pub(crate) struct Newer;
+
+impl std::fmt::Display for Newer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // On the app page, the newer version is a reload away (docs/local/web.md#更新).
+        f.write_str(&if cfg!(target_family = "wasm") {
+            tr!("数据来自更新版本的 NextTodo，请刷新页面")
+        } else {
+            tr!("数据来自更新版本的 NextTodo，请先更新 App")
+        })
     }
+}
+
+impl std::error::Error for Newer {}
+
+/// The migrations a database at `version` still needs; an error when it is not one of ours, or
+/// `Newer`.
+pub(crate) fn pending(version: i64) -> anyhow::Result<&'static [&'static str]> {
+    let Ok(done) = usize::try_from(version) else { bail!(Said::new(tr!("数据库损坏"))) };
+    MIGRATIONS.get(done..).ok_or_else(|| Newer.into())
 }
 
 impl Db {
     /// Opens the database at `path`, made when missing, and migrates it. One that would not migrate
     /// is looked at read-only first and left as it is.
     pub fn open(path: &Path) -> anyhow::Result<Db> {
-        if path.try_exists()? {
-            let version = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .and_then(|c| c.pragma_query_value(None, "user_version", |r| r.get(0)))
-                .map_err(|e| {
+        // Asked of SQLite, not of the file system: in the browser, its VFS keeps the files
+        // (docs/local/web.md#做法).
+        match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+            Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == ErrorCode::CannotOpen => {}
+            opened => {
+                let version = opened.and_then(|c| c.pragma_query_value(None, "user_version", |r| r.get(0))).map_err(|e| {
                     tracing::error!(error = %e, "database unreadable");
-                    anyhow!("数据库损坏")
+                    anyhow!(Said::new(tr!("数据库损坏")))
                 })?;
-            pending(version)?;
+                pending(version)?;
+            }
         }
         let conn = Connection::open(path)?;
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
@@ -92,9 +163,7 @@ impl Db {
         let conn = self.0.clone();
         // A panic inside `f` leaves no open transaction behind (it rolls back on drop), so the
         // connection stays usable even though the mutex is poisoned.
-        tokio::task::spawn_blocking(move || f(&mut conn.lock().unwrap_or_else(PoisonError::into_inner)))
-            .await
-            .expect("database task panicked")
+        crate::spawn_blocking(move || f(&mut conn.lock().unwrap_or_else(PoisonError::into_inner))).await.expect("database task panicked")
     }
 }
 
@@ -149,31 +218,48 @@ pub(crate) fn copy(c: &Connection, path: &Path) -> anyhow::Result<()> {
 /// Other files in the directory are left alone.
 pub fn snapshot(db: &Path, dir: &Path, now_ms: i64, keep: usize) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    // The files named like snapshots, oldest first.
-    let files = |suffix: &str| -> std::io::Result<Vec<PathBuf>> {
-        let mut found = Vec::new();
-        for entry in std::fs::read_dir(dir)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let secs = name.to_str().and_then(|n| n.strip_prefix("snapshot-")?.strip_suffix(suffix));
-            if secs.is_some_and(|s| s.len() == 10 && s.bytes().all(|b| b.is_ascii_digit())) && entry.file_type()?.is_file() {
-                found.push(entry.path());
-            }
-        }
-        found.sort();
-        Ok(found)
-    };
     // Left over from a crash at another second: never complete.
-    for p in files(".db.partial")? {
+    for (_, p) in named(dir, ".db.partial")? {
         std::fs::remove_file(p)?;
     }
     let path = dir.join(format!("snapshot-{:010}.db", now_ms / 1000));
     copy(&Connection::open(db)?, &path)?;
-    let all = files(".db")?;
-    for p in &all[..all.len().saturating_sub(keep)] {
+    let all = named(dir, ".db")?;
+    for (_, p) in &all[..all.len().saturating_sub(keep)] {
         std::fs::remove_file(p)?;
     }
     Ok(path)
+}
+
+/// When the newest snapshot in `dir` was taken, in milliseconds: none before the first.
+pub fn last_snapshot(dir: &Path) -> std::io::Result<Option<i64>> {
+    match named(dir, ".db") {
+        Ok(all) => Ok(all.last().map(|(secs, _)| secs * 1000)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The files in `dir` named like snapshots ending in `suffix`, with when each was taken in seconds,
+/// oldest first.
+fn named(dir: &Path, suffix: &str) -> std::io::Result<Vec<(i64, PathBuf)>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if let Some(secs) = entry.file_name().to_str().and_then(|n| snapshot_secs(n, suffix))
+            && entry.file_type()?.is_file()
+        {
+            found.push((secs, entry.path()));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// When the snapshot named `name`, ending in `suffix`, was taken, in seconds; none for another name.
+pub(crate) fn snapshot_secs(name: &str, suffix: &str) -> Option<i64> {
+    let secs = name.strip_prefix("snapshot-")?.strip_suffix(suffix)?;
+    (secs.len() == 10 && secs.bytes().all(|b| b.is_ascii_digit())).then(|| secs.parse().expect("ten digits"))
 }
 
 /// Whether the database `c` is NextTodo's and intact, of this version or an earlier one: its tables
@@ -190,6 +276,15 @@ pub(crate) fn ours(c: &Connection) -> anyhow::Result<bool> {
         empty.execute_batch(sql)?;
     }
     Ok(done > 0 && schema(c)? == schema(&empty)?)
+}
+
+/// Skips a sequence number, past every one given, and returns it, as a restore does: copies older than
+/// it, set to download everything again, miss nothing that comes after.
+pub(crate) fn skip_seq(c: &Connection) -> rusqlite::Result<i64> {
+    let cut = last_seq(c)? + 1;
+    c.execute("DELETE FROM sqlite_sequence WHERE name = 'mutations'", [])?;
+    c.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('mutations', ?1)", [cut])?;
+    Ok(cut)
 }
 
 /// The last sequence number given to a mutation.
@@ -217,9 +312,9 @@ fn schema(c: &Connection) -> rusqlite::Result<Vec<(String, String, Option<String
 pub fn restore(db: &Path, from: &Path, now_ms: i64) -> anyhow::Result<Option<PathBuf>> {
     // Read-only: a mistyped path is not made into an empty database.
     let source =
-        Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY).with_context(|| format!("无法打开 {}", from.display()))?;
+        Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY).said(|| tr!("无法打开 {{path}}", path = from.display()))?;
     if !ours(&source)? {
-        bail!("这不是 NextTodo 的数据库，或者文件已损坏");
+        bail!(Said::new(tr!("这不是 NextTodo 的数据库，或文件已损坏")));
     }
     let part = db.with_extension("db.restore");
     // Left by a restore cut short: VACUUM INTO won't write over it.
@@ -286,19 +381,113 @@ fn replaced_seq(db: &Path) -> anyhow::Result<i64> {
     match read {
         Ok((seq, 0)) => Ok(seq),
         // A reader in another program: its -wal would go with frames not taken in.
-        Ok(_) => bail!("现在的数据库正被别的程序使用"),
+        Ok(_) => bail!(Said::new(tr!("数据库正被其他程序使用"))),
         // Unknown is SQLITE_ERROR: here, no table to read.
         Err(e) if matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase | ErrorCode::Unknown)) => {
             tracing::warn!(error = %e, "database replaced damaged, numbered on from the time");
             Ok(0)
         }
-        Err(e) => Err(e).context("无法读取现在的数据库"),
+        Err(e) => Err(e).said(|| tr!("无法读取当前的数据库")),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+
     use super::*;
+
+    const SCHEMA_HEADER: &str = "-- What each migration changes in sqlite_schema, which the test \
+                                 `migrations_keep_making_the_schema_they_made` in src/db.rs\n-- holds them to. A new \
+                                 migration's part is added by `NEXTTODO_SCHEMA_ADD=1 cargo test -p nexttodo-server \
+                                 --lib migrations_keep`.\n\n";
+
+    /// What each migration adds to, changes in and drops from `sqlite_schema`, as migrations/schema.txt
+    /// keeps it: a part for each, its SQL indented, so that only a part begins at the start of a line
+    /// with `-- migration`.
+    fn schema_changes() -> Vec<String> {
+        let c = Connection::open_in_memory().unwrap();
+        let mut before = BTreeMap::new();
+        let mut changes = Vec::new();
+        for (i, sql) in MIGRATIONS.iter().enumerate() {
+            c.execute_batch(sql).unwrap();
+            let now: BTreeMap<_, _> = schema(&c).unwrap().into_iter().map(|(kind, name, sql)| ((kind, name), sql)).collect();
+            let mut change = format!("-- migration {}\n", i + 1);
+            for ((kind, name), sql) in now.iter().filter(|(key, sql)| before.get(*key) != Some(*sql)) {
+                match sql {
+                    Some(sql) => writeln!(change, "{kind} {name}:\n    {}", sql.replace('\n', "\n    ")).unwrap(),
+                    None => writeln!(change, "{kind} {name}: no sql").unwrap(),
+                }
+            }
+            for (kind, name) in before.keys().filter(|key| !now.contains_key(*key)) {
+                writeln!(change, "{kind} {name}: dropped").unwrap();
+            }
+            changes.push(change);
+            before = now;
+        }
+        changes
+    }
+
+    /// `ours` takes a database for NextTodo's when its schema is what the migrations up to its version
+    /// make, so a released migration has to go on making just that: comments inside its statements are
+    /// part of it, and so is how the bundled SQLite writes an altered table.
+    #[test]
+    fn migrations_keep_making_the_schema_they_made() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations/schema.txt");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let body = text.strip_prefix(SCHEMA_HEADER).expect("schema.txt starts with its header");
+        assert!(body.is_empty() || body.starts_with("-- migration "), "schema.txt has more than its header before migration 1");
+        let mut starts: Vec<usize> =
+            body.match_indices("-- migration ").map(|(i, _)| i).filter(|&i| i == 0 || body[..i].ends_with('\n')).collect();
+        starts.push(body.len());
+        let kept: Vec<&str> = starts.windows(2).map(|w| &body[w[0]..w[1]]).collect();
+        let made = schema_changes();
+        for (i, (kept, made)) in kept.iter().zip(&made).enumerate() {
+            assert_eq!(
+                kept,
+                made,
+                "migration {} no longer makes what schema.txt has, so databases it migrated would no longer pass for \
+                 NextTodo's: change only comments before its statements; one not released yet, delete its part of \
+                 schema.txt and those after, and add them again",
+                i + 1
+            );
+        }
+        assert!(kept.len() <= made.len(), "schema.txt has migrations {} to {}, which there are not", made.len() + 1, kept.len());
+        if kept.len() < made.len() {
+            assert!(
+                std::env::var_os("NEXTTODO_SCHEMA_ADD").is_some(),
+                "schema.txt lacks migrations {} to {}: add them with `NEXTTODO_SCHEMA_ADD=1 cargo test -p nexttodo-server \
+                 --lib migrations_keep`, look at them and commit them",
+                kept.len() + 1,
+                made.len()
+            );
+            // Whole or not at all, should it be cut short.
+            let part = path.with_extension("txt.part");
+            std::fs::write(&part, text.clone() + &made[kept.len()..].concat()).unwrap();
+            std::fs::rename(&part, &path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_reminder_of_before_becomes_a_list_of_one() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let at = MIGRATIONS.iter().position(|m| m.contains("ADD COLUMN reminders")).unwrap();
+        for sql in &MIGRATIONS[..at] {
+            c.execute_batch(sql).unwrap();
+        }
+        c.pragma_update(None, "user_version", i64::try_from(at).unwrap()).unwrap();
+        c.execute_batch(
+            "INSERT INTO users (id, username, display_name, password_hash, created_at) VALUES ('u', 'u', 'u', 'x', 0);
+             INSERT INTO tasks (id, owner_id, number, title, due_date, due_time, remind_before, sort_key, created_at, updated_at)
+             VALUES ('a', 'u', 1, 'a', '2026-11-20', '18:00', 60, 'a0', 0, 0), ('b', 'u', 2, 'b', '2026-11-20', NULL, NULL, 'a1', 0, 0);",
+        )
+        .unwrap();
+        migrate(&mut c).unwrap();
+        let mut q = c.prepare("SELECT reminders FROM tasks ORDER BY number").unwrap();
+        let reminders: Vec<Option<String>> = q.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(reminders, [Some(r#"[{"before":60}]"#.to_owned()), None]);
+    }
 
     /// Before this branch merged upstream, its migrations took 014–018; upstream's latest release
     /// still stops at 013, so those are the first five after 013 here and an older branch's
@@ -321,7 +510,7 @@ mod tests {
         let column = |table: &str, name: &str| -> i64 {
             c.query_row(&format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?1"), [name], |r| r.get(0)).unwrap()
         };
-        assert_eq!(column("ai_settings", "vision"), 1, "缺少 ai_settings.vision");
+        assert_eq!(column("ai_configs", "vision"), 1, "缺少 ai_configs.vision");
         assert_eq!(column("ai_jobs", "run"), 1, "缺少 ai_jobs.run");
         assert_eq!(column("files", "staged"), 1, "缺少 files.staged");
         let chats: i64 =

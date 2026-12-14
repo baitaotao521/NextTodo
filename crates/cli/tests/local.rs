@@ -1,12 +1,12 @@
 //! The command line and its MCP bridge reaching the desktop app in local mode, through the address
 //! file the app writes in its data.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use nexttodo_server::local::Local;
 use serde_json::{Value, json};
@@ -28,10 +28,14 @@ impl Home {
         }
     }
 
-    /// The command line in local mode, started from a terminal that sets `proxy` for everything.
+    /// The command line in local mode, started from a Chinese terminal that sets `proxy` for everything.
     fn nexttodo(&self, token: &str, proxy: &str) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_nexttodo"));
-        c.env("HOME", &self.0).env("APPDATA", &self.0).env("NEXTTODO_URL", "local").env("NEXTTODO_TOKEN", token);
+        c.env("LC_ALL", "zh_CN.UTF-8")
+            .env("HOME", &self.0)
+            .env("APPDATA", &self.0)
+            .env("NEXTTODO_URL", "local")
+            .env("NEXTTODO_TOKEN", token);
         for var in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
             c.env(var, proxy);
         }
@@ -58,6 +62,35 @@ fn proxy() -> (String, Arc<AtomicUsize>) {
         }
     });
     (url, count)
+}
+
+/// A server that reads each request and gives `answer`, raw, closing the connection unanswered when
+/// it is empty: as when the answer is lost on the way back, or a gateway answers in its place. The
+/// change ids the requests came with.
+fn answering(answer: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let keys = Arc::new(Mutex::new(Vec::new()));
+    let heard = keys.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut reader = BufReader::new(stream.unwrap());
+            let (mut line, mut length) = (String::new(), 0);
+            while reader.read_line(&mut line).unwrap() > 2 {
+                match line.split_once(':') {
+                    Some((name, value)) if name.eq_ignore_ascii_case("idempotency-key") => {
+                        heard.lock().unwrap().push(value.trim().to_owned())
+                    }
+                    Some((name, value)) if name.eq_ignore_ascii_case("content-length") => length = value.trim().parse().unwrap(),
+                    _ => {}
+                }
+                line.clear();
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            reader.into_inner().write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    (url, keys)
 }
 
 /// Whether it succeeded, and what it printed and said on stderr.
@@ -92,7 +125,7 @@ async fn commands_reach_the_app_and_nothing_else() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_attached_downloads_under_a_name_the_disk_takes_and_never_over_another() {
+async fn files_attached_download_under_a_name_the_disk_takes_and_never_over_another() {
     let home = Home::new();
     let local = Local::start(&home.local()).await.unwrap();
     let token = local.session().await.unwrap();
@@ -110,11 +143,26 @@ async fn a_file_attached_downloads_under_a_name_the_disk_takes_and_never_over_an
     let id = shown["attachments"][0]["id"].as_str().unwrap().to_owned();
     let into = home.0.join("downloads");
     std::fs::create_dir_all(&into).unwrap();
-    let (ok, _, err) = run(home.nexttodo(&token, &proxy).args(["download", &id, "-o"]).arg(&into));
+    let (ok, out, err) = run(home.nexttodo(&token, &proxy).args(["--json", "download", &id, "-o"]).arg(&into));
     assert!(ok, "{err}");
-    assert_eq!(std::fs::read_to_string(into.join("会议 10_30.txt")).unwrap(), "第一稿");
+    let path = into.join("会议 10_30.txt");
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({ "id": id, "name": "会议 10:30.txt", "path": path }));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "第一稿");
     let (ok, _, err) = run(home.nexttodo(&token, &proxy).args(["download", &id, "-o"]).arg(&into));
     assert!(!ok && err.contains("无法写入"), "{err}");
+
+    let (ok, _, err) = run(home.nexttodo(&token, &proxy).args(["rename", "--attachment", &id, "纪要.txt"]));
+    assert!(ok, "{err}");
+    // With one file not there, what the one before it did, and a failure.
+    let (ok, out, err) =
+        run(home.nexttodo(&token, &proxy).args(["--json", "attach", "1"]).arg(&file).arg(dir.join("没有这个.txt")).arg(&file));
+    let made: Value = serde_json::from_str(&out).unwrap();
+    assert!(!ok && err.contains("没有这个.txt"), "{err}");
+    assert_eq!(made.as_array().unwrap().len(), 1, "{made}");
+    let (_, shown, _) = run(home.nexttodo(&token, &proxy).args(["--json", "show", "1"]));
+    let names: Vec<Value> =
+        serde_json::from_str::<Value>(&shown).unwrap()["attachments"].as_array().unwrap().iter().map(|a| a["name"].clone()).collect();
+    assert_eq!(names, [json!("纪要.txt"), json!("notes.txt")]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -196,4 +244,26 @@ async fn mcp_reads_the_address_again_for_each_message() {
     assert!(reply["result"]["tools"].as_array().is_some_and(|t| !t.is_empty()), "{reply}");
     drop(input);
     assert!(mcp.wait().unwrap().success());
+}
+
+#[test]
+fn a_change_whose_answer_is_lost_is_tried_as_one_and_named_to_send_again() {
+    // No answer, tried three times; a gateway's, once, with a body of its own or none.
+    let gateway = "HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let with_json = "HTTP/1.1 504 Gateway Timeout\r\nContent-Type: application/json\r\nContent-Length: 40\r\nConnection: close\r\n\r\n{\"code\":504,\"message\":\"Gateway Timeout\"}";
+    for (answer, tries) in [("", 3), (gateway, 1), (with_json, 1)] {
+        let home = Home::new();
+        let (url, keys) = answering(answer);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_nexttodo"));
+        command.env("LC_ALL", "zh_CN.UTF-8").env("HOME", &home.0).env("NEXTTODO_URL", &url).env("NEXTTODO_TOKEN", "nt_test");
+        for var in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+            command.env_remove(var);
+        }
+        let (ok, _, err) = run(command.args(["add", "写测试"]));
+        let keys = keys.lock().unwrap().clone();
+        assert!(!ok);
+        assert_eq!(keys.len(), tries, "{err}");
+        assert!(keys.iter().all(|k| *k == keys[0]), "{keys:?}");
+        assert!(err.contains(&format!("--request-id {}", keys[0])), "{err}");
+    }
 }

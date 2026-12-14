@@ -1,0 +1,28 @@
+/* What a plugin's frame starts with (docs/design/plugins.md#主题变量和组件): NextTodo's type and colours,
+   through the public variables alone, and plain controls looking like NextTodo's. Before the plugin's own
+   styles, which come later and win. */
+:root {
+  font: var(--nt-font-size)/var(--nt-line-height) var(--nt-font);
+  color: var(--nt-text);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+body { margin: 0; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+a { color: var(--nt-primary); }
+button {
+  min-height: 40px; padding: 0 20px; border: 0; border-radius: 20px; white-space: nowrap;
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--nt-on-primary); background: var(--nt-primary); cursor: pointer;
+}
+button:disabled { opacity: .45; cursor: default; }
+input, select, textarea {
+  min-height: 48px; padding: 0 14px; border: 1px solid var(--nt-outline-variant); border-radius: 12px;
+  font: inherit; color: var(--nt-text); background: var(--nt-group);
+}
+textarea { padding: 10px 14px; }
+:is(input, select, textarea):focus { outline: none; border-color: var(--nt-primary); }
+/* A number typed, without the browser's arrows squeezed against it: <nt-stepper> steps one. */
+input[type="number"] { appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(--nt-primary); }
+hr { border: 0; border-top: .5px solid var(--nt-outline-variant); }

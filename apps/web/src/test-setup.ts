@@ -14,3 +14,11 @@ class MemoryStorage {
 }
 
 vi.stubGlobal("localStorage", new MemoryStorage());
+// Nor a page, whose language the app's modules set as they load.
+vi.stubGlobal("document", { documentElement: {} });
+// Nor an address, which plugins/safety.ts reads as it loads.
+vi.stubGlobal("location", new URL("http://localhost/"));
+
+// In Chinese, which the code is written in, unless a test sets another before it loads the app's modules:
+// a test that clears the storage falls back to the system's language.
+Object.defineProperty(navigator, "languages", { value: ["zh-CN"] });

@@ -1,33 +1,59 @@
 // AI organizing on this device: the settings kept here when the user keeps them off the server, and
 // handing them over for the jobs waiting. See docs/ai.md.
 
-import { Preferences } from "@capacitor/preferences";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Preferences } from "./capacitor";
+import { useCallback, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import { ApiError, OFFLINE, api } from "./api/http";
 import type { AiConfig } from "./api/types/AiConfig";
+import type { AiConfigId } from "./api/types/AiConfigId";
+import type { AiJobId } from "./api/types/AiJobId";
 import type { AiSettings } from "./api/types/AiSettings";
 import type { Store } from "./sync/store";
+import { forgetOthers } from "./kept";
 
 const PREFIX = "ai:";
 /** Tells the runner of this tab that the settings here changed; other tabs hear `storage`. */
 const CHANGED = "nexttodo:ai-config";
 
-/** The settings kept on this device for the user. */
-export const localAiConfig = (userId: string) => parsed(localStorage.getItem(PREFIX + userId));
+/** One of the user's model configs kept on this device (docs/ai.md#模型配置); its key is empty until
+ * given here, moved from the server, which does not hand keys back. */
+export type LocalConfig = { id: AiConfigId; name: string | null; config: AiConfig };
 
-function parsed(kept: string | null): AiConfig | null {
-  if (!kept) return null;
-  // Kept before the model could be shown pictures: it is not.
-  const c: AiConfig = { vision: false, ...JSON.parse(kept) };
-  // ECNU is no longer a preset; as on the server (migration 003), it goes on as a custom provider.
-  return c.provider === "ecnu" ? { ...c, provider: "custom" } : c;
+/** The configs kept on this device, as listed, and the one in use. */
+export type LocalSettings = { configs: LocalConfig[]; active: AiConfigId };
+
+/** The settings kept on this device for the user. */
+export const localAiSettings = (userId: string) => parsed(localStorage.getItem(PREFIX + userId), userId);
+
+/** The config in use kept on this device, once it has its key. */
+export const localAiConfig = (userId: string) => inUse(localAiSettings(userId));
+
+function inUse(s: LocalSettings | null): AiConfig | null {
+  const c = s?.configs.find((c) => c.id === s.active)?.config;
+  return c?.api_key ? c : null;
 }
 
-export function keepAiConfig(userId: string, c: AiConfig | null) {
-  if (c) localStorage.setItem(PREFIX + userId, JSON.stringify(c));
+function parsed(kept: string | null, userId: string): LocalSettings | null {
+  if (!kept) return null;
+  const v: LocalSettings | (Omit<AiConfig, "vision" | "format"> & Partial<AiConfig>) = JSON.parse(kept);
+  if ("configs" in v) return v;
+  // Kept before there could be more than one, it takes the user's id, as on the server (migration 037);
+  // before the model could be shown pictures, or before there was a choice of format, it is not shown
+  // them, and takes Chat Completions.
+  const c: AiConfig = { vision: false, format: "chat", ...v };
+  // ECNU is no longer a preset; as on the server (migration 003), it goes on as a custom provider.
+  const config = c.provider === "ecnu" ? { ...c, provider: "custom" } : c;
+  return { configs: [{ id: userId, name: null, config }], active: userId };
+}
+
+export function keepAiSettings(userId: string, s: LocalSettings | null) {
+  if (s) localStorage.setItem(PREFIX + userId, JSON.stringify(s));
   else localStorage.removeItem(PREFIX + userId);
   dispatchEvent(new Event(CHANGED));
 }
+
+/** The config in use of those kept on the server. */
+export const serverInUse = (s: AiSettings | null) => s?.configs.find((c) => c.id === s.active);
 
 /** Calls `f` when the settings kept here for the user change, in this window or another. */
 function onConfig(userId: string, f: () => void): () => void {
@@ -40,11 +66,26 @@ function onConfig(userId: string, f: () => void): () => void {
   };
 }
 
-export const forgetAiConfig = (userId: string) => localStorage.removeItem(PREFIX + userId);
+const SERVER = "ai-server:";
 
-export function forgetOtherAiConfigs(userId: string) {
-  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!);
-  for (const key of keys) if (key.startsWith(PREFIX) && key !== PREFIX + userId) localStorage.removeItem(key);
+/** The model of the user's settings on the server as last heard, for the settings row to show at
+ * once: null for none, undefined before it was ever heard. */
+export function serverAiModel(userId: string): string | null | undefined {
+  const kept = localStorage.getItem(SERVER + userId);
+  return kept === null ? undefined : JSON.parse(kept);
+}
+
+export const keepServerAiModel = (userId: string, model: string | null) => localStorage.setItem(SERVER + userId, JSON.stringify(model));
+
+export function forgetAiConfig(userId: string) {
+  localStorage.removeItem(PREFIX + userId);
+  localStorage.removeItem(SERVER + userId);
+}
+
+/** Deletes the AI settings of everyone but `users`. */
+export function forgetOtherAiConfigs(users: string[]) {
+  forgetOthers(PREFIX, users);
+  forgetOthers(SERVER, users);
 }
 
 const AI_MODE = "aiMode";
@@ -76,30 +117,40 @@ export async function setAiMode(on: boolean) {
   await Preferences.set({ key: AI_MODE, value: on ? "on" : "off" });
 }
 
-/** Whether a model is set up, here or on the server; `true` too when the server cannot be asked,
- * offline say: the job then waits. */
-export async function aiReady(userId: string): Promise<boolean> {
-  if (localAiConfig(userId)) return true;
+/** Whether the server has a model set up for the user, as it says now, which is kept as last heard;
+ * unknown when it cannot be asked, offline say. Any other failure counts as none. */
+async function onServer(userId: string): Promise<boolean | undefined> {
   try {
-    return (await api<AiSettings | null>("GET", "/ai/settings")) !== null;
+    const settings = await api<AiSettings | null>("GET", "/ai/settings");
+    keepServerAiModel(userId, serverInUse(settings)?.model ?? null);
+    return settings !== null;
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
-    return e.code === OFFLINE;
+    return e.code === OFFLINE ? undefined : false;
   }
 }
 
+/** Whether a model is set up, here or on the server; also when the server cannot be asked, offline
+ * say: the job then waits. */
+export const aiReady = async (userId: string) => localAiConfig(userId) !== null || ((await onServer(userId)) ?? true);
+
+/** Whether a model is known to be set up, here or on the server, offline as last heard: what another
+ * app shares goes to AI organizing only then, not on a guess (docs/android.md#快速添加小窗). */
+export const aiSetUp = async (userId: string) => localAiConfig(userId) !== null || ((await onServer(userId)) ?? !!serverAiModel(userId));
+
 /** Whether the model in use sees pictures (docs/ai.md#附件), as the settings kept here say, or else
- * those on the server, asked while `asking`; unknown until it answers, and when it cannot. */
+ * those on the server, asked each time `asking` turns true (callers make that wait for being online);
+ * unknown until it answers, and when it cannot. */
 export function useAiVision(userId: string, asking: boolean): boolean | undefined {
   const watch = useCallback((changed: () => void) => onConfig(userId, changed), [userId]);
-  const local = parsed(useSyncExternalStore(watch, () => localStorage.getItem(PREFIX + userId)));
+  const local = inUse(parsed(useSyncExternalStore(watch, () => localStorage.getItem(PREFIX + userId)), userId));
   const here = local !== null;
   const [server, setServer] = useState<boolean>();
   useEffect(() => {
     if (!asking || here) return;
     let live = true;
     api<AiSettings | null>("GET", "/ai/settings").then(
-      (s) => live && setServer(s?.vision),
+      (s) => live && setServer(serverInUse(s)?.vision),
       (e) => {
         if (!(e instanceof ApiError)) throw e;
       },
@@ -119,8 +170,11 @@ const RETRY_MS = 5_000;
  * turns down a job it has not heard of yet, one already taken, and one while another is being
  * organized, which may be one deleted meanwhile and so seen nowhere: what changed meanwhile has it
  * look again, and otherwise it does after a while, waiting longer each time. Offline, the same; and
- * when the drive it syncs through has not taken the start in time (docs/local.md#排定先后). */
-export function useLocalRunner(store: Store, userId: string) {
+ * when the drive it syncs through has not taken the start in time (docs/local/drive.md#排定先后). A job it
+ * turns down for any other reason, such as the settings, `failed` hears of, and it waits until they
+ * change. */
+export function useLocalRunner(store: Store, userId: string, failed: (job: AiJobId, e: ApiError) => void) {
+  const fail = useEffectEvent(failed);
   useEffect(() => {
     let asking = false;
     let again = false;
@@ -128,6 +182,9 @@ export function useLocalRunner(store: Store, userId: string) {
     let wait = RETRY_MS;
     // Once the session or the user has changed, a request still under way schedules nothing more.
     let stopped = false;
+    const refused = new Set<AiJobId>();
+    /** Counts the changes of the settings: a job turned down with ones before is not set aside. */
+    let settings = 0;
     const look = () => {
       if (stopped) return;
       if (asking) {
@@ -136,16 +193,24 @@ export function useLocalRunner(store: Store, userId: string) {
       }
       const config = localAiConfig(userId);
       const jobs = store.getView().board.snapshot.ai_jobs;
-      const next = jobs.find((j) => j.state === "waiting");
+      const next = jobs.find((j) => j.state === "waiting" && !refused.has(j.id));
       if (!config || !next || jobs.some((j) => j.state === "running")) return;
       asking = true;
       again = false;
+      const asked = settings;
       api("POST", `/ai/jobs/${next.id}/run`, config)
         .then(
           () => (wait = RETRY_MS),
           (e) => {
             if (!(e instanceof ApiError)) throw e;
-            if (stopped || (e.status !== 409 && e.status !== 503 && e.code !== OFFLINE)) return;
+            if (stopped) return;
+            if (e.status !== 409 && e.status !== 503 && e.code !== OFFLINE) {
+              again = true;
+              if (asked !== settings) return;
+              refused.add(next.id);
+              fail(next.id, e);
+              return;
+            }
             clearTimeout(retry);
             retry = setTimeout(look, wait);
             wait = Math.min(wait * 2, 120_000);
@@ -158,7 +223,11 @@ export function useLocalRunner(store: Store, userId: string) {
     };
     look();
     const unsubscribe = store.subscribe(look);
-    const unwatch = onConfig(userId, look);
+    const unwatch = onConfig(userId, () => {
+      settings++;
+      refused.clear();
+      look();
+    });
     return () => {
       stopped = true;
       clearTimeout(retry);

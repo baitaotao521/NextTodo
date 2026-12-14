@@ -1,0 +1,82 @@
+{
+  "plural": [
+    {
+      "name": "digest_title",
+      "value": [
+        {
+          "quantity": "one",
+          "value": "%d task still open today"
+        },
+        {
+          "quantity": "other",
+          "value": "%d tasks still open today"
+        }
+      ]
+    },
+    {
+      "name": "days",
+      "value": [
+        {
+          "quantity": "one",
+          "value": "%d day"
+        },
+        {
+          "quantity": "other",
+          "value": "%d days"
+        }
+      ]
+    },
+    {
+      "name": "more",
+      "value": [
+        {
+          "quantity": "one",
+          "value": "%d more"
+        },
+        {
+          "quantity": "other",
+          "value": "%d more"
+        }
+      ]
+    },
+    {
+      "name": "nothing_due_in_days",
+      "value": [
+        {
+          "quantity": "one",
+          "value": "Nothing due in this %d day"
+        },
+        {
+          "quantity": "other",
+          "value": "Nothing due in these %d days"
+        }
+      ]
+    },
+    {
+      "name": "tasks",
+      "value": [
+        {
+          "quantity": "one",
+          "value": "%d task"
+        },
+        {
+          "quantity": "other",
+          "value": "%d tasks"
+        }
+      ]
+    },
+    {
+      "name": "overdue_count",
+      "value": [
+        {
+          "quantity": "one",
+          "value": "%d overdue"
+        },
+        {
+          "quantity": "other",
+          "value": "%d overdue"
+        }
+      ]
+    }
+  ]
+}

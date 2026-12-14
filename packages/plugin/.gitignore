@@ -1,0 +1,6 @@
+# Made by `pnpm build`: from the app's types, the check tool built for WebAssembly, the schema of plugin.json.
+/types/
+/wasm/
+/plugin.schema.json
+# What the test plugin's build makes.
+/test/dist/

@@ -1,5 +1,5 @@
 //! The drive as a store of files by path, each written only where none is yet
-//! (docs/local.md#只在不存在时写入). Calls block; the sync task makes them on blocking threads.
+//! (docs/local/drive.md#只在不存在时写入). Calls block; the sync task makes them on blocking threads.
 
 /// How writing a file where none may be went.
 #[derive(Debug, PartialEq, Eq)]
@@ -13,6 +13,7 @@ pub(crate) enum Created {
 #[derive(Debug)]
 pub(crate) enum Failed {
     /// It never reached the drive: nothing was done.
+    #[cfg_attr(target_family = "wasm", expect(dead_code, reason = "the browser reaches no drive"))]
     Unsent(String),
     /// It was sent, and may or may not have been done.
     Unknown(String),
@@ -75,11 +76,22 @@ pub(crate) mod memory {
         AnswerLost,
         /// The write is lost on the way: nothing is done, and no answer comes.
         RequestLost,
+        /// The write is turned away: nothing is done, as the answer says.
+        Refused,
+    }
+
+    #[derive(Clone, Copy)]
+    enum Odd {
+        Lost,
+        /// Finds nothing, as one sent before the file was written.
+        Early,
     }
 
     pub(crate) struct View {
         store: Arc<Store>,
         writes: Mutex<VecDeque<Fault>>,
+        /// Files whose next read goes otherwise.
+        odd_reads: Mutex<Vec<(String, Odd)>>,
         offline: AtomicBool,
         /// Requests turned away while offline.
         refused: AtomicUsize,
@@ -94,12 +106,29 @@ pub(crate) mod memory {
 
     impl View {
         pub(crate) fn new(store: Arc<Store>) -> View {
-            View { store, writes: Mutex::default(), offline: AtomicBool::new(false), refused: AtomicUsize::new(0), gate: Mutex::default() }
+            View {
+                store,
+                writes: Mutex::default(),
+                odd_reads: Mutex::default(),
+                offline: AtomicBool::new(false),
+                refused: AtomicUsize::new(0),
+                gate: Mutex::default(),
+            }
         }
 
         /// The next writes go so.
         pub(crate) fn fail_writes(&self, faults: impl IntoIterator<Item = Fault>) {
             self.writes.lock().unwrap().extend(faults);
+        }
+
+        /// The next read of `path` is lost on the way.
+        pub(crate) fn lose_read(&self, path: &str) {
+            self.odd_reads.lock().unwrap().push((path.to_owned(), Odd::Lost));
+        }
+
+        /// The next read of `path` finds nothing, as one sent before it was written.
+        pub(crate) fn read_early(&self, path: &str) {
+            self.odd_reads.lock().unwrap().push((path.to_owned(), Odd::Early));
         }
 
         /// Turns every request away, or no longer.
@@ -124,6 +153,7 @@ pub(crate) mod memory {
             let mut files = self.store.0.lock().unwrap();
             match fault {
                 Some(Fault::RequestLost) => Err(Failed::Unknown("no answer".into())),
+                Some(Fault::Refused) => Err(Failed::Unsent("refused".into())),
                 Some(Fault::AnswerLost) => {
                     f(&mut files);
                     Err(Failed::Unknown("no answer".into()))
@@ -139,7 +169,15 @@ pub(crate) mod memory {
 
     impl Remote for View {
         fn get(&self, path: &str) -> Result<Option<Vec<u8>>, Failed> {
-            self.request(None, |files| files.get(path).cloned())
+            let odd = {
+                let mut odd = self.odd_reads.lock().unwrap();
+                odd.iter().position(|(p, _)| p == path).map(|i| odd.remove(i).1)
+            };
+            match odd {
+                Some(Odd::Lost) => self.request(Some(Fault::RequestLost), |_| None),
+                Some(Odd::Early) => self.request(None, |_| None),
+                None => self.request(None, |files| files.get(path).cloned()),
+            }
         }
 
         fn create(&self, path: &str, body: &[u8]) -> Result<Created, Failed> {

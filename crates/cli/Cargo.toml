@@ -12,20 +12,32 @@ path = "src/main.rs"
 anyhow = "1.0.104"
 base64 = "0.22.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-clap = { version = "4.6.7", features = ["derive", "env"] }
+clap = { version = "4.6.7", features = ["derive", "env", "string"] }
 # For attachments' names as files (`download`).
 nexttodo-core = { path = "../core" }
 rpassword = "7.5.4"
+# Reading a backup to import (`import`).
+tar = { version = "0.4.46", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde-saphyr = { version = "2.0.0", default-features = false, features = ["deserialize"] }
 serde_json = "1.0.154"
 ureq = { version = "3.5.0", features = ["json"] }
 uuid = { version = "1.29.0", features = ["v7"] }
 
-[lints]
-workspace = true
+# Telling a double click in Explorer (src/explorer.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }
+
+# The workspace's, but for that one Win32 call, which windows-sys marks unsafe: it says so; nothing else
+# may.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
 
 [dev-dependencies]
 # The app's server in local mode, with its port for agents, for the command line to reach.
-nexttodo-server = { path = "../server", features = ["agent-port"] }
+nexttodo-server = { path = "../server", default-features = false, features = ["agent-port"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }

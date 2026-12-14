@@ -31,31 +31,31 @@ object Local {
     fun on(context: Context) = Server.prefs(context).getString(MODE, null) == LOCAL
 
     /** What sending to the server needs: no network in local mode, but while it syncs through a drive
-     * (docs/local.md#借网盘同步). */
+     * (docs/local/drive.md#借网盘同步). */
     fun network(context: Context) =
         if (on(context) && !LocalServer.syncing()) NetworkType.NOT_REQUIRED else NetworkType.CONNECTED
 
     /** Has the server look at the drive now, when it syncs through one, waiting up to `waitMs` for
-     * what is new there to be read in (docs/local.md#运行). */
+     * what is new there to be read in (docs/local/drive.md#运行): whether it was. */
     fun pull(waitMs: Long) = LocalServer.pull(waitMs)
 
     private fun dir(context: Context) = File(context.filesDir, "local").path
 
     /** The server did not start; `locked` while an earlier process of the app still has its data. */
-    class StartFailed(message: String, val locked: Boolean) : Exception(message)
+    class StartFailed(message: String, val locked: Boolean) : UserError(message)
 
     /** The system keeps the app off the network, its own server included (docs/android.md#澎湃-os). */
-    class Blocked : Exception("系统禁止了 NextTodo 联网，连 App 内置的服务端也连不上。请前往设置，在“应用联网”里允许 WLAN 和移动数据，再点“重试”")
+    class Blocked(speaking: Context) : UserError(speaking.getString(R.string.network_blocked))
 
     /** Throws `Blocked` when the system refuses the app a connection to its server at `url`. The
      * system says nothing of it elsewhere. Other failures are the page's to find, as it connects. */
-    fun reach(url: String) {
+    fun reach(context: Context, url: String) {
         val uri = Uri.parse(url)
         try {
             Socket().use { it.connect(InetSocketAddress(uri.host, uri.port), REACH_MS) }
         } catch (e: IOException) {
             val errno = (e.cause as? ErrnoException)?.errno
-            if (errno == OsConstants.EACCES || errno == OsConstants.EPERM) throw Blocked()
+            if (errno == OsConstants.EACCES || errno == OsConstants.EPERM) throw Blocked(Language.speaking(context))
         }
     }
 
@@ -76,7 +76,7 @@ object Local {
         val started = start(context)
         val epoch = started.getString("epoch")
         if (prefs.getString(EPOCH, null) != epoch) {
-            // The widget's list, the reminders and the changes not sent are of data that is not there any more.
+            // The widgets' lists, the reminders and the changes not sent are of data that is not there any more.
             runBlocking {
                 Widget.forget(context)
                 Changes.forget(context)
@@ -84,14 +84,14 @@ object Local {
             Reminders.clear(context)
             prefs.edit().putString(EPOCH, epoch).commit()
         }
-        val token = LocalServer.session()
-        if (!prefs.edit().putString("server", started.getString("url")).putString("token", token).commit()) throw IOException("打开本机模式失败：无法保存会话")
+        val token = server(context).session()
+        if (!prefs.edit().putString("server", started.getString("url")).putString("token", token).commit()) throw UserError(Language.speaking(context).getString(R.string.session_not_saved))
         return JSObject(started.toString()).put("token", token).also { opened = it }
     }
 
     /** Starts the server, the first time: its address, the local user and the epoch. */
     fun start(context: Context): JSONObject {
-        val reply = JSONObject(LocalServer.start(dir(context)))
+        val reply = JSONObject(server(context).start(dir(context)))
         if (reply.has("error")) throw StartFailed(reply.getString("error"), reply.getBoolean("locked"))
         return reply
     }
@@ -100,19 +100,22 @@ object Local {
     fun set(context: Context, on: Boolean) {
         val edit = Server.prefs(context).edit()
         if (on) edit.putString(MODE, LOCAL) else edit.remove(MODE).remove("server").remove("token").remove(EPOCH)
-        if (!edit.commit()) throw IOException("切换本机模式失败，请稍后重试")
+        if (!edit.commit()) throw UserError(Language.speaking(context).getString(R.string.local_not_switched))
     }
 
-    fun backup(to: File) = LocalServer.backup(to.path)
+    fun backup(context: Context, to: File) = server(context).backup(to.path)
 
-    fun prepare(context: Context, from: File) = LocalServer.prepare(dir(context), from.path)
+    fun prepare(context: Context, from: File) = server(context).prepare(dir(context), from.path)
 
-    fun commit(context: Context) = LocalServer.commit(dir(context))
+    fun commit(context: Context) = server(context).commit(dir(context))
 }
 
 /** What an attachment called `name` is called as a file, to open or save (docs/desktop.md#附件): by
  * the rule the desktop app and the command line follow too. */
-fun fileName(name: String): String = LocalServer.fileName(name)
+fun fileName(context: Context, name: String): String = server(context).fileName(name)
+
+/** The server's library, speaking the app's language: what it throws goes to the user. */
+private fun server(context: Context) = LocalServer.apply { speak(Language.of(context)) }
 
 /** The server's library (`crates/android`), loaded the first time it is used: in local mode, or to
  * name a file. Its methods throw with a message for the user. */
@@ -126,7 +129,7 @@ private object LocalServer {
 
     @JvmStatic external fun session(): String
 
-    @JvmStatic external fun pull(waitMs: Long)
+    @JvmStatic external fun pull(waitMs: Long): Boolean
 
     @JvmStatic external fun syncing(): Boolean
 
@@ -137,4 +140,6 @@ private object LocalServer {
     @JvmStatic external fun commit(dir: String)
 
     @JvmStatic external fun fileName(name: String): String
+
+    @JvmStatic external fun speak(language: String)
 }

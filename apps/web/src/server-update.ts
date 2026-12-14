@@ -1,23 +1,33 @@
 // Whether the server signed in to runs the latest release, for its admin to upgrade it
-// (docs/design.md#部署): its version, from the app updates it serves, beside the latest on GitHub;
-// and upgrading it from the settings.
+// (docs/design.md#部署): its version beside the latest release's (`releases.ts`); whether it, or the computer connected
+// to (docs/local/lan.md), is older than the app; and upgrading it from the settings.
 
 import { useSyncExternalStore } from "react";
-import { api, app, fetchServer, serverUrl } from "./api/http";
+import { api, app, connectedLocally, fetchServer, serverUrl } from "./api/http";
 import type { UpgradeStatus } from "./api/types/UpgradeStatus";
-import { check } from "./updates";
-
-/** The latest release, which GitHub's API gives pages from any origin. */
-const LATEST = "https://api.github.com/repos/JunieXD/NextTodo/releases/latest";
+import type { Version } from "./api/types/Version";
+import { check, newer } from "./updates";
+import { tr } from "./i18n";
+import { latestVersion } from "./releases";
 
 /** How often to ask again, while the app stays open. */
 export const SERVER_EVERY_MS = 24 * 3600_000;
 
-/** The server's version and the latest release's, asked `at`; `latest` null when GitHub could not be
- * asked. `of`: the server they are about, as the app may sign in to another. */
+/** The server's version and the latest release's, asked `at`; `latest` null when neither GitHub nor
+ * its mirror answered. `of`: the server they are about, as the app may sign in to another. */
 export type ServerVersions = { of: string; server: string; latest: string | null; at: number };
 
-let versions: ServerVersions | null = null;
+/** The oldest server this app takes (docs/design/updates.md): older ones' answers it may not read. */
+export const MIN_SERVER = "0.1.625";
+
+/** The versions last heard, for the next start to know the server's before asking it again. */
+const KEPT = "nexttodo.serverVersions";
+
+let versions: ServerVersions | null = JSON.parse(localStorage.getItem(KEPT) ?? "null");
+
+/** The server asked in this run: what is kept from before is asked again as the app opens. */
+let asked: string | null = null;
+
 const listeners = new Set<() => void>();
 const subscribe = (f: () => void) => {
   listeners.add(f);
@@ -26,12 +36,8 @@ const subscribe = (f: () => void) => {
 
 export const useServerVersions = () => useSyncExternalStore(subscribe, () => (versions?.of === serverUrl() ? versions : null));
 
-/** Whether version `a` (`0.1.150`) is newer than `b`. */
-export function newer(a: string, b: string): boolean {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
-  const i = x.findIndex((n, i) => n !== y[i]);
-  return i >= 0 && x[i] > (y[i] ?? -1);
-}
+/** Calls `f` as the server's version is heard; returns how to stop. */
+export const onServerVersions = (f: () => void) => subscribe(f);
 
 async function json<T>(res: Promise<Response>): Promise<T> {
   const r = await res;
@@ -39,35 +45,117 @@ async function json<T>(res: Promise<Response>): Promise<T> {
   return r.json();
 }
 
-/** The version the server runs, from the apps' updates it serves. Given up on after a while: a
- * server restarting can leave it unanswered. */
+/** How long the server's version is waited for: a server restarting can leave it unanswered. */
+const WAIT_MS = 20_000;
+
+/** The version the server runs, given up on after `WAIT_MS`: as it tells it; a server from before it
+ * did, from the desktop app's updates it serves. A computer from before then has none to tell
+ * (docs/local/lan.md). */
 async function serverVersion(): Promise<string> {
   // Not `AbortSignal.timeout`, and cleared once answered, as `api` does.
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), 20_000);
+  const timer = setTimeout(() => timeout.abort(), WAIT_MS);
   try {
-    return (await json<{ version: string }>(fetchServer("/app/desktop.json", { signal: timeout.signal }))).version;
+    const told = await fetchServer("/api/v1/version", { signal: timeout.signal }, WAIT_MS);
+    if (told.ok) return ((await told.json()) as Version).version;
+    return (await json<{ version: string }>(fetchServer("/app/desktop.json", { signal: timeout.signal }, WAIT_MS))).version;
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Asks for both versions, unless it did lately and it is not `now`. A failure, offline say, is tried
- * again next time; it bothers no one: the row in the settings says the latest is not known. */
-export async function checkServer(now = false) {
+/** Asks for the server's version, and with `latest` the latest release's, unless it did lately and it is
+ * not `now`. Only its admin asks GitHub; others want the server's alone, to know whether it is older
+ * than the app (docs/design/updates.md). A failure, offline say, is tried again next time; it bothers
+ * no one: the row in the settings says the latest is not known. */
+export async function checkServer({ now = false, latest: withLatest = true } = {}) {
   const of = serverUrl();
-  if (!now && versions?.of === of && versions.latest !== null && Date.now() - versions.at < SERVER_EVERY_MS) return;
-  const [server, latest] = await Promise.allSettled([
-    serverVersion(),
-    json<{ tag_name: string }>(fetch(LATEST)).then((r) => r.tag_name.replace(/^v/, "")),
-  ]);
-  for (const r of [server, latest]) if (r.status === "rejected") console.warn("查询服务器版本失败", r.reason);
-  // A server without the apps' updates, a development one say, has no version to tell; one left
-  // meanwhile for another, no use.
-  if (server.status === "rejected" || serverUrl() !== of) return;
-  versions = { of, server: server.value, latest: latest.status === "fulfilled" ? latest.value : null, at: Date.now() };
+  if (!now && asked === of && versions?.of === of && (versions.latest !== null || !withLatest) && Date.now() - versions.at < SERVER_EVERY_MS) return;
+  const latest = withLatest
+    ? latestVersion().catch((e) => (console.warn("latest release not fetched", e), null))
+    : null;
+  const [asking] = await Promise.allSettled([serverVersion()]);
+  // A server without the apps' updates, a development one say, has no version to tell.
+  if (asking.status === "rejected") console.warn("server version not fetched", asking.reason);
+  // One left meanwhile for another, no use.
+  if (asking.status === "rejected" || serverUrl() !== of) return;
+  asked = of;
+  // At once, for the app to know whether it can read this server: GitHub may take its time.
+  heard({ of, server: asking.value, latest: versions?.of === of ? versions.latest : null, at: Date.now() });
+  if (!latest) return;
+  const release = await latest;
+  // Onto what is known by now: another check may have heard from the server since.
+  if (versions?.of === of) heard({ ...versions, latest: release });
+}
+
+function heard(v: ServerVersions) {
+  versions = v;
+  localStorage.setItem(KEPT, JSON.stringify(v));
   for (const f of listeners) f();
 }
+
+/** Asks for the server's version as `checkServer` does, as the app opens, comes back to the front and
+ * every day it runs; returns how to stop. */
+export function watchServer(latest: boolean): () => void {
+  const ask = () => void checkServer({ latest });
+  const shown = () => document.visibilityState === "visible" && ask();
+  ask();
+  document.addEventListener("visibilitychange", shown);
+  const timer = setInterval(ask, SERVER_EVERY_MS);
+  return () => {
+    document.removeEventListener("visibilitychange", shown);
+    clearInterval(timer);
+  };
+}
+
+/** In an app, the version of the server it opens, when older than the app takes. */
+export function tooOld(): string | null {
+  const v = versions?.of === serverUrl() ? versions.server : null;
+  return app && v !== null && newer(MIN_SERVER, v) ? v : null;
+}
+
+/** Which devices the server keeps on the list, by the version it was built from, between two releases too
+ * (docs/design/plugins.md#启用和设备): `all`, every device, saying which app it is and whether a phone or a
+ * computer, with the plugins on for them, from 0.1.739; `computers`, web and desktop apps, those without the privacy lock on too, from
+ * 0.1.662; `locked`, before, only those with it on. Null for an app's server not heard yet, or a computer
+ * from before `GET /version`. The web app's is the one it comes from, local mode's the app's own. */
+export function devicesKept(): "all" | "computers" | "locked" | null {
+  if (!app || connectedLocally()) return "all";
+  const v = versions?.of === serverUrl() ? versions.server : null;
+  if (v === null) return null;
+  return newer(v, "0.1.738") ? "all" : newer(v, "0.1.661") ? "computers" : "locked";
+}
+
+/** Whether the server signs the user's other devices out at once, and those not used for 90 days by itself:
+ * since the release after 1.0.822 (docs/design.md#账号). False for an app's server not heard yet. */
+export function signsOutDevices(): boolean {
+  if (!app) return true;
+  const v = versions?.of === serverUrl() ? versions.server : null;
+  return v !== null && newer(v, "1.0.822");
+}
+
+/** Whether an app's server, or the computer it is connected to, is older than the app: a change it turns
+ * down as invalid is then most likely one it can't read yet (docs/design/updates.md). */
+export function olderThanApp(): boolean {
+  const v = versions?.of === serverUrl() ? versions.server : null;
+  return !!app && v !== null && newer(import.meta.env.WEB_VERSION, v);
+}
+
+export function useTooOld(): string | null {
+  useServerVersions();
+  return tooOld();
+}
+
+/** Before an app opens a server's data: its version, unless known to be one it takes (docs/design/updates.md). */
+export async function heardFrom() {
+  if (app && (versions?.of !== serverUrl() || tooOld())) await checkServer({ now: true, latest: false });
+}
+
+/** Why the app won't open the server's data, in a sentence. */
+export const tooOldText = (version: string, computer: boolean) =>
+  computer
+    ? tr("电脑上的 NextTodo 版本过旧（{{version}}），这台设备需要 {{min}} 或更新的版本。", { version, min: MIN_SERVER })
+    : tr("服务器版本过旧（{{version}}），App 需要 {{min}} 或更新的版本。", { version, min: MIN_SERVER });
 
 /** Upgrading from the settings, as the server tells it, and after the switch as far as this side
  * can tell: `restarting` while the server does not answer, since `since`; `upgraded` once the new
@@ -137,10 +225,11 @@ async function poll(of: string) {
         if (server === before.version) {
           if (versions?.of === of) versions = { ...versions, server };
           setUpgrading({ of, state: "upgraded", version: before.version });
-          if (app) await check(true);
+          // Upgraded from its admin's settings: a server, not local mode.
+          if (app) await check({ local: false, now: true });
           else setTimeout(() => location.reload(), 2000);
         } else if (server !== null) {
-          setUpgrading({ of, state: "failed", version: before.version, message: `升级到 ${before.version} 失败：没能换上新版本，服务器仍是 ${server}，原因见服务器的日志（docker compose logs）` });
+          setUpgrading({ of, state: "failed", version: before.version, message: tr("升级到 {{version}} 失败：新版本未能启用，服务器仍是 {{server}}，原因见服务器的日志（docker compose logs）", { version: before.version, server }) });
         } else setUpgrading({ of, ...status });
       } catch {
         if (!ours()) break;

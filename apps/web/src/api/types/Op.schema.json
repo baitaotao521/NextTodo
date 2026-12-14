@@ -1,0 +1,2397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Op",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/FolderColor"
+        },
+        "description": {
+          "$ref": "#/$defs/Description"
+        },
+        "icon": {
+          "$ref": "#/$defs/FolderIcon"
+        },
+        "id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "op": {
+          "type": "string",
+          "const": "folder.create"
+        },
+        "parent_id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "sort_by": {
+          "$ref": "#/$defs/SortBy"
+        },
+        "sort_key": {
+          "$ref": "#/$defs/SortKey"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id",
+        "name"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "`null` goes back to the default.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FolderColor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "description": "`\"\"` clears it.",
+          "$ref": "#/$defs/Description"
+        },
+        "icon": {
+          "description": "`null` goes back to the default.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FolderIcon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "op": {
+          "type": "string",
+          "const": "folder.update"
+        },
+        "parent_id": {
+          "description": "`null` moves the folder to the root.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FolderId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort_by": {
+          "description": "`null` goes back to manual order.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SortBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort_key": {
+          "$ref": "#/$defs/SortKey"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "op": {
+          "type": "string",
+          "const": "folder.delete"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "assignees": {
+          "description": "User ids, in a shared folder only.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "$ref": "#/$defs/Description"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "done_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "due": {
+          "$ref": "#/$defs/Due"
+        },
+        "due_after": {
+          "description": "In place of `due` (docs/design/dates.md#前置完成后的截止).",
+          "$ref": "#/$defs/DueAfter"
+        },
+        "folder_id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "id": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "op": {
+          "type": "string",
+          "const": "task.create"
+        },
+        "remind_at": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RemindAt"
+          }
+        },
+        "sort_key": {
+          "$ref": "#/$defs/SortKey"
+        },
+        "start": {
+          "$ref": "#/$defs/Date"
+        },
+        "start_reminders": {
+          "description": "Reminders by the start (docs/design/dates.md#提醒).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Remind"
+          }
+        },
+        "start_time": {
+          "$ref": "#/$defs/Time"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tag"
+          }
+        },
+        "title": {
+          "$ref": "#/$defs/Title"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id",
+        "title"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "assign": {
+          "description": "User ids to add to its assignees and to take off them, those it has then: two people\nassigning at once both count.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "$ref": "#/$defs/Description"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "done_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "due": {
+          "description": "`null` clears the due date, and with it `due_after`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Due"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "due_after": {
+          "description": "In place of `due` (docs/design/dates.md#前置完成后的截止); `null` clears it and the due date it\ngave.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DueAfter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "folder_id": {
+          "description": "`null` moves the task to the root.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FolderId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "occurrence": {
+          "description": "The time of a repeating task it marks done, as a list on a phone showed it: should that\ntime be done already, or gone, it is not done again (docs/api.md#改动).",
+          "$ref": "#/$defs/Occurrence"
+        },
+        "op": {
+          "type": "string",
+          "const": "task.update"
+        },
+        "paused": {
+          "description": "Pauses a repeating task to do, or takes it up again (docs/design/repeat.md#暂停): only the mark;\nthe due date it is taken up with is given along with it.",
+          "type": "boolean"
+        },
+        "remind_at": {
+          "description": "All the reminders at times of their own, in place of those there are.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RemindAt"
+          }
+        },
+        "sort_key": {
+          "$ref": "#/$defs/SortKey"
+        },
+        "start": {
+          "description": "`null` clears the start date, with its time and the reminders by it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start_reminders": {
+          "description": "All the reminders by the start, in place of those there are; without them, those left with\nnothing to go by go (docs/design/dates.md#提醒).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Remind"
+          }
+        },
+        "start_time": {
+          "description": "`null` clears the time of the start; without it, a new start date keeps the time.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tag": {
+          "description": "Tags to add to those it has then, after them, and to take off, as with assignees.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tag"
+          }
+        },
+        "title": {
+          "$ref": "#/$defs/Title"
+        },
+        "today": {
+          "description": "The day on the device that marks a task done: a repeating task's next due date counts\nfrom it, so it must be given for one.",
+          "$ref": "#/$defs/Date"
+        },
+        "unassign": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "untag": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tag"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Ends the task given up, a repeating one for good (docs/design.md#放弃).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "op": {
+          "type": "string",
+          "const": "task.drop"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "op": {
+          "type": "string",
+          "const": "task.delete"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Renames tag `from` on the tasks the user can change; to one there is already, merges them\n(docs/design/tags.md#颜色和日历标记).",
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Tag"
+        },
+        "op": {
+          "type": "string",
+          "const": "tag.rename"
+        },
+        "to": {
+          "$ref": "#/$defs/Tag"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "from",
+        "to"
+      ]
+    },
+    {
+      "description": "Takes tag `name` off the tasks the user can change.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Tag"
+        },
+        "op": {
+          "type": "string",
+          "const": "tag.delete"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "name"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "again": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "done": {
+          "$ref": "#/$defs/Date"
+        },
+        "due": {
+          "$ref": "#/$defs/Date"
+        },
+        "op": {
+          "type": "string",
+          "const": "completion.update"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "task_id",
+        "due",
+        "again",
+        "done"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "before": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "op": {
+          "type": "string",
+          "const": "dep.add"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "before",
+        "after"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "before": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "op": {
+          "type": "string",
+          "const": "dep.remove"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "before",
+        "after"
+      ]
+    },
+    {
+      "description": "Attaches a file uploaded under `id` to a task or to an AI job, one of the two; its type and size\nare those it was uploaded with.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AttachmentId"
+        },
+        "job_id": {
+          "$ref": "#/$defs/AiJobId"
+        },
+        "name": {
+          "$ref": "#/$defs/FileName"
+        },
+        "op": {
+          "type": "string",
+          "const": "attachment.add"
+        },
+        "size": {
+          "$ref": "#/$defs/FileSize"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "type": {
+          "$ref": "#/$defs/MediaType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id",
+        "name",
+        "type",
+        "size"
+      ]
+    },
+    {
+      "description": "Renames an attachment, or moves it to a task: from an AI job to the task it is organized into.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AttachmentId"
+        },
+        "name": {
+          "$ref": "#/$defs/FileName"
+        },
+        "op": {
+          "type": "string",
+          "const": "attachment.update"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Puts what was changed on a computer, uploaded under `file`, in place of `was`, the file it was\nopened as or last saved back as, in the attachment that has `was` (docs/design/attachments.md#电脑上改了自动存回).\nNone has it, the attachment changed, deleted or undone since, it goes to task `task_id` instead, as\na new attachment named `name`, under the id of `file`.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/FileId"
+        },
+        "name": {
+          "$ref": "#/$defs/FileName"
+        },
+        "op": {
+          "type": "string",
+          "const": "attachment.save"
+        },
+        "size": {
+          "$ref": "#/$defs/FileSize"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "type": {
+          "$ref": "#/$defs/MediaType"
+        },
+        "was": {
+          "$ref": "#/$defs/FileId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "file",
+        "was",
+        "type",
+        "size",
+        "task_id",
+        "name"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AttachmentId"
+        },
+        "op": {
+          "type": "string",
+          "const": "attachment.delete"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "apply": {
+          "description": "A tidying's suggestions to be taken as they come.",
+          "type": "boolean"
+        },
+        "chat": {
+          "description": "Made by a chat's reply, to be confirmed there.",
+          "type": "boolean"
+        },
+        "day": {
+          "$ref": "#/$defs/Date"
+        },
+        "folder_id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "id": {
+          "$ref": "#/$defs/AiJobId"
+        },
+        "kind": {
+          "description": "Organizing when not given.",
+          "$ref": "#/$defs/JobKind"
+        },
+        "local_time": {
+          "$ref": "#/$defs/LocalTime"
+        },
+        "op": {
+          "type": "string",
+          "const": "ai_job.create"
+        },
+        "reminders": {
+          "description": "The device's own (docs/ai.md#提示词和结果).",
+          "$ref": "#/$defs/DefaultReminders"
+        },
+        "text": {
+          "$ref": "#/$defs/JobText"
+        },
+        "time": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id",
+        "text",
+        "local_time"
+      ]
+    },
+    {
+      "description": "Puts a failed job, or a tidying with suggestions, back in the queue, with its text or folder\nchanged if given.",
+      "type": "object",
+      "properties": {
+        "folder_id": {
+          "description": "`null` is the root.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FolderId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/AiJobId"
+        },
+        "op": {
+          "type": "string",
+          "const": "ai_job.retry"
+        },
+        "reminders": {
+          "description": "The device's own, in place of those of the one that asked before.",
+          "$ref": "#/$defs/DefaultReminders"
+        },
+        "text": {
+          "$ref": "#/$defs/JobText"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AiJobId"
+        },
+        "if_updated_at": {
+          "description": "Only while the job is as last changed then: what was seen of a tidying is taken only if it\nis still what it suggests, not brought back by an undo or tidied again since.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "op": {
+          "type": "string",
+          "const": "ai_job.delete"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Shares a folder with someone, by the username they sign in with; only its owner can.",
+      "type": "object",
+      "properties": {
+        "folder_id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "op": {
+          "type": "string",
+          "const": "share.add"
+        },
+        "role": {
+          "description": "Edit when not given.",
+          "$ref": "#/$defs/Role"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "folder_id",
+        "username"
+      ]
+    },
+    {
+      "description": "Takes someone off a shared folder: its owner anyone, a member themselves.",
+      "type": "object",
+      "properties": {
+        "folder_id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "op": {
+          "type": "string",
+          "const": "share.remove"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "folder_id",
+        "user_id"
+      ]
+    },
+    {
+      "description": "Lets a member change what is in a shared folder, or only view it; only its owner can.",
+      "type": "object",
+      "properties": {
+        "folder_id": {
+          "$ref": "#/$defs/FolderId"
+        },
+        "op": {
+          "type": "string",
+          "const": "share.role"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "folder_id",
+        "user_id",
+        "role"
+      ]
+    },
+    {
+      "description": "Changes the settings that go with the account: those given, `null` back to the default\n(docs/ui/settings.md#跟着账号的设置).",
+      "type": "object",
+      "properties": {
+        "accent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Accent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "add_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AddTo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ai_pictures": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiPictures"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "calendar_only_mine": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/FolderId"
+          }
+        },
+        "countdown": {
+          "description": "Older apps': `true` turns the countdown plugin on all devices, as `countdown_all` is.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "countdown_all": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "filters": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Filters"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden_from_next": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/FolderId"
+          }
+        },
+        "holiday_region": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Region"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "holidays": {
+          "description": "Older apps': the holidays plugin on all devices (`true`, `null`) or none.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "if_unset": {
+          "description": "Only those not set yet: a device's own settings going into the account\n(docs/ui/settings.md#跟着账号的设置).",
+          "type": "boolean"
+        },
+        "keep_chains": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "keep_done": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KeepDone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "language": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Language"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lunar": {
+          "description": "Older apps': the lunar plugin on all devices (`true`, `null`) or none.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "new_tasks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NewTasks"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "op": {
+          "type": "string",
+          "const": "prefs.set"
+        },
+        "plugin_theme": {
+          "description": "A plugin's theme, given with its base as `theme`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginThemeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reminders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefaultReminders"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "root_sort_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SortBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "system_language": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Language"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tag_styles": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TagStyles"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task_colors": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "theme": {
+          "description": "One of NextTodo's own themes; given without `plugin_theme`, it is in use instead of a plugin's.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Theme"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tidy_prompts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TidyPrompts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "time_grid": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "time_zone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeZone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "week_start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WeekStart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ]
+    },
+    {
+      "description": "This device, as the user's other devices are to see it; the request it `answered`, the one asked at\nthat time, goes (docs/design.md#远程锁定和解锁).",
+      "type": "object",
+      "properties": {
+        "answered": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "app": {
+          "description": "Said since devices have an app and a kind, which older apps leave out.",
+          "$ref": "#/$defs/DeviceApp"
+        },
+        "desktop": {
+          "description": "Older apps': the desktop app, not a browser.",
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "kind": {
+          "$ref": "#/$defs/DeviceKind"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "name": {
+          "$ref": "#/$defs/DeviceName"
+        },
+        "op": {
+          "type": "string",
+          "const": "device.set"
+        },
+        "pin": {
+          "description": "Left out with the privacy lock on, for an older server, which knows no other, to take it.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id",
+        "name",
+        "locked"
+      ]
+    },
+    {
+      "description": "Asks another of the user's devices, from the device `by`, to lock or unlock; `at`, in milliseconds,\nis when that was asked, which a change waiting to be sent keeps.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "by": {
+          "$ref": "#/$defs/DeviceName"
+        },
+        "id": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "lock": {
+          "type": "boolean"
+        },
+        "op": {
+          "type": "string",
+          "const": "device.request"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id",
+        "lock",
+        "by",
+        "at"
+      ]
+    },
+    {
+      "description": "Names a device on the list as the user named the session it registers through, or by its own\nname again with none (docs/ui/settings.md).",
+      "type": "object",
+      "properties": {
+        "alias": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "op": {
+          "type": "string",
+          "const": "device.alias"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Writes what tells a device from the others, or with none, takes it away.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceNote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "op": {
+          "type": "string",
+          "const": "device.note"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Takes a device off the list, should it be there: signed out, or the device gone.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "op": {
+          "type": "string",
+          "const": "device.remove"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Turns a plugin on where `on` says, off with `none` (docs/design/plugins.md#启用和设备).",
+      "type": "object",
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/Enabled"
+        },
+        "op": {
+          "type": "string",
+          "const": "plugin.enable"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "plugin",
+        "on"
+      ]
+    },
+    {
+      "description": "Installs a plugin, or puts another version in place of the one installed: `file`, a package as\n`POST /plugins/check` keeps it, with its `manifest` and `size`. Turned on where `on` says, or as its\nscreens say; an update stays where it was (docs/design/plugins.md#安装和更新).",
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/FileId"
+        },
+        "manifest": {
+          "$ref": "#/$defs/Manifest"
+        },
+        "on": {
+          "$ref": "#/$defs/Enabled"
+        },
+        "op": {
+          "type": "string",
+          "const": "plugin.install"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "size": {
+          "$ref": "#/$defs/FileSize"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "plugin",
+        "manifest",
+        "file",
+        "size"
+      ]
+    },
+    {
+      "description": "Puts plugin `plugin`'s version before the last update back, with its data and badges then; its data,\nstarted anew, is of `generation` (docs/design/plugins.md#安装和更新).",
+      "type": "object",
+      "properties": {
+        "generation": {
+          "$ref": "#/$defs/FileId"
+        },
+        "op": {
+          "type": "string",
+          "const": "plugin.rollback"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "plugin",
+        "generation"
+      ]
+    },
+    {
+      "description": "Removes a plugin installed, with its badges; its data too unless `keep_data`.",
+      "type": "object",
+      "properties": {
+        "keep_data": {
+          "type": "boolean"
+        },
+        "op": {
+          "type": "string",
+          "const": "plugin.remove"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "plugin"
+      ]
+    },
+    {
+      "description": "Keeps `value` under `key` in plugin `plugin`'s data, `null` taking the key away; written for its data\nas of `generation` (docs/design/plugins.md#插件的数据).",
+      "type": "object",
+      "properties": {
+        "generation": {
+          "$ref": "#/$defs/FileId"
+        },
+        "key": {
+          "$ref": "#/$defs/DataKey"
+        },
+        "op": {
+          "type": "string",
+          "const": "plugin.set"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "value": true
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "plugin",
+        "generation",
+        "key",
+        "value"
+      ]
+    },
+    {
+      "description": "Puts plugin `plugin`'s badge on `task`, or takes it off with `null`.",
+      "type": "object",
+      "properties": {
+        "badge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Badge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "$ref": "#/$defs/FileId"
+        },
+        "op": {
+          "type": "string",
+          "const": "plugin.badge"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "plugin",
+        "generation",
+        "task"
+      ]
+    },
+    {
+      "description": "Says the user saw the reminder of `task` at `at`, or put it off `until` then, on one device, for the\nothers to follow (docs/design/dates.md#提醒).",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "op": {
+          "type": "string",
+          "const": "reminder.handle"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "until": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "task",
+        "at"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "mutation": {
+          "$ref": "#/$defs/MutationId"
+        },
+        "op": {
+          "type": "string",
+          "const": "undo"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "mutation"
+      ]
+    }
+  ],
+  "$defs": {
+    "Accent": {
+      "description": "The accent colour: a preset by its name, or one of the user's own, `#rrggbb`.",
+      "type": "string"
+    },
+    "AddTo": {
+      "description": "The folder fixed for the quick add bars; `null` is the root.",
+      "type": "object",
+      "properties": {
+        "folder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FolderId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AiJobId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "AiPictures": {
+      "description": "What becomes of the pictures the model saw once a request is organized: put with the tasks like\nthe other attachments, deleted, or put only where the model says, the others deleted.",
+      "type": "string",
+      "enum": [
+        "keep",
+        "drop",
+        "auto"
+      ]
+    },
+    "ApiVersion": {
+      "type": "string",
+      "format": "ApiVersion"
+    },
+    "AttachmentId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "Author": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Badge": {
+      "description": "What a plugin puts on a task's row and in its details.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/BadgeColor"
+        },
+        "text": {
+          "$ref": "#/$defs/BadgeText"
+        }
+      },
+      "required": [
+        "text",
+        "color"
+      ]
+    },
+    "BadgeColor": {
+      "description": "A badge's colour, of the theme's.",
+      "type": "string",
+      "enum": [
+        "primary",
+        "error",
+        "warn",
+        "neutral"
+      ]
+    },
+    "BadgeText": {
+      "type": "string",
+      "format": "BadgeText"
+    },
+    "Category": {
+      "description": "What a plugin is for, as the community list sorts them.",
+      "type": "string",
+      "enum": [
+        "view",
+        "focus",
+        "habit",
+        "stats",
+        "reminder",
+        "integration",
+        "theme",
+        "tool"
+      ]
+    },
+    "DataKey": {
+      "type": "string",
+      "format": "DataKey"
+    },
+    "Date": {
+      "type": "string",
+      "format": "Date"
+    },
+    "DefaultReminders": {
+      "description": "The reminders a task gets as it is given a due date or a start (docs/design/dates.md#提醒): by one at a\ntime those so many minutes before, by one on a date alone those by the day. Sorted, none twice.",
+      "type": "object",
+      "properties": {
+        "dated": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RemindOn"
+          }
+        },
+        "dated_start": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RemindOn"
+          }
+        },
+        "timed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RemindBefore"
+          }
+        },
+        "timed_start": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RemindBefore"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "timed",
+        "dated"
+      ]
+    },
+    "Description": {
+      "type": "string",
+      "format": "Description"
+    },
+    "DeviceApp": {
+      "description": "What a device runs NextTodo in: a browser, the desktop app, or a phone's app.",
+      "type": "string",
+      "enum": [
+        "browser",
+        "desktop",
+        "android",
+        "ios",
+        "harmony"
+      ]
+    },
+    "DeviceId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "DeviceKind": {
+      "description": "What a device is to plugins, which say which they suit (docs/design/plugins.md#适配的设备): a phone\nor tablet, or a computer; a browser by the system it runs on.",
+      "type": "string",
+      "enum": [
+        "phone",
+        "computer"
+      ]
+    },
+    "DeviceName": {
+      "type": "string",
+      "format": "DeviceName"
+    },
+    "DeviceNote": {
+      "type": "string",
+      "format": "DeviceNote"
+    },
+    "Due": {
+      "description": "When a task is due: a date, optionally with a time, its reminders, and how it repeats.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "$ref": "#/$defs/Date"
+        },
+        "remind_before": {
+          "description": "One reminder so many minutes before, as versions before several reminders wrote it: in older\nchanges, drive commits and apps. Read, never written.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "writeOnly": true
+        },
+        "reminders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Remind"
+          }
+        },
+        "repeat": {
+          "$ref": "#/$defs/Repeat"
+        },
+        "time": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "date"
+      ]
+    },
+    "DueAfter": {
+      "description": "A due date some days after the task's prerequisites are all done (docs/design/dates.md#前置完成后的截止):\nthe time of day and the reminders a due date has, without the date, which comes once they are.\nNever repeating.",
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "reminders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Remind"
+          }
+        },
+        "time": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "days"
+      ]
+    },
+    "Enabled": {
+      "description": "Where a plugin is turned on: all devices, all phones, all computers, none; or those listed\n(docs/design/plugins.md#启用和设备).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeviceId"
+          }
+        }
+      ]
+    },
+    "Every": {
+      "description": "How many units apart the due dates of a repeating task are: 1–365.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "FileId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "FileName": {
+      "type": "string",
+      "format": "FileName"
+    },
+    "FileSize": {
+      "description": "How many bytes a file has: 1 to `MAX_FILE_SIZE`.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "Filter": {
+      "description": "A filter kept to be picked by name: the tasks in some folders and those inside them, all of them\nwhen none is given; and of those, the ones with any of some tags, when any is given\n(docs/design/tags.md#筛选).",
+      "type": "object",
+      "properties": {
+        "folders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FolderId"
+          }
+        },
+        "name": {
+          "$ref": "#/$defs/FilterName"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tag"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "FilterName": {
+      "type": "string",
+      "format": "FilterName"
+    },
+    "Filters": {
+      "description": "The user's kept filters, in the order shown, each named once and each picking something.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Filter"
+      }
+    },
+    "FolderColor": {
+      "description": "A folder's colour: a preset by its name, or one of the user's own, `#rrggbb`\n(docs/ui.md#文件夹的颜色和图标).",
+      "type": "string"
+    },
+    "FolderIcon": {
+      "description": "A folder's icon, from the presets (docs/ui.md#文件夹的颜色和图标).",
+      "type": "string",
+      "enum": [
+        "briefcase",
+        "graduation-cap",
+        "book",
+        "pen",
+        "file",
+        "laptop",
+        "code",
+        "flask",
+        "calculator",
+        "lightbulb",
+        "target",
+        "house",
+        "cart",
+        "utensils",
+        "coffee",
+        "shirt",
+        "baby",
+        "paw",
+        "heart",
+        "gift",
+        "dumbbell",
+        "bike",
+        "heart-pulse",
+        "pill",
+        "wallet",
+        "piggy-bank",
+        "plane",
+        "car",
+        "map-pin",
+        "music",
+        "camera",
+        "palette",
+        "gamepad",
+        "star",
+        "flag",
+        "rocket",
+        "trophy",
+        "wrench",
+        "leaf",
+        "users"
+      ]
+    },
+    "FolderId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "JobKind": {
+      "oneOf": [
+        {
+          "description": "Organizing the text into tasks.",
+          "type": "string",
+          "const": "organize"
+        },
+        {
+          "description": "Suggesting changes to the folder's open tasks, the text saying what to look for.",
+          "type": "string",
+          "const": "tidy"
+        }
+      ]
+    },
+    "JobText": {
+      "type": "string",
+      "format": "JobText"
+    },
+    "KeepDone": {
+      "description": "How many recently completed tasks stay in a folder's list: 0–20.",
+      "type": "integer",
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0
+    },
+    "Language": {
+      "description": "A language the interface is written in (docs/design/languages.md).",
+      "type": "string",
+      "enum": [
+        "zh",
+        "en"
+      ]
+    },
+    "LocalTime": {
+      "type": "string",
+      "format": "LocalTime"
+    },
+    "Localized": {
+      "description": "What a plugin says in the languages NextTodo has, one at least: where it says nothing in one, the\nother.",
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string"
+        },
+        "zh": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Manifest": {
+      "description": "A plugin's `plugin.json`.",
+      "type": "object",
+      "properties": {
+        "api": {
+          "$ref": "#/$defs/ApiVersion"
+        },
+        "author": {
+          "$ref": "#/$defs/Author"
+        },
+        "background": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Category"
+          },
+          "uniqueItems": true
+        },
+        "description": {
+          "$ref": "#/$defs/Localized"
+        },
+        "homepage": {
+          "type": "string"
+        },
+        "icon": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "license": {
+          "type": "string"
+        },
+        "menus": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Menu"
+          }
+        },
+        "name": {
+          "$ref": "#/$defs/Localized"
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Site"
+          }
+        },
+        "network_reason": {
+          "$ref": "#/$defs/Localized"
+        },
+        "one_device": {
+          "type": "boolean"
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Page"
+          }
+        },
+        "panels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Panel"
+          }
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          },
+          "uniqueItems": true
+        },
+        "screens": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeviceKind"
+          },
+          "uniqueItems": true
+        },
+        "screenshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackagePath"
+          }
+        },
+        "settings": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "themes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginTheme"
+          }
+        },
+        "version": {
+          "$ref": "#/$defs/PluginVersion"
+        },
+        "views": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Page"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "author",
+        "version",
+        "api",
+        "categories",
+        "icon",
+        "screens"
+      ]
+    },
+    "MediaType": {
+      "type": "string",
+      "format": "MediaType"
+    },
+    "Menu": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        },
+        "on": {
+          "$ref": "#/$defs/MenuOn"
+        },
+        "title": {
+          "$ref": "#/$defs/Localized"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "on",
+        "title",
+        "file"
+      ]
+    },
+    "MenuOn": {
+      "description": "What a menu item is in the menu of.",
+      "type": "string",
+      "enum": [
+        "task",
+        "folder"
+      ]
+    },
+    "MutationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "Name": {
+      "type": "string",
+      "format": "Name"
+    },
+    "NewTasks": {
+      "description": "Where new tasks go: before the others in their folder, or after them.",
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom"
+      ]
+    },
+    "Occurrence": {
+      "description": "A time of a repeating task: the one due on `due` after it was done `completions` times. The date\nalone does not tell: done early, from the day it is done, the next can be due on the same day.",
+      "type": "object",
+      "properties": {
+        "completions": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "due": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "due",
+        "completions"
+      ]
+    },
+    "PackagePath": {
+      "type": "string",
+      "format": "PackagePath"
+    },
+    "Page": {
+      "description": "A page of its own, or a view of a folder: listed with its title and icon.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "icon": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        },
+        "title": {
+          "$ref": "#/$defs/Localized"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "icon",
+        "file"
+      ]
+    },
+    "Panel": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/PanelAt"
+        },
+        "file": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "file"
+      ]
+    },
+    "PanelAt": {
+      "description": "Where a panel goes: under a task's description in its details, or above “接下来”.",
+      "type": "string",
+      "enum": [
+        "detail",
+        "next"
+      ]
+    },
+    "Permission": {
+      "description": "What a plugin may do beyond its own place (docs/design/plugins.md#权限).",
+      "type": "string",
+      "enum": [
+        "read",
+        "write",
+        "network",
+        "notify"
+      ]
+    },
+    "PlaceId": {
+      "type": "string",
+      "format": "PlaceId"
+    },
+    "PluginId": {
+      "type": "string",
+      "format": "PluginId"
+    },
+    "PluginTheme": {
+      "description": "A theme: the values of the theme variables, in light and dark, over one of NextTodo's own.",
+      "type": "object",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/Theme"
+        },
+        "dark": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        },
+        "light": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "$ref": "#/$defs/Localized"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "base",
+        "light",
+        "dark"
+      ]
+    },
+    "PluginThemeId": {
+      "description": "Which plugin's theme, by the plugin's ID and the theme's.",
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "theme": {
+          "$ref": "#/$defs/PlaceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "theme"
+      ]
+    },
+    "PluginVersion": {
+      "type": "string",
+      "format": "PluginVersion"
+    },
+    "PromptName": {
+      "type": "string",
+      "format": "PromptName"
+    },
+    "PromptText": {
+      "type": "string",
+      "format": "PromptText"
+    },
+    "Region": {
+      "description": "Where calendars mark the days off (docs/design/repeat.md#其他地区): mainland China, by the State\nCouncil's notices, or one of the regions in `regions.json`, by its code.",
+      "type": "string"
+    },
+    "Remind": {
+      "description": "A reminder of either kind, as JSON has it.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RemindBefore"
+        },
+        {
+          "$ref": "#/$defs/RemindOn"
+        }
+      ]
+    },
+    "RemindAt": {
+      "description": "A reminder at a time of its own, ringing once (docs/design/dates.md#提醒), by the clock of the device.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "$ref": "#/$defs/Date"
+        },
+        "time": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "date",
+        "time"
+      ]
+    },
+    "RemindBefore": {
+      "description": "A reminder so many minutes before the due time, as JSON has it.",
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "before"
+      ]
+    },
+    "RemindOn": {
+      "description": "A reminder on the due date, `days` 0, or so many days before it, at `time`.",
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "time": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "days",
+        "time"
+      ]
+    },
+    "Repeat": {
+      "description": "A repeating task stays open: done, its due date moves on, until the last time (docs/design/repeat.md#重复).",
+      "type": "object",
+      "properties": {
+        "days": {
+          "description": "A weekly one's days of the week, Monday 1 to Sunday 7, or a monthly one's days of the month,\n1–31, when not just the due date's; a lunar one's always, 1–30.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0
+          }
+        },
+        "every": {
+          "$ref": "#/$defs/Every"
+        },
+        "from": {
+          "$ref": "#/$defs/RepeatFrom"
+        },
+        "legal": {
+          "description": "Whether one every week, Monday to Friday, goes by a region's days off: 每个法定工作日.",
+          "type": "boolean"
+        },
+        "lunar": {
+          "description": "Whether a monthly one goes by the lunar calendar.",
+          "type": "boolean"
+        },
+        "moved_from": {
+          "$ref": "#/$defs/Date"
+        },
+        "region": {
+          "description": "Whose, when not mainland China's.",
+          "$ref": "#/$defs/Region"
+        },
+        "unit": {
+          "$ref": "#/$defs/RepeatUnit"
+        },
+        "until": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "every",
+        "unit",
+        "from"
+      ]
+    },
+    "RepeatFrom": {
+      "description": "What the next due date counts from: the one before, keeping to the schedule, or the day it is\ndone.",
+      "type": "string",
+      "enum": [
+        "due",
+        "done"
+      ]
+    },
+    "RepeatUnit": {
+      "type": "string",
+      "enum": [
+        "day",
+        "week",
+        "month"
+      ]
+    },
+    "Role": {
+      "description": "What a member can do in a shared folder (docs/design/sharing.md).",
+      "type": "string",
+      "enum": [
+        "edit",
+        "view"
+      ]
+    },
+    "Site": {
+      "type": "string",
+      "format": "Site"
+    },
+    "SortBy": {
+      "description": "How a folder lists its tasks among those at the same level, other than in manual order\n(docs/design.md#排序).",
+      "type": "string",
+      "enum": [
+        "due",
+        "start",
+        "created"
+      ]
+    },
+    "SortKey": {
+      "type": "string"
+    },
+    "Tag": {
+      "type": "string",
+      "format": "Tag"
+    },
+    "TagGroup": {
+      "type": "string",
+      "format": "TagGroup"
+    },
+    "TagStyle": {
+      "description": "How the user shows a tag: in which of their groups, in a colour, whether the days its tasks are due on\nare marked on the month calendar, and whether its tasks are due in so many days rather than on a date\n(docs/design/tags.md#颜色和日历标记); where it is among them, the order of the tags.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/FolderColor"
+        },
+        "countdown": {
+          "type": "boolean"
+        },
+        "group": {
+          "$ref": "#/$defs/TagGroup"
+        },
+        "mark": {
+          "type": "boolean"
+        },
+        "name": {
+          "$ref": "#/$defs/Tag"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "TagStyles": {
+      "description": "The tags the user has styled, each once.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TagStyle"
+      }
+    },
+    "TaskId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "Theme": {
+      "description": "The whole look of the apps, not only their colours (docs/ui/themes.md).",
+      "type": "string",
+      "enum": [
+        "default",
+        "plain",
+        "paper",
+        "glass"
+      ]
+    },
+    "TidyPrompt": {
+      "description": "A request for a tidying kept to be put in by its name.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PromptName"
+        },
+        "text": {
+          "$ref": "#/$defs/PromptText"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "text"
+      ]
+    },
+    "TidyPrompts": {
+      "description": "The user's quick instructions, in the order shown; none at all once they have deleted each.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TidyPrompt"
+      }
+    },
+    "Time": {
+      "type": "string",
+      "format": "Time"
+    },
+    "TimeZone": {
+      "type": "string",
+      "format": "TimeZone"
+    },
+    "Title": {
+      "type": "string",
+      "format": "Title"
+    },
+    "WeekStart": {
+      "description": "The day the calendars' weeks start on (docs/ui/calendar.md): how they are laid out, not what a week is\nin repeats and dates written out, which start on Monday everywhere.",
+      "type": "string",
+      "enum": [
+        "monday",
+        "sunday"
+      ]
+    }
+  }
+}

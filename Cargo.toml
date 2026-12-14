@@ -12,6 +12,12 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+
+# Only files and lines in debug builds: test binaries several times smaller, quicker to link and to
+# start the first time, which the system checks a new program before; backtraces keep their lines.
+[profile.dev]
+debug = "line-tables-only"
 
 # Password hashing is far too slow unoptimized, which would make tests crawl
 [profile.dev.package.argon2]
@@ -27,3 +33,19 @@ lto = "fat"
 codegen-units = 1
 opt-level = "s"
 strip = true
+
+# The same in the iOS app (docs/ios.md#本机模式), but for `strip`: a static library is stripped as the
+# app is linked.
+[profile.ios]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+
+# The server in the browser (docs/local/web.md#做法): small, as every first visit downloads it. Not
+# stripped: wasm-bindgen reads the features enabled from a section `strip` takes, and drops the rest.
+[profile.web]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"

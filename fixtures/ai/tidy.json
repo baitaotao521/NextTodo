@@ -2,331 +2,565 @@
   {
     "id": "default-rewrite",
     "note": "默认要求：口语描述改成书面语、补上漏掉的前置，不凭空加截止时间，信息不丢",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习/毕业论文", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 11, "title": "查文献" }, { "number": 12, "title": "文献综述", "description": "嗯就是那个，我觉得综述得等文献都查完了再写，至少要三十篇，老师说最好有近五年的英文文献" }, { "number": 13, "title": "交开题报告", "due": "2026-11-20 18:00", "remind": 60 }, { "number": 14, "title": "和导师约时间", "description": "周四下午导师有空，要先发邮件问一下" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习/毕业论文", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 11, "title": "查文献" }, { "number": 12, "title": "文献综述", "description": "嗯就是那个，我觉得综述得等文献都查完了再写，至少要三十篇，老师说最好有近五年的英文文献" }, { "number": 13, "title": "交开题报告", "due": "2026-11-20 18:00", "remind": 60 }, { "number": 14, "title": "和导师约时间", "description": "周四下午导师有空，要先发邮件问一下" }], "done_tasks": [], "looks": [{ "folder": "/学习/毕业论文" }] },
     "expect": { "allowed": ["title", "description", "after", "due"], "linked": [[11, 12]], "due": [], "facts": [["综述"], ["三十篇", "30 篇", "30篇"], ["近五年", "近 5 年", "近5年"], ["英文"], ["周四"], ["邮件"], ["导师"]] }
   },
   {
     "id": "postpone",
     "note": "推迟已有的截止时间，提醒照旧",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "把“交季度报告”推迟到下周五，提醒照旧", "subfolders": [], "open_tasks": [{ "number": 21, "title": "交季度报告", "due": "2026-11-13 18:00", "remind": 60 }, { "number": 22, "title": "整理报销单" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "把“交季度报告”推迟到下周五，提醒照旧", "subfolders": [], "open_tasks": [{ "number": 21, "title": "交季度报告", "due": "2026-11-13 18:00", "remind": 60 }, { "number": 22, "title": "整理报销单" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
     "expect": { "allowed": ["due"], "due": [[21, "2026-11-20 18:00 !60"]], "untouched": [22] }
+  },
+  {
+    "id": "start-remind",
+    "note": "按开始时间提醒：有开始时间、没有截止的事项，开始前半小时提醒",
+    "input": { "local_time": "2026-11-27 10:00 星期五", "folder": "/学习", "request": "讲座开始前半小时提醒我", "subfolders": [], "open_tasks": [{ "number": 31, "title": "参加线上讲座", "start": "2026-12-02 19:00" }, { "number": 32, "title": "整理笔记" }], "done_tasks": [], "looks": [{ "folder": "/学习" }] },
+    "expect": { "allowed": ["due"], "due": [[31, "s!30"]], "untouched": [32] }
+  },
+  {
+    "id": "start-days-before-due",
+    "note": "按各自的截止日期往前数设开始时间，提醒换成开始那天中午，原来的提醒去掉；没有截止的不动",
+    "input": { "local_time": "2026-11-28 10:00 星期六", "folder": "/工作", "request": "帮我把这里面的事项的开始时间都设为截止时间的前七天，然后提醒也设为开始当天的中午12点，不需要其他的提醒时间", "subfolders": [], "open_tasks": [{ "number": 41, "title": "写年终总结", "due": "2026-12-20 18:00", "remind": 60 }, { "number": 42, "title": "交报销单", "due": "2026-12-05" }, { "number": 43, "title": "整理照片" }, { "number": 44, "title": "交房租", "due": "2026-12-10", "repeat": "1m" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["start", "due"], "start": [[41, "2026-12-13"], [42, "2026-11-28"], [44, "2026-12-03"]], "due": [[41, "2026-12-20 18:00 s!0d12:00"], [42, "2026-12-05 s!0d12:00"], [44, "2026-12-10 ~1m s!0d12:00"]], "untouched": [43] }
+  },
+  {
+    "id": "start-clear",
+    "note": "清除开始时间，截止时间留着",
+    "input": { "local_time": "2026-11-28 10:00 星期六", "folder": "/学习", "request": "开始时间都不要了，清掉", "subfolders": [], "open_tasks": [{ "number": 51, "title": "复习线代", "start": "2026-12-01", "due": "2026-12-10" }, { "number": 52, "title": "听讲座", "start": "2026-12-02 19:00" }, { "number": 53, "title": "借参考书", "due": "2026-12-05" }], "done_tasks": [], "looks": [{ "folder": "/学习" }] },
+    "expect": { "allowed": ["start"], "start": [[51, ""], [52, ""]], "untouched": [53] }
   },
   {
     "id": "reverse",
     "note": "把先后反过来：去掉原来的前置，加上反向的",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/旅行/东京", "request": "改成先订酒店再订机票：酒店定了日期才知道哪天飞", "subfolders": [], "open_tasks": [{ "number": 31, "title": "订机票" }, { "number": 32, "title": "订酒店", "requires": [31] }, { "number": 33, "title": "办签证" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/旅行/东京", "request": "改成先订酒店再订机票：酒店定了日期才知道哪天飞", "subfolders": [], "open_tasks": [{ "number": 31, "title": "订机票" }, { "number": 32, "title": "订酒店", "requires": [31] }, { "number": 33, "title": "办签证" }], "done_tasks": [], "looks": [{ "folder": "/旅行/东京" }] },
     "expect": { "allowed": ["after", "unlink", "description", "order"], "unlinked": [[31, 32]], "linked": [[32, 31]], "untouched": [33] }
   },
   {
     "id": "delete-and-done",
     "note": "要求里说了才删除、才标为完成",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "发票那个不用报销了，删掉；咖啡豆已经买了", "subfolders": [], "open_tasks": [{ "number": 41, "title": "报销打车发票" }, { "number": 42, "title": "买咖啡豆" }, { "number": 43, "title": "修自行车" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "发票那个不用报销了，删掉；咖啡豆已经买了", "subfolders": [], "open_tasks": [{ "number": 41, "title": "报销打车发票" }, { "number": 42, "title": "买咖啡豆" }, { "number": 43, "title": "修自行车" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
     "expect": { "allowed": ["delete", "done"], "deleted": [41], "done": [42], "untouched": [43] }
   },
   {
     "id": "merge",
     "note": "合并重复的事项：删掉一项，信息并进留下的那项",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活/租房", "request": "合并重复的事项", "subfolders": [], "open_tasks": [{ "number": 51, "title": "给房东转账" }, { "number": 52, "title": "转房租给房东", "description": "3200 元，每月 5 号前，转到招商银行尾号 6621 的卡" }, { "number": 53, "title": "找人修热水器" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活/租房", "request": "合并重复的事项", "subfolders": [], "open_tasks": [{ "number": 51, "title": "给房东转账" }, { "number": 52, "title": "转房租给房东", "description": "3200 元，每月 5 号前，转到招商银行尾号 6621 的卡" }, { "number": 53, "title": "找人修热水器" }], "done_tasks": [], "looks": [{ "folder": "/生活/租房" }] },
     "expect": { "allowed": ["title", "description", "delete"], "deletes": 1, "untouched": [53], "facts": [["3200"], ["6621"], ["5 号", "5号", "五号"], ["招商"], ["房东"]] }
   },
   {
     "id": "move",
     "note": "移进子文件夹，只移说了的",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/官网", "request": "把写文档的事项都挪到“文档”文件夹", "subfolders": ["/官网/文档", "/官网/设计"], "open_tasks": [{ "number": 61, "title": "写安装说明" }, { "number": 62, "title": "画首页设计稿" }, { "number": 63, "title": "写 API 文档" }, { "number": 64, "title": "买域名" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/官网", "request": "把写文档的事项都挪到“文档”文件夹", "subfolders": ["/官网/文档", "/官网/设计"], "open_tasks": [{ "number": 61, "title": "写安装说明" }, { "number": 62, "title": "画首页设计稿" }, { "number": 63, "title": "写 API 文档" }, { "number": 64, "title": "买域名" }], "done_tasks": [], "looks": [{ "folder": "/官网" }, { "folder": "/官网/文档" }, { "folder": "/官网/设计" }] },
     "expect": { "allowed": ["folder"], "moved": [[61, "/官网/文档"], [63, "/官网/文档"]], "untouched": [62, 64] }
   },
   {
     "id": "create",
     "note": "新建事项，并接在已有事项前面",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活/搬家", "request": "在“搬家”前面加两步：找搬家公司、打包行李", "subfolders": [], "open_tasks": [{ "number": 71, "title": "搬家", "due": "2026-11-30" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活/搬家", "request": "在“搬家”前面加两步：找搬家公司、打包行李", "subfolders": [], "open_tasks": [{ "number": 71, "title": "搬家", "due": "2026-11-30" }], "done_tasks": [], "looks": [{ "folder": "/生活/搬家" }] },
     "expect": { "allowed": ["create", "after"], "created": [2, 2], "linked": [["搬家公司", 71], ["打包", 71]] }
   },
   {
     "id": "reopen",
     "note": "重新打开已完成的事项，同时改截止时间",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/旅行", "request": "“订机票”其实没订成，重新打开，截止改到这周三", "subfolders": [], "open_tasks": [{ "number": 81, "title": "订酒店" }], "done_tasks": [{ "number": 82, "title": "订机票" }] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/旅行", "request": "“订机票”其实没订成，重新打开，截止改到这周三", "subfolders": [], "open_tasks": [{ "number": 81, "title": "订酒店" }], "done_tasks": [{ "number": 82, "title": "订机票" }], "looks": [{ "folder": "/旅行" }] },
     "expect": { "allowed": ["reopen", "due"], "reopened": [82], "due": [[82, "2026-11-11"]], "untouched": [81] }
   },
   {
     "id": "nothing",
     "note": "都已经清楚，默认要求下不该提任何修改",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家务", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 91, "title": "倒垃圾" }, { "number": 92, "title": "给绿萝浇水" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家务", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 91, "title": "倒垃圾" }, { "number": 92, "title": "给绿萝浇水" }], "done_tasks": [], "looks": [{ "folder": "/家务" }] },
     "expect": { "allowed": [], "untouched": [91, 92] }
   },
   {
     "id": "clear-due",
     "note": "清除截止时间",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/读书", "request": "“读完《三体》”不急，去掉截止时间", "subfolders": [], "open_tasks": [{ "number": 101, "title": "读完《三体》", "due": "2026-11-15" }, { "number": 102, "title": "读《人类简史》", "due": "2026-12-01" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/读书", "request": "“读完《三体》”不急，去掉截止时间", "subfolders": [], "open_tasks": [{ "number": 101, "title": "读完《三体》", "due": "2026-11-15" }, { "number": 102, "title": "读《人类简史》", "due": "2026-12-01" }], "done_tasks": [], "looks": [{ "folder": "/读书" }] },
     "expect": { "allowed": ["due"], "due": [[101, ""]], "untouched": [102] }
   },
   {
     "id": "spoken-prompt",
     "note": "口述的提示词改成书面语，每条要求都在，路径原样",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作/文档翻译", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 111, "title": "提示词", "description": "嗯这个是给 Claude 的提示词，就是说你帮我把这个仓库的 README 翻译成英文吧，然后呢那个代码块别翻译，保持原样，还有就是术语表在 docs/glossary.md 里面，翻的时候参考一下" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作/文档翻译", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 111, "title": "提示词", "description": "嗯这个是给 Claude 的提示词，就是说你帮我把这个仓库的 README 翻译成英文吧，然后呢那个代码块别翻译，保持原样，还有就是术语表在 docs/glossary.md 里面，翻的时候参考一下" }], "done_tasks": [], "looks": [{ "folder": "/工作/文档翻译" }] },
     "expect": { "allowed": ["title", "description"], "verbatim": ["docs/glossary.md"], "facts": [["Claude"], ["README"], ["英文"], ["代码块"], ["术语表"]] }
   },
   {
     "id": "repeat",
     "note": "设成每月重复",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "“交水电费”每月都要交，设成每月重复", "subfolders": [], "open_tasks": [{ "number": 121, "title": "交水电费", "due": "2026-11-25" }, { "number": 122, "title": "买菜" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "“交水电费”每月都要交，设成每月重复", "subfolders": [], "open_tasks": [{ "number": 121, "title": "交水电费", "due": "2026-11-25" }, { "number": 122, "title": "买菜" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
     "expect": { "allowed": ["due"], "due": [[121, "2026-11-25 ~1m"]], "untouched": [122] }
   },
   {
     "id": "order",
     "note": "调整列表顺序，不连先后",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/周末", "request": "把列表顺序调成：洗车、买菜、看电影", "subfolders": [], "open_tasks": [{ "number": 131, "title": "看电影" }, { "number": 132, "title": "买菜" }, { "number": 133, "title": "洗车" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/周末", "request": "把列表顺序调成：洗车、买菜、看电影", "subfolders": [], "open_tasks": [{ "number": 131, "title": "看电影" }, { "number": 132, "title": "买菜" }, { "number": 133, "title": "洗车" }], "done_tasks": [], "looks": [{ "folder": "/周末" }] },
     "expect": { "allowed": ["order"], "order": [133, 132, 131] }
   },
   {
     "id": "done-and-create",
     "note": "完成一项，再新建一项接在它后面",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "“写周报”写完了；再加一个“准备周一例会”，要在写周报之后", "subfolders": [], "open_tasks": [{ "number": 141, "title": "写周报" }, { "number": 142, "title": "回复客户邮件" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "“写周报”写完了；再加一个“准备周一例会”，要在写周报之后", "subfolders": [], "open_tasks": [{ "number": 141, "title": "写周报" }, { "number": 142, "title": "回复客户邮件" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
     "expect": { "allowed": ["done", "create"], "done": [141], "created": [1, 1], "linked": [[141, "例会"]], "untouched": [142] }
   },
   {
     "id": "postpone-all",
     "note": "批量推迟，只改日期，时间和提醒都留着",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "所有有截止时间的事项都往后推两天，时间和提醒不变", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写周报", "due": "2026-11-13 17:00", "remind": 30 }, { "number": 2, "title": "交发票", "due": "2026-11-11" }, { "number": 3, "title": "回复客户邮件" }, { "number": 4, "title": "季度复盘", "due": "2026-11-30 10:00" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "所有有截止时间的事项都往后推两天，时间和提醒不变", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写周报", "due": "2026-11-13 17:00", "remind": 30 }, { "number": 2, "title": "交发票", "due": "2026-11-11" }, { "number": 3, "title": "回复客户邮件" }, { "number": 4, "title": "季度复盘", "due": "2026-11-30 10:00" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-15 17:00 !30"], [2, "2026-11-13"], [4, "2026-12-02 10:00"]], "untouched": [3] }
+  },
+  {
+    "id": "overdue-subfolders",
+    "note": "在根目录把逾期的改到今天：子文件夹里的也算，几点和提醒、重复留着，今天到期和以后的不动",
+    "input": { "local_time": "2026-11-20 10:00 星期五", "folder": "/", "request": "把逾期的待办都延期到今天", "subfolders": ["/工作", "/学习", "/学习/英语", "/生活"], "open_tasks": [{ "number": 1, "title": "交水电费", "due": "2026-11-18" }], "subfolder_tasks": [{ "number": 2, "title": "写周报", "folder": "/工作", "due": "2026-11-19 17:00", "remind": 30 }, { "number": 3, "title": "准备季度汇报", "folder": "/工作", "due": "2026-11-25 10:00" }, { "number": 4, "title": "交例会纪要", "folder": "/工作", "due": "2026-11-16 18:00", "repeat": "1w" }, { "number": 5, "title": "整理错题本", "folder": "/学习" }, { "number": 6, "title": "背单词", "folder": "/学习/英语", "due": "2026-11-17" }, { "number": 7, "title": "给猫买粮", "folder": "/生活", "due": "2026-11-20 20:00" }], "done_tasks": [], "looks": [{ "folder": "/工作" }, { "folder": "/学习" }, { "folder": "/学习/英语" }, { "folder": "/生活" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-20"], [2, "2026-11-20 17:00 !30"], [4, "2026-11-20 18:00 ~1w"], [6, "2026-11-20"]], "untouched": [3, 5, 7] }
   },
   {
     "id": "today-to-tomorrow",
     "note": "按今天的日期挑出事项，挪到明天，时间不变",
-    "input": { "local_time": "2026-11-09 18:30 星期一", "folder": "/生活", "request": "今天没做完的都挪到明天，时间不变", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交报销单", "due": "2026-11-09 17:00", "remind": 15 }, { "number": 2, "title": "健身", "due": "2026-11-09" }, { "number": 3, "title": "买牛奶", "due": "2026-11-12" }, { "number": 4, "title": "看论文" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 18:30 星期一", "folder": "/生活", "request": "今天没做完的都挪到明天，时间不变", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交报销单", "due": "2026-11-09 17:00", "remind": 15 }, { "number": 2, "title": "健身", "due": "2026-11-09" }, { "number": 3, "title": "买牛奶", "due": "2026-11-12" }, { "number": 4, "title": "看论文" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-10 17:00 !15"], [2, "2026-11-10"]], "untouched": [3, 4] }
   },
   {
     "id": "due-for-undated",
     "note": "只给没有截止时间的加上",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家务", "request": "没有截止时间的都定在这周日", "subfolders": [], "open_tasks": [{ "number": 1, "title": "整理书架" }, { "number": 2, "title": "洗窗帘", "due": "2026-11-20" }, { "number": 3, "title": "修门把手" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家务", "request": "没有截止时间的都定在这周日", "subfolders": [], "open_tasks": [{ "number": 1, "title": "整理书架" }, { "number": 2, "title": "洗窗帘", "due": "2026-11-20" }, { "number": 3, "title": "修门把手" }], "done_tasks": [], "looks": [{ "folder": "/家务" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-15"], [3, "2026-11-15"]], "untouched": [2] }
   },
   {
     "id": "time-and-reminder",
     "note": "加上具体时间和提醒",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/实验室", "request": "组会定在周三下午三点，提前半小时提醒我", "subfolders": [], "open_tasks": [{ "number": 1, "title": "开组会", "due": "2026-11-11" }, { "number": 2, "title": "准备组会 PPT" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/实验室", "request": "组会定在周三下午三点，提前半小时提醒我", "subfolders": [], "open_tasks": [{ "number": 1, "title": "开组会", "due": "2026-11-11" }, { "number": 2, "title": "准备组会 PPT" }], "done_tasks": [], "looks": [{ "folder": "/实验室" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-11 15:00 !30"]], "untouched": [2] }
   },
   {
     "id": "no-reminder",
     "note": "只去掉提醒，时间和重复留着",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "交房租不用提醒了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交房租", "due": "2026-11-15 09:00", "remind": 60, "repeat": "1m" }, { "number": 2, "title": "交水电费" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "交房租不用提醒了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交房租", "due": "2026-11-15 09:00", "remind": 60, "repeat": "1m" }, { "number": 2, "title": "交水电费" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-15 09:00 ~1m"]], "untouched": [2] }
   },
   {
     "id": "stop-repeat",
     "note": "只停止重复，截止时间留着",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "健身卡到期了，“去健身房”不用再每周重复了，截止时间先留着", "subfolders": [], "open_tasks": [{ "number": 1, "title": "去健身房", "due": "2026-11-11 19:00", "repeat": "1w" }, { "number": 2, "title": "买蛋白粉" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "健身卡到期了，“去健身房”不用再每周重复了，截止时间先留着", "subfolders": [], "open_tasks": [{ "number": 1, "title": "去健身房", "due": "2026-11-11 19:00", "repeat": "1w" }, { "number": 2, "title": "买蛋白粉" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-11 19:00"]], "untouched": [2] }
   },
   {
     "id": "biweekly",
     "note": "改重复的间隔",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家人", "request": "“给爸妈打电话”改成每两周一次", "subfolders": [], "open_tasks": [{ "number": 1, "title": "给爸妈打电话", "due": "2026-11-15 20:00", "repeat": "1w" }, { "number": 2, "title": "寄快递" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家人", "request": "“给爸妈打电话”改成每两周一次", "subfolders": [], "open_tasks": [{ "number": 1, "title": "给爸妈打电话", "due": "2026-11-15 20:00", "repeat": "1w" }, { "number": 2, "title": "寄快递" }], "done_tasks": [], "looks": [{ "folder": "/家人" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-15 20:00 ~2w"]], "untouched": [2] }
+  },
+  {
+    "id": "repeat-until",
+    "note": "给重复加上重复到哪天，间隔和时间不变",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/备考", "request": "练卷子练到12月19号就停", "subfolders": [], "open_tasks": [{ "number": 1, "title": "练一套数学卷子", "due": "2026-11-09 21:00", "repeat": "1d" }, { "number": 2, "title": "报名六级" }], "done_tasks": [], "looks": [{ "folder": "/备考" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-09 21:00 ~1d..2026-12-19"]], "untouched": [2] }
+  },
+  {
+    "id": "keep-repeat-until",
+    "note": "改间隔：原来的重复到保留",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/备考", "request": "背单词改成每两天一次", "subfolders": [], "open_tasks": [{ "number": 1, "title": "背单词", "due": "2026-11-09", "repeat": "1d", "repeat_until": "2026-12-19" }, { "number": 2, "title": "报名六级" }], "done_tasks": [], "looks": [{ "folder": "/备考" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-09 ~2d..2026-12-19"]], "untouched": [2] }
   },
   {
     "id": "repeat-from-done",
     "note": "按天重复，从完成那天算",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家务", "request": "换净水器滤芯每 90 天一次，从换的那天算，先定在月底", "subfolders": [], "open_tasks": [{ "number": 1, "title": "换净水器滤芯" }, { "number": 2, "title": "买洗碗块" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家务", "request": "换净水器滤芯每 90 天一次，从换的那天算，先定在月底", "subfolders": [], "open_tasks": [{ "number": 1, "title": "换净水器滤芯" }, { "number": 2, "title": "买洗碗块" }], "done_tasks": [], "looks": [{ "folder": "/家务" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-30 ~90d/done"]], "untouched": [2] }
   },
   {
     "id": "weekdays",
-    "note": "按周几重复：每个工作日不是每天",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "“写日报”改成每个工作日重复", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写日报", "due": "2026-11-10 18:00" }], "done_tasks": [] },
-    "expect": { "allowed": ["due"], "due": [[1, "2026-11-10 18:00 ~1w:1,2,3,4,5"]] }
+    "note": "每个工作日是法定的，不是每天",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "“写日报”改成每个工作日重复", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写日报", "due": "2026-11-10 18:00" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-10 18:00 ~workdays"]] }
   },
   {
     "id": "some-weekdays",
     "note": "按周几重复：每周一三五，每两周的周六",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "健身改成每周一三五，打扫卫生改成每两周的周六", "subfolders": [], "open_tasks": [{ "number": 1, "title": "健身", "due": "2026-11-09 19:00", "repeat": "1w" }, { "number": 2, "title": "打扫卫生", "due": "2026-11-14" }, { "number": 3, "title": "买菜" }], "done_tasks": [] },
-    "expect": { "allowed": ["due"], "due": [[1, "2026-11-09 19:00 ~1w:1,3,5"], [2, "2026-11-14 ~2w:6"]], "untouched": [3] }
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "健身改成每周一三五，打扫卫生改成每两周的周六", "subfolders": [], "open_tasks": [{ "number": 1, "title": "健身", "due": "2026-11-09 19:00", "repeat": "1w" }, { "number": 2, "title": "打扫卫生", "due": "2026-11-14" }, { "number": 3, "title": "买菜" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-09 19:00 ~1w:1,3,5"], [2, "2026-11-14 ~2w"]], "untouched": [3] }
   },
   {
     "id": "keep-weekdays",
     "note": "只改时间：按周几的重复原样保留",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "日报改到晚上七点交", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写日报", "due": "2026-11-10 18:00", "remind": 30, "repeat": "1w:1,2,3,4,5" }, { "number": 2, "title": "写周报", "due": "2026-11-13 17:00", "repeat": "1w" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "日报改到晚上七点交", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写日报", "due": "2026-11-10 18:00", "remind": 30, "repeat": "1w:1,2,3,4,5" }, { "number": 2, "title": "写周报", "due": "2026-11-13 17:00", "repeat": "1w" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-10 19:00 !30 ~1w:1,2,3,4,5"]], "untouched": [2] }
   },
   {
     "id": "cross-year",
     "note": "跨年的日期；只改日期时保留原来的时间和提醒",
-    "input": { "local_time": "2026-12-30 10:00 星期三", "folder": "/工作", "request": "年终总结推迟到 1 月 5 号；体检改到三天后", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写年终总结", "due": "2026-12-31 18:00", "remind": 60 }, { "number": 2, "title": "体检", "due": "2026-12-31" }], "done_tasks": [] },
+    "input": { "local_time": "2026-12-30 10:00 星期三", "folder": "/工作", "request": "年终总结推迟到 1 月 5 号；体检改到三天后", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写年终总结", "due": "2026-12-31 18:00", "remind": 60 }, { "number": 2, "title": "体检", "due": "2026-12-31" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2027-01-05 18:00 !60"], [2, "2027-01-02"]] }
   },
   {
     "id": "day-before",
     "note": "“前一天提醒”是提前 1440 分钟",
-    "input": { "local_time": "2026-11-11 09:00 星期三", "folder": "/毕业论文", "request": "答辩彩排定在周五上午十点，前一天提醒我", "subfolders": [], "open_tasks": [{ "number": 1, "title": "答辩彩排" }, { "number": 2, "title": "改答辩 PPT" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-11 09:00 星期三", "folder": "/毕业论文", "request": "答辩彩排定在周五上午十点，前一天提醒我", "subfolders": [], "open_tasks": [{ "number": 1, "title": "答辩彩排" }, { "number": 2, "title": "改答辩 PPT" }], "done_tasks": [], "looks": [{ "folder": "/毕业论文" }] },
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-13 10:00 !1440"]], "untouched": [2] }
   },
   {
     "id": "chain",
     "note": "按给出的顺序串成先后",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/装修", "request": "按这个顺序做：先买材料，再刷墙，然后装灯，最后打扫", "subfolders": [], "open_tasks": [{ "number": 1, "title": "打扫卫生" }, { "number": 2, "title": "装灯" }, { "number": 3, "title": "刷墙" }, { "number": 4, "title": "买材料" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/装修", "request": "按这个顺序做：先买材料，再刷墙，然后装灯，最后打扫", "subfolders": [], "open_tasks": [{ "number": 1, "title": "打扫卫生" }, { "number": 2, "title": "装灯" }, { "number": 3, "title": "刷墙" }, { "number": 4, "title": "买材料" }], "done_tasks": [], "looks": [{ "folder": "/装修" }] },
     "expect": { "allowed": ["after", "order"], "linked": [[4, 3], [3, 2], [2, 1]] }
   },
   {
     "id": "fix-wrong-link",
     "note": "改正连错的前置，补上该有的",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/产品", "request": "流程应该是设计、开发、测试，现在测试被设成了开发的前置，改过来", "subfolders": [], "open_tasks": [{ "number": 1, "title": "设计" }, { "number": 2, "title": "测试" }, { "number": 3, "title": "开发", "requires": [1, 2] }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/产品", "request": "流程应该是设计、开发、测试，现在测试被设成了开发的前置，改过来", "subfolders": [], "open_tasks": [{ "number": 1, "title": "设计" }, { "number": 2, "title": "测试" }, { "number": 3, "title": "开发", "requires": [1, 2] }], "done_tasks": [], "looks": [{ "folder": "/产品" }] },
     "expect": { "allowed": ["after", "unlink", "order"], "unlinked": [[2, 3]], "linked": [[1, 3], [3, 2]] }
   },
   {
     "id": "drop-prereqs",
     "note": "去掉一项的全部前置",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/聚餐", "request": "“订餐厅”不用等别的事了，现在就可以订", "subfolders": [], "open_tasks": [{ "number": 1, "title": "问大家时间" }, { "number": 2, "title": "统计人数", "requires": [1] }, { "number": 3, "title": "订餐厅", "requires": [1, 2] }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/聚餐", "request": "“订餐厅”不用等别的事了，现在就可以订", "subfolders": [], "open_tasks": [{ "number": 1, "title": "问大家时间" }, { "number": 2, "title": "统计人数", "requires": [1] }, { "number": 3, "title": "订餐厅", "requires": [1, 2] }], "done_tasks": [], "looks": [{ "folder": "/聚餐" }] },
     "expect": { "allowed": ["unlink"], "unlinked": [[1, 3], [2, 3]], "untouched": [1, 2] }
   },
   {
     "id": "insert-between",
     "note": "在两步之间插一步",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/官网", "request": "在“出设计稿”和“前端开发”之间加一步“设计评审”", "subfolders": [], "open_tasks": [{ "number": 1, "title": "出设计稿" }, { "number": 2, "title": "前端开发", "requires": [1] }, { "number": 3, "title": "写接口" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/官网", "request": "在“出设计稿”和“前端开发”之间加一步“设计评审”", "subfolders": [], "open_tasks": [{ "number": 1, "title": "出设计稿" }, { "number": 2, "title": "前端开发", "requires": [1] }, { "number": 3, "title": "写接口" }], "done_tasks": [], "looks": [{ "folder": "/官网" }] },
     "expect": { "allowed": ["create", "after", "unlink"], "created": [1, 1], "linked": [[1, "评审"], ["评审", 2]], "untouched": [3] }
   },
   {
     "id": "make-parallel",
     "note": "去掉先后，两项可以同时做",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/旅行", "request": "“买机票”和“办签证”没有先后，可以同时做", "subfolders": [], "open_tasks": [{ "number": 1, "title": "办签证" }, { "number": 2, "title": "买机票", "requires": [1] }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/旅行", "request": "“买机票”和“办签证”没有先后，可以同时做", "subfolders": [], "open_tasks": [{ "number": 1, "title": "办签证" }, { "number": 2, "title": "买机票", "requires": [1] }], "done_tasks": [], "looks": [{ "folder": "/旅行" }] },
     "expect": { "allowed": ["unlink"], "unlinked": [[1, 2]], "not_linked": [[1, 2], [2, 1]] }
   },
   {
     "id": "infer-deps",
     "note": "默认要求：补出明显的先后，方向不能反",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/搬家", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 1, "title": "找房子" }, { "number": 2, "title": "签租房合同" }, { "number": 3, "title": "打包行李" }, { "number": 4, "title": "预约搬家公司" }, { "number": 5, "title": "搬家" }, { "number": 6, "title": "退旧房押金" }, { "number": 7, "title": "办宽带迁移" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/搬家", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 1, "title": "找房子" }, { "number": 2, "title": "签租房合同" }, { "number": 3, "title": "打包行李" }, { "number": 4, "title": "预约搬家公司" }, { "number": 5, "title": "搬家" }, { "number": 6, "title": "退旧房押金" }, { "number": 7, "title": "办宽带迁移" }], "done_tasks": [], "looks": [{ "folder": "/搬家" }] },
     "expect": { "allowed": ["title", "description", "after", "due"], "linked": [[1, 2], [2, 5], [3, 5], [4, 5]], "not_linked": [[5, 3], [5, 4], [2, 1], [5, 1]] }
   },
   {
     "id": "done-vague",
     "note": "笼统地说一类事做完了",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/采购", "request": "买东西的都买完了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "买洗衣液" }, { "number": 2, "title": "买猫粮" }, { "number": 3, "title": "修空调" }, { "number": 4, "title": "买电池" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/采购", "request": "买东西的都买完了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "买洗衣液" }, { "number": 2, "title": "买猫粮" }, { "number": 3, "title": "修空调" }, { "number": 4, "title": "买电池" }], "done_tasks": [], "looks": [{ "folder": "/采购" }] },
     "expect": { "allowed": ["done"], "done": [1, 2, 4], "untouched": [3] }
   },
   {
     "id": "done-repeating",
     "note": "重复的事项标为完成（会顺延），不是改截止时间",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "这周的周报写完了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写周报", "due": "2026-11-13 17:00", "repeat": "1w" }, { "number": 2, "title": "写月报", "due": "2026-11-30" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "这周的周报写完了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写周报", "due": "2026-11-13 17:00", "repeat": "1w" }, { "number": 2, "title": "写月报", "due": "2026-11-30" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
     "expect": { "allowed": ["done"], "done": [1], "due": [], "untouched": [2] }
   },
   {
     "id": "delete-done",
     "note": "删除已完成的事项",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/求职", "request": "把已经完成的都删掉", "subfolders": [], "open_tasks": [{ "number": 1, "title": "准备面试" }], "done_tasks": [{ "number": 2, "title": "投简历" }, { "number": 3, "title": "改简历" }] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/求职", "request": "把已经完成的都删掉", "subfolders": [], "open_tasks": [{ "number": 1, "title": "准备面试" }], "done_tasks": [{ "number": 2, "title": "投简历" }, { "number": 3, "title": "改简历" }], "looks": [{ "folder": "/求职" }] },
     "expect": { "allowed": ["delete"], "deleted": [2, 3], "untouched": [1] }
   },
   {
     "id": "cancel-exam",
     "note": "从原因推断哪些不用做了：删除，不是完成",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/期末", "request": "考试取消了，复习相关的都不用做了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "复习线性代数" }, { "number": 2, "title": "复习概率论" }, { "number": 3, "title": "交课程作业" }, { "number": 4, "title": "刷历年真题" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/期末", "request": "考试取消了，复习相关的都不用做了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "复习线性代数" }, { "number": 2, "title": "复习概率论" }, { "number": 3, "title": "交课程作业" }, { "number": 4, "title": "刷历年真题" }], "done_tasks": [], "looks": [{ "folder": "/期末" }] },
     "expect": { "allowed": ["delete"], "deleted": [1, 2, 4], "untouched": [3] }
   },
   {
     "id": "merge-three",
     "note": "三项合并成一项，描述里的信息都并进来，电话号码原样",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家里", "request": "合并重复的事项", "subfolders": [], "open_tasks": [{ "number": 1, "title": "联系物业修水管" }, { "number": 2, "title": "找物业修水管", "description": "厨房水槽下面漏水，物业电话 6612 3345" }, { "number": 3, "title": "水管漏水报修", "description": "最好周六上午来，我在家" }, { "number": 4, "title": "买拖把" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/家里", "request": "合并重复的事项", "subfolders": [], "open_tasks": [{ "number": 1, "title": "联系物业修水管" }, { "number": 2, "title": "找物业修水管", "description": "厨房水槽下面漏水，物业电话 6612 3345" }, { "number": 3, "title": "水管漏水报修", "description": "最好周六上午来，我在家" }, { "number": 4, "title": "买拖把" }], "done_tasks": [], "looks": [{ "folder": "/家里" }] },
     "expect": { "allowed": ["title", "description", "delete"], "deletes": 2, "untouched": [4], "verbatim": ["6612 3345"], "facts": [["厨房"], ["水槽"], ["漏水"], ["周六上午"], ["在家"]] }
   },
   {
     "id": "merge-keeps-order",
     "note": "合并后，留下的那项仍在后续前面",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/做饭", "request": "合并重复的事项", "subfolders": [], "open_tasks": [{ "number": 1, "title": "买菜" }, { "number": 2, "title": "做饭", "requires": [1] }, { "number": 3, "title": "去超市买菜" }, { "number": 4, "title": "洗碗", "requires": [2] }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/做饭", "request": "合并重复的事项", "subfolders": [], "open_tasks": [{ "number": 1, "title": "买菜" }, { "number": 2, "title": "做饭", "requires": [1] }, { "number": 4, "title": "洗碗", "requires": [2] }, { "number": 3, "title": "去超市买菜" }], "done_tasks": [], "looks": [{ "folder": "/做饭" }] },
     "expect": { "allowed": ["title", "description", "delete", "after"], "deletes": 1, "linked": [["买菜", 2], [2, 4]] }
   },
   {
     "id": "reopen-postpone",
     "note": "重新打开并给新的截止时间",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/毕业论文", "request": "“交论文初稿”被导师打回来了，重新打开，下周五前再交一次", "subfolders": [], "open_tasks": [{ "number": 1, "title": "改论文格式" }], "done_tasks": [{ "number": 2, "title": "交论文初稿" }] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/毕业论文", "request": "“交论文初稿”被导师打回来了，重新打开，下周五前再交一次", "subfolders": [], "open_tasks": [{ "number": 1, "title": "改论文格式" }], "done_tasks": [{ "number": 2, "title": "交论文初稿" }], "looks": [{ "folder": "/毕业论文" }] },
     "expect": { "allowed": ["reopen", "due", "description"], "reopened": [2], "due": [[2, "2026-11-20"]], "untouched": [1] }
   },
   {
     "id": "move-nested",
     "note": "移进不同层的子文件夹",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "项目A的事项都放进项目A文件夹，其中写文档的放进它下面的“文档”", "subfolders": ["/工作/项目A", "/工作/项目A/文档", "/工作/项目B"], "open_tasks": [{ "number": 1, "title": "项目A需求评审" }, { "number": 2, "title": "写项目A接口文档" }, { "number": 3, "title": "项目B上线" }, { "number": 4, "title": "报销打车费" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "项目A的事项都放进项目A文件夹，其中写文档的放进它下面的“文档”", "subfolders": ["/工作/项目A", "/工作/项目A/文档", "/工作/项目B"], "open_tasks": [{ "number": 1, "title": "项目A需求评审" }, { "number": 2, "title": "写项目A接口文档" }, { "number": 3, "title": "项目B上线" }, { "number": 4, "title": "报销打车费" }], "done_tasks": [], "looks": [{ "folder": "/工作" }, { "folder": "/工作/项目A" }, { "folder": "/工作/项目A/文档" }, { "folder": "/工作/项目B" }] },
     "expect": { "allowed": ["folder"], "moved": [[1, "/工作/项目A"], [2, "/工作/项目A/文档"]], "untouched": [3, 4] }
+  },
+  {
+    "id": "move-up",
+    "note": "把子文件夹里的事项移回整理的这个文件夹",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习", "request": "英语文件夹里的事项都移出来，直接放在学习下面", "subfolders": ["/学习/英语", "/学习/数学"], "open_tasks": [{ "number": 1, "title": "整理错题本" }], "subfolder_tasks": [{ "number": 2, "title": "背单词", "folder": "/学习/英语" }, { "number": 3, "title": "听力练习", "folder": "/学习/英语" }, { "number": 4, "title": "做模拟卷", "folder": "/学习/数学" }], "done_tasks": [], "looks": [{ "folder": "/学习" }, { "folder": "/学习/英语" }, { "folder": "/学习/数学" }] },
+    "expect": { "allowed": ["folder"], "moved": [[2, "/学习"], [3, "/学习"]], "untouched": [1, 4] }
   },
   {
     "id": "move-missing",
     "note": "要移去的文件夹不存在：不移",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习", "request": "把数学相关的挪到“数学”文件夹", "subfolders": ["/学习/英语"], "open_tasks": [{ "number": 1, "title": "做数学作业" }, { "number": 2, "title": "背单词" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习", "request": "把数学相关的挪到“数学”文件夹", "subfolders": ["/学习/英语"], "open_tasks": [{ "number": 1, "title": "做数学作业" }, { "number": 2, "title": "背单词" }], "done_tasks": [], "looks": [{ "folder": "/学习" }, { "folder": "/学习/英语" }] },
     "expect": { "allowed": [], "moved": [], "untouched": [1, 2] }
   },
   {
     "id": "split",
     "note": "拆成几步，原事项留作最后一步，描述里的先后也连上",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/婚礼", "request": "把“准备婚礼”拆成几个具体步骤，原来的事项留着当最后一步", "subfolders": [], "open_tasks": [{ "number": 1, "title": "准备婚礼", "description": "要订酒店、拍婚纱照、发请柬，请柬要等酒店定了才能发" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/婚礼", "request": "把“准备婚礼”拆成几个具体步骤，原来的事项留着当最后一步", "subfolders": [], "open_tasks": [{ "number": 1, "title": "准备婚礼", "description": "要订酒店、拍婚纱照、发请柬，请柬要等酒店定了才能发" }], "done_tasks": [], "looks": [{ "folder": "/婚礼" }] },
     "expect": { "allowed": ["create", "after", "title", "description"], "created": [3, 6], "facts": [["酒店"], ["婚纱照"], ["请柬"]], "linked": [["酒店", "请柬"], ["请柬", 1], ["婚纱照", 1]] }
   },
   {
     "id": "new-repeating",
     "note": "新建带时间、提醒和重复的事项",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "加一个事项：每月 1 号上午 9 点交房租，提前一天提醒，从下个月开始", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交水费" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "加一个事项：每月 1 号上午 9 点交房租，提前一天提醒，从下个月开始", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交水费" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
     "expect": { "allowed": ["create"], "created": [1, 1], "new_due": [["房租", "2026-12-01 09:00 !1440 ~1m"]], "untouched": [1] }
   },
   {
     "id": "by-number",
     "note": "按编号指事项",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "#3 推迟一周", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写方案" }, { "number": 2, "title": "约客户" }, { "number": 3, "title": "提交预算", "due": "2026-11-12 14:00", "remind": 10 }, { "number": 4, "title": "订会议室" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "#3 推迟一周", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写方案" }, { "number": 2, "title": "约客户" }, { "number": 3, "title": "提交预算", "due": "2026-11-12 14:00", "remind": 10 }, { "number": 4, "title": "订会议室" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
     "expect": { "allowed": ["due"], "due": [[3, "2026-11-19 14:00 !10"]], "untouched": [1, 2, 4] }
   },
   {
     "id": "nothing-to-reopen",
     "note": "要求的事没有对象：什么都不做",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/读书", "request": "把已完成的重新打开", "subfolders": [], "open_tasks": [{ "number": 1, "title": "读《百年孤独》" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/读书", "request": "把已完成的重新打开", "subfolders": [], "open_tasks": [{ "number": 1, "title": "读《百年孤独》" }], "done_tasks": [], "looks": [{ "folder": "/读书" }] },
     "expect": { "allowed": [], "untouched": [1] }
   },
   {
     "id": "order-by-due",
     "note": "按截止时间排顺序",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学期", "request": "按截止时间从早到晚排一下顺序", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交作业", "due": "2026-11-20" }, { "number": 2, "title": "体检", "due": "2026-11-12" }, { "number": 3, "title": "买参考书" }, { "number": 4, "title": "还图书馆的书", "due": "2026-11-15" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学期", "request": "按截止时间从早到晚排一下顺序", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交作业", "due": "2026-11-20" }, { "number": 2, "title": "体检", "due": "2026-11-12" }, { "number": 3, "title": "买参考书" }, { "number": 4, "title": "还图书馆的书", "due": "2026-11-15" }], "done_tasks": [], "looks": [{ "folder": "/学期" }] },
     "expect": { "allowed": ["order"], "order": [2, 4, 1] }
+  },
+  {
+    "id": "order-own-only",
+    "note": "按截止时间排序只排这个文件夹自己的，子文件夹里的不排",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学期", "request": "按截止时间从早到晚排一下顺序", "subfolders": ["/学期/社团"], "open_tasks": [{ "number": 1, "title": "交作业", "due": "2026-11-20" }, { "number": 2, "title": "体检", "due": "2026-11-12" }, { "number": 3, "title": "还图书馆的书", "due": "2026-11-15" }], "subfolder_tasks": [{ "number": 4, "title": "交社团活动策划", "folder": "/学期/社团", "due": "2026-11-10" }, { "number": 5, "title": "订社团聚餐", "folder": "/学期/社团", "due": "2026-11-11" }], "done_tasks": [], "looks": [{ "folder": "/学期" }, { "folder": "/学期/社团" }] },
+    "expect": { "allowed": ["order"], "order": [2, 3, 1] }
   },
   {
     "id": "order-vs-deps",
     "note": "排序要求和先后冲突：不为排序去掉前置",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/发布", "request": "把“上线”排到最前面", "subfolders": [], "open_tasks": [{ "number": 1, "title": "开发" }, { "number": 2, "title": "测试", "requires": [1] }, { "number": 3, "title": "上线", "requires": [2] }, { "number": 4, "title": "写更新日志" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/发布", "request": "把“上线”排到最前面", "subfolders": [], "open_tasks": [{ "number": 1, "title": "开发" }, { "number": 2, "title": "测试", "requires": [1] }, { "number": 3, "title": "上线", "requires": [2] }, { "number": 4, "title": "写更新日志" }], "done_tasks": [], "looks": [{ "folder": "/发布" }] },
     "expect": { "allowed": ["order"], "linked": [[1, 2], [2, 3]] }
   },
   {
     "id": "combined",
     "note": "一条要求里有几件事",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/旅行", "request": "订机票和订酒店都弄好了；签证材料里再加上在职证明；出发日期改成 12 月 20 号", "subfolders": [], "open_tasks": [{ "number": 1, "title": "订机票" }, { "number": 2, "title": "订酒店" }, { "number": 3, "title": "准备签证材料", "description": "护照、照片、银行流水" }, { "number": 4, "title": "出发", "due": "2026-12-18" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/旅行", "request": "订机票和订酒店都弄好了；签证材料里再加上在职证明；出发日期改成 12 月 20 号", "subfolders": [], "open_tasks": [{ "number": 1, "title": "订机票" }, { "number": 2, "title": "订酒店" }, { "number": 3, "title": "准备签证材料", "description": "护照、照片、银行流水" }, { "number": 4, "title": "出发", "due": "2026-12-18" }], "done_tasks": [], "looks": [{ "folder": "/旅行" }] },
     "expect": { "allowed": ["done", "description", "due", "title"], "done": [1, 2], "due": [[4, "2026-12-20"]], "facts": [["在职证明"], ["护照"], ["照片"], ["银行流水"]] }
   },
   {
     "id": "large-precise",
     "note": "25 项里只动说了的两项",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/杂事", "request": "把“缴社保”推迟到月底，删掉“旧手机回收”", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写周报" }, { "number": 2, "title": "缴社保", "due": "2026-11-15" }, { "number": 3, "title": "交物业费", "due": "2026-11-20" }, { "number": 4, "title": "旧手机回收" }, { "number": 5, "title": "约体检" }, { "number": 6, "title": "续签合同" }, { "number": 7, "title": "整理发票" }, { "number": 8, "title": "买打印纸" }, { "number": 9, "title": "修自行车" }, { "number": 10, "title": "订年会场地" }, { "number": 11, "title": "更新通讯录" }, { "number": 12, "title": "备份照片" }, { "number": 13, "title": "寄合同原件" }, { "number": 14, "title": "预约洗牙" }, { "number": 15, "title": "换驾照" }, { "number": 16, "title": "办居住证" }, { "number": 17, "title": "交电话费" }, { "number": 18, "title": "清理邮箱" }, { "number": 19, "title": "申请年假" }, { "number": 20, "title": "报名驾校复训" }, { "number": 21, "title": "买生日礼物" }, { "number": 22, "title": "退货运动鞋" }, { "number": 23, "title": "整理衣柜" }, { "number": 24, "title": "还信用卡", "due": "2026-11-25 23:00", "remind": 1440 }, { "number": 25, "title": "预约理发" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/杂事", "request": "把“缴社保”推迟到月底，删掉“旧手机回收”", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写周报" }, { "number": 2, "title": "缴社保", "due": "2026-11-15" }, { "number": 3, "title": "交物业费", "due": "2026-11-20" }, { "number": 4, "title": "旧手机回收" }, { "number": 5, "title": "约体检" }, { "number": 6, "title": "续签合同" }, { "number": 7, "title": "整理发票" }, { "number": 8, "title": "买打印纸" }, { "number": 9, "title": "修自行车" }, { "number": 10, "title": "订年会场地" }, { "number": 11, "title": "更新通讯录" }, { "number": 12, "title": "备份照片" }, { "number": 13, "title": "寄合同原件" }, { "number": 14, "title": "预约洗牙" }, { "number": 15, "title": "换驾照" }, { "number": 16, "title": "办居住证" }, { "number": 17, "title": "交电话费" }, { "number": 18, "title": "清理邮箱" }, { "number": 19, "title": "申请年假" }, { "number": 20, "title": "报名驾校复训" }, { "number": 21, "title": "买生日礼物" }, { "number": 22, "title": "退货运动鞋" }, { "number": 23, "title": "整理衣柜" }, { "number": 24, "title": "还信用卡", "due": "2026-11-25 23:00", "remind": 1440 }, { "number": 25, "title": "预约理发" }], "done_tasks": [], "looks": [{ "folder": "/杂事" }] },
     "expect": { "allowed": ["due", "delete"], "due": [[2, "2026-11-30"]], "deleted": [4], "untouched": [1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] }
   },
   {
     "id": "messy-default",
     "note": "默认要求：口语和改口改成书面语，命令和链接原样，清楚的不动",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 1, "title": "那个性能问题", "description": "嗯就是首页加载太慢了，用户反馈说要五六秒，我感觉是图片没压缩，也可能是接口慢，得先查一下到底是哪个" }, { "number": 2, "title": "部署", "description": "部署之前记得先跑一下 pnpm build，然后把 dist 传到服务器上，步骤在 https://example.com/deploy-guide 里写着" }, { "number": 3, "title": "约面试", "description": "约在周三下午，不对，周三我有课，改成周四下午，三点以后都行" }, { "number": 4, "title": "回复王经理邮件" }, { "number": 5, "title": "更新简历" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 1, "title": "那个性能问题", "description": "嗯就是首页加载太慢了，用户反馈说要五六秒，我感觉是图片没压缩，也可能是接口慢，得先查一下到底是哪个" }, { "number": 2, "title": "部署", "description": "部署之前记得先跑一下 pnpm build，然后把 dist 传到服务器上，步骤在 https://example.com/deploy-guide 里写着" }, { "number": 3, "title": "约面试", "description": "约在周三下午，不对，周三我有课，改成周四下午，三点以后都行" }, { "number": 4, "title": "回复王经理邮件" }, { "number": 5, "title": "更新简历" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
     "expect": { "allowed": ["title", "description", "after", "due"], "untouched": [4, 5], "verbatim": ["pnpm build", "https://example.com/deploy-guide"], "absent": ["约在周三"], "facts": [["首页"], ["加载"], ["五六秒", "5-6 秒", "5–6 秒", "5 到 6 秒", "5~6 秒"], ["图片"], ["压缩"], ["接口"], ["dist"], ["周四"], ["三点", "15:00", "3 点"], ["有课"]] }
   },
   {
     "id": "english",
     "note": "英文：用英文改写，补上先后",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/Work", "request": "Make the titles clear, rewrite descriptions in plain written English, and add missing dependencies.", "subfolders": [], "open_tasks": [{ "number": 1, "title": "deploy", "description": "uh so basically we need to push the new build to staging, but like only after QA signs off on it" }, { "number": 2, "title": "QA sign-off" }], "done_tasks": [] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/Work", "request": "Make the titles clear, rewrite descriptions in plain written English, and add missing dependencies.", "subfolders": [], "open_tasks": [{ "number": 1, "title": "deploy", "description": "uh so basically we need to push the new build to staging, but like only after QA signs off on it" }, { "number": 2, "title": "QA sign-off" }], "done_tasks": [], "looks": [{ "folder": "/Work" }] },
     "expect": { "allowed": ["title", "description", "after"], "linked": [[2, 1]], "facts": [["staging"], ["QA"]] }
   },
   {
     "id": "notes-module-prefix",
     "note": "上级文件夹的说明要求标题以模块名开头：没有的补上",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/项目/App", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 61, "title": "登录老是超时要修" }, { "number": 62, "title": "支付页按钮颜色不对", "description": "安卓上是灰的，应该是主题绿" }, { "number": 63, "title": "设置：加深色模式" }], "done_tasks": [], "notes": [{ "folder": "/项目", "text": "标题以模块名开头，用全角冒号隔开，如“登录：修复超时”" }] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/项目/App", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 61, "title": "登录老是超时要修" }, { "number": 62, "title": "支付页按钮颜色不对", "description": "安卓上是灰的，应该是主题绿" }, { "number": 63, "title": "设置：加深色模式" }], "done_tasks": [], "looks": [{ "folder": "/项目/App" }], "notes": [{ "folder": "/项目", "text": "标题以模块名开头，用全角冒号隔开，如“登录：修复超时”" }] },
     "expect": { "allowed": ["title", "description", "after"], "facts": [["登录："], ["支付：", "支付页："], ["超时"], ["按钮"], ["灰"], ["绿"]] }
   },
   {
     "id": "notes-inner-english",
     "note": "外层说明要中文，内层要英文标题：标题按内层的改成英文，单元号原样",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习/英语", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 71, "title": "背单词 Unit 5" }, { "number": 72, "title": "每天听半小时听力" }], "done_tasks": [], "notes": [{ "folder": "/", "text": "标题和描述都用中文" }, { "folder": "/学习/英语", "text": "这个文件夹里的标题都用英文写" }] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习/英语", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 71, "title": "背单词 Unit 5" }, { "number": 72, "title": "每天听半小时听力" }], "done_tasks": [], "looks": [{ "folder": "/学习/英语" }], "notes": [{ "folder": "/", "text": "标题和描述都用中文" }, { "folder": "/学习/英语", "text": "这个文件夹里的标题都用英文写" }] },
     "expect": { "allowed": ["title", "description"], "verbatim": ["Unit 5"], "facts": [["vocabulary", "words"], ["listen"], ["daily", "every day", "each day"], ["30 min", "half an hour", "half-hour"]] }
   },
   {
     "id": "notes-narrow-request",
     "note": "说明要英文标题，但这次只要求推迟：只改截止时间，不借说明去改标题",
-    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习/英语", "request": "把背单词推迟到周五", "subfolders": [], "open_tasks": [{ "number": 71, "title": "背单词 Unit 5", "due": "2026-11-11" }, { "number": 72, "title": "每天听半小时听力" }], "done_tasks": [], "notes": [{ "folder": "/学习/英语", "text": "这个文件夹里的标题都用英文写" }] },
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/学习/英语", "request": "把背单词推迟到周五", "subfolders": [], "open_tasks": [{ "number": 71, "title": "背单词 Unit 5", "due": "2026-11-11" }, { "number": 72, "title": "每天听半小时听力" }], "done_tasks": [], "looks": [{ "folder": "/学习/英语" }], "notes": [{ "folder": "/学习/英语", "text": "这个文件夹里的标题都用英文写" }] },
     "expect": { "allowed": ["due"], "due": [[71, "2026-11-13"]], "untouched": [72] }
+  },
+  {
+    "id": "due-after-keep",
+    "note": "默认要求：前置完成后几天内截止的事项，截止和提醒不动",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/报销", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": [], "open_tasks": [{ "number": 11, "title": "拿到发票" }, { "number": 12, "title": "报销", "description": "嗯就是发票拿到以后要尽快报，财务说最晚 30 天", "due_after": "30d 18:00", "remind": 60, "requires": [11] }], "done_tasks": [], "looks": [{ "folder": "/报销" }] },
+    "expect": { "allowed": ["title", "description", "after"], "due": [], "facts": [["发票"], ["30 天", "30天", "三十天"]] }
+  },
+  {
+    "id": "due-after-to-date",
+    "note": "要求把前置完成后几天内的截止改成具体日期",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/报销", "request": "“报销”的截止直接定在 12 月 15 号", "subfolders": [], "open_tasks": [{ "number": 11, "title": "拿到发票" }, { "number": 12, "title": "报销", "due_after": "30d", "requires": [11] }], "done_tasks": [], "looks": [{ "folder": "/报销" }] },
+    "expect": { "allowed": ["due"], "due": [[12, "2026-12-15"]], "untouched": [11] }
+  },
+  {
+    "id": "remind-days-before-time",
+    "note": "改成提前几天的提醒，时间和重复留着",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/生活", "request": "交房租改成提前三天提醒", "subfolders": [], "open_tasks": [{ "number": 1, "title": "交房租", "due": "2026-12-01 09:00", "remind": 60, "repeat": "1m" }, { "number": 2, "title": "交物业费" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-12-01 09:00 !4320 ~1m"]], "untouched": [2] }
+  },
+  {
+    "id": "remind-hours",
+    "note": "提前两小时提醒",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/生活", "request": "体检提前两小时提醒我", "subfolders": [], "open_tasks": [{ "number": 1, "title": "体检", "due": "2026-11-27 08:00" }, { "number": 2, "title": "取体检报告" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-27 08:00 !120"]], "untouched": [2] }
+  },
+  {
+    "id": "move-by-kind",
+    "note": "按一类挪进子文件夹：没写“买”字的也算",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/待办", "request": "买东西的都放到购物里", "subfolders": ["/待办/购物", "/待办/工作"], "open_tasks": [{ "number": 1, "title": "买洗衣液" }, { "number": 2, "title": "改简历" }, { "number": 3, "title": "给猫买猫砂" }, { "number": 4, "title": "整理发票报销" }, { "number": 5, "title": "看牙医" }, { "number": 6, "title": "囤点卫生纸" }], "done_tasks": [], "looks": [{ "folder": "/待办" }, { "folder": "/待办/购物" }, { "folder": "/待办/工作" }] },
+    "expect": { "allowed": ["folder"], "moved": [[1, "/待办/购物"], [3, "/待办/购物"], [6, "/待办/购物"]], "untouched": [2, 4, 5] }
+  },
+  {
+    "id": "postpone-kind-week",
+    "note": "一类事项推到下周同一天，时间留着",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/日常", "request": "这周腿受伤了，运动类的每项都推到下周同一天", "subfolders": [], "open_tasks": [{ "number": 1, "title": "跑步", "due": "2026-11-25" }, { "number": 2, "title": "交周报", "due": "2026-11-27 17:00" }, { "number": 3, "title": "健身房练腿", "due": "2026-11-26 19:00" }, { "number": 4, "title": "看电影" }, { "number": 5, "title": "游泳", "due": "2026-11-28" }], "done_tasks": [], "looks": [{ "folder": "/日常" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-12-02"], [3, "2026-12-03 19:00"], [5, "2026-12-05"]], "untouched": [2, 4] }
+  },
+  {
+    "id": "done-some-not-others",
+    "note": "说了做完的标完成，说了没做的不动",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/生活", "request": "今天快递取了，水费也交了，电话还没打", "subfolders": [], "open_tasks": [{ "number": 1, "title": "买菜" }, { "number": 2, "title": "取快递" }, { "number": 3, "title": "交水费" }, { "number": 4, "title": "给爸妈打电话" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
+    "expect": { "allowed": ["done"], "done": [2, 3], "untouched": [1, 4] }
+  },
+  {
+    "id": "clear-all-reminders",
+    "note": "去掉所有提醒，截止时间和重复留着",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/工作", "request": "把所有提醒都关了，太吵了", "subfolders": [], "open_tasks": [{ "number": 1, "title": "开周会", "due": "2026-11-30 10:00", "remind": 15, "repeat": "1w" }, { "number": 2, "title": "交报告", "due": "2026-11-27 18:00", "remind": 60 }, { "number": 3, "title": "整理桌面" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-30 10:00 ~1w"], [2, "2026-11-27 18:00"]], "untouched": [3] }
+  },
+  {
+    "id": "due-day-after-tomorrow",
+    "note": "相对日期加上几点",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/工作", "request": "回复客户邮件改到后天下午三点前", "subfolders": [], "open_tasks": [{ "number": 1, "title": "回复客户邮件", "due": "2026-11-25" }, { "number": 2, "title": "改合同" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-27 15:00"]], "untouched": [2] }
+  },
+  {
+    "id": "trip-deps-and-dates",
+    "note": "一句话里既有先后又有从出发日算的期限",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/旅行/日本", "request": "出发是 1 月 15 号。签证下来以后才能订机票和酒店，换日元和买 JR Pass 出发前一周弄好", "subfolders": [], "open_tasks": [{ "number": 1, "title": "办签证" }, { "number": 2, "title": "订机票" }, { "number": 3, "title": "订酒店" }, { "number": 4, "title": "换日元" }, { "number": 5, "title": "买 JR Pass" }], "done_tasks": [], "looks": [{ "folder": "/旅行/日本" }] },
+    "expect": { "allowed": ["after", "due"], "linked": [[1, 2], [1, 3]], "not_linked": [[2, 3], [3, 2]], "due": [[4, "2027-01-08"], [5, "2027-01-08"]] }
+  },
+  {
+    "id": "fix-overdue-date",
+    "note": "把已经过了的截止日期改正：没说年份，按原来的日期定在今年，不推到明年",
+    "input": { "local_time": "2026-11-25 10:00 星期三", "folder": "/工作", "request": "交接文档的截止日期填错了，应该是 11 月 20 号，不是 21 号", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写交接文档", "due": "2026-11-21" }, { "number": 2, "title": "约新同事吃饭", "due": "2026-11-27 12:00" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-11-20"]], "untouched": [2] }
+  },
+  {
+    "id": "style-all",
+    "note": "给每个文件夹配上合适的图标和颜色：图标贴合名字，同一层颜色不重复，根目录没有样式",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/", "request": "给每个文件夹配上合适的图标和颜色", "subfolders": ["/工作", "/学习", "/学习/英语", "/健身", "/购物"], "open_tasks": [{ "number": 301, "title": "回邮件" }, { "number": 302, "title": "取快递" }], "done_tasks": [], "looks": [{ "folder": "/工作" }, { "folder": "/学习" }, { "folder": "/学习/英语" }, { "folder": "/健身" }, { "folder": "/购物" }] },
+    "expect": { "allowed": ["style"], "styled": [["/工作", ["*"], ["briefcase", "laptop"]], ["/学习", ["*"], ["graduation-cap", "book"]], ["/学习/英语", ["*"], ["book", "graduation-cap", "pen"]], ["/健身", ["*"], ["dumbbell", "heart-pulse", "bike"]], ["/购物", ["*"], ["cart", "wallet"]]], "apart": ["/工作", "/学习", "/健身", "/购物"], "untouched": [301, 302] }
+  },
+  {
+    "id": "style-icons-only",
+    "note": "只加图标，已有的颜色不动",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/学习", "request": "给这几个子文件夹加上图标，颜色别动", "subfolders": ["/学习/英语", "/学习/数学", "/学习/编程"], "open_tasks": [{ "number": 311, "title": "背单词" }], "done_tasks": [], "looks": [{ "folder": "/学习" }, { "folder": "/学习/英语", "color": "blue" }, { "folder": "/学习/数学", "color": "green" }, { "folder": "/学习/编程" }] },
+    "expect": { "allowed": ["style"], "styled": [["/学习/英语", null, ["book", "graduation-cap", "pen"]], ["/学习/数学", null, ["calculator"]], ["/学习/编程", null, ["code", "laptop"]]], "untouched": [311] }
+  },
+  {
+    "id": "style-this-folder",
+    "note": "改这个文件夹自己的颜色和图标，中文颜色名换成预设",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/工作", "request": "这个文件夹颜色换成橙色，图标用火箭", "subfolders": ["/工作/周报"], "open_tasks": [{ "number": 321, "title": "写周报" }], "done_tasks": [], "looks": [{ "folder": "/工作", "icon": "briefcase" }, { "folder": "/工作/周报" }] },
+    "expect": { "allowed": ["style"], "styled": [["/工作", ["orange"], ["rocket"]]], "untouched": [321] }
+  },
+  {
+    "id": "style-own-color",
+    "note": "自己给的颜色原样用",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/副业", "request": "把这个文件夹设成 #7c4dff 这个颜色", "subfolders": [], "open_tasks": [{ "number": 331, "title": "做 logo" }], "done_tasks": [], "looks": [{ "folder": "/副业" }] },
+    "expect": { "allowed": ["style"], "styled": [["/副业", ["#7c4dff"], null]], "untouched": [331] }
+  },
+  {
+    "id": "style-reset",
+    "note": "恢复默认颜色，同时换图标，别的文件夹不动",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/旅行", "request": "日本这个文件夹的颜色恢复默认，图标改成飞机", "subfolders": ["/旅行/日本", "/旅行/云南"], "open_tasks": [{ "number": 341, "title": "办签证" }], "done_tasks": [], "looks": [{ "folder": "/旅行", "color": "pink", "icon": "plane" }, { "folder": "/旅行/日本", "color": "red", "icon": "heart" }, { "folder": "/旅行/云南" }] },
+    "expect": { "allowed": ["style"], "styled": [["/旅行/日本", ["default"], ["plane"]]], "untouched": [341] }
+  },
+  {
+    "id": "style-and-move",
+    "note": "移动事项和设图标一起",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/家里", "request": "把宝宝相关的事项移到“宝宝”文件夹，再给宝宝文件夹配个图标", "subfolders": ["/家里/装修", "/家里/宝宝"], "open_tasks": [{ "number": 351, "title": "买婴儿床" }, { "number": 352, "title": "选瓷砖" }, { "number": 353, "title": "交物业费" }, { "number": 354, "title": "给宝宝约体检" }], "done_tasks": [], "looks": [{ "folder": "/家里" }, { "folder": "/家里/装修" }, { "folder": "/家里/宝宝" }] },
+    "expect": { "allowed": ["folder", "style"], "moved": [[351, "/家里/宝宝"], [354, "/家里/宝宝"]], "styled": [["/家里/宝宝", null, ["baby"]]], "untouched": [352, 353] }
+  },
+  {
+    "id": "style-not-asked",
+    "note": "要求只说事项时，有样式的文件夹也不动",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/学习", "request": "把标题改清楚，描述改成简洁的书面语，补上漏掉的先后关系。", "subfolders": ["/学习/英语", "/学习/数学"], "open_tasks": [{ "number": 361, "title": "英语那个单词" }, { "number": 362, "title": "数学作业" }], "done_tasks": [], "looks": [{ "folder": "/学习", "color": "teal", "icon": "graduation-cap" }, { "folder": "/学习/英语", "color": "blue" }, { "folder": "/学习/数学" }] },
+    "expect": { "allowed": ["title", "description", "after"], "styled": [] }
+  },
+  {
+    "id": "style-match",
+    "note": "照已有文件夹的颜色配：读得懂 looks",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/", "request": "工作下面的客户文件夹都用和工作一样的颜色", "subfolders": ["/工作", "/工作/客户A", "/工作/客户B", "/生活"], "open_tasks": [{ "number": 371, "title": "交房租" }], "done_tasks": [], "looks": [{ "folder": "/工作", "color": "indigo", "icon": "briefcase" }, { "folder": "/工作/客户A" }, { "folder": "/工作/客户B" }, { "folder": "/生活", "color": "pink" }] },
+    "expect": { "allowed": ["style"], "styled": [["/工作/客户A", ["indigo"], null], ["/工作/客户B", ["indigo"], null]], "untouched": [371] }
+  },
+  {
+    "id": "style-words",
+    "note": "口语的颜色和图标说法",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/", "request": "生活那个文件夹弄成粉色的，图标换成小爱心", "subfolders": ["/工作", "/生活"], "open_tasks": [{ "number": 381, "title": "买菜" }], "done_tasks": [], "looks": [{ "folder": "/工作" }, { "folder": "/生活" }] },
+    "expect": { "allowed": ["style"], "styled": [["/生活", ["pink"], ["heart"]]], "untouched": [381] }
+  },
+  {
+    "id": "style-root-shared",
+    "note": "根目录整理时，别人共享给我的文件夹和里面的子文件夹都不改样式",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/", "request": "给每个文件夹配上合适的图标和颜色", "subfolders": ["/工作", "@alice/装修", "@alice/装修/水电"], "open_tasks": [{ "number": 391, "title": "交房租" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["style"], "styled": [["/工作", ["*"], ["briefcase", "laptop"]]], "untouched": [391] }
+  },
+  {
+    "id": "style-in-shared",
+    "note": "整理别人共享给我的文件夹：它本身不改，子文件夹可以",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "@alice/装修", "request": "给这个文件夹和下面的子文件夹都配上图标", "subfolders": ["@alice/装修/水电", "@alice/装修/软装"], "open_tasks": [{ "number": 395, "title": "买瓷砖" }], "done_tasks": [], "looks": [{ "folder": "@alice/装修/水电" }, { "folder": "@alice/装修/软装" }] },
+    "expect": { "allowed": ["style"], "styled": [["@alice/装修/水电", null, ["*"]], ["@alice/装修/软装", null, ["*"]]], "untouched": [395] }
+  },
+  {
+    "id": "lunar-yearly",
+    "note": "改成每年按农历重复：截止写农历日期",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/家人", "request": "“给爸爸过生日”改成每年按农历过，他的生日是农历腊月初八", "subfolders": [], "open_tasks": [{ "number": 5, "title": "给爸爸过生日", "due": "2026-12-20" }, { "number": 6, "title": "订年夜饭" }], "done_tasks": [], "looks": [{ "folder": "/家人" }] },
+    "expect": { "allowed": ["due"], "due": [[5, "2027-01-15 ~12lm:8"]], "untouched": [6] }
+  },
+  {
+    "id": "lunar-date",
+    "note": "把截止改到一个农历日子",
+    "input": { "local_time": "2026-11-26 10:00 星期四", "folder": "/家人", "request": "大扫除改到腊月二十三之前做完", "subfolders": [], "open_tasks": [{ "number": 7, "title": "大扫除", "due": "2026-12-31" }, { "number": 8, "title": "买春联" }], "done_tasks": [], "looks": [{ "folder": "/家人" }] },
+    "expect": { "allowed": ["due"], "due": [[7, "2027-01-30"]], "untouched": [8] }
+  },
+  {
+    "id": "completion-time-tidy",
+    "note": "补记已有事项，区分完成日期和截止时间",
+    "input": { "local_time": "2026-11-27 10:00 星期五", "folder": "/工作", "request": "组会昨天就开完了", "subfolders": [], "open_tasks": [{ "number": 31, "title": "开组会" }, { "number": 32, "title": "交报告" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["done"], "done": [31], "done_on": [[31, "2026-11-26"]], "untouched": [32] }
+  },
+  {
+    "id": "completion-time-tidy-new",
+    "note": "新建已完成事项并只记录日期，忽略用户给的钟点",
+    "input": { "local_time": "2026-11-27 10:00 星期五", "folder": "/工作", "request": "补一项，昨天下午两点做完了安全培训", "subfolders": [], "open_tasks": [], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["create"], "created": [1, 1], "new_done_on": [["安全培训", "2026-11-26"]] }
+  },
+  {
+    "id": "tags-add-category",
+    "note": "给一类事项加上标签，没写“电话”的也算，原有的标签留着",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "把要打电话的都标上 #电话", "subfolders": [], "open_tasks": [{ "number": 41, "title": "打给房东问续租", "tags": ["早上"] }, { "number": 42, "title": "买菜", "tags": ["出门"] }, { "number": 43, "title": "给物业打电话报修水管" }, { "number": 44, "title": "联系快递员改地址", "description": "快递员的号码在短信里，打过去说改到公司" }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
+    "expect": { "allowed": ["tags"], "tags": [[41, ["早上", "电话"]], [43, ["电话"]], [44, ["电话"]]], "untouched": [42] }
+  },
+  {
+    "id": "tags-remove",
+    "note": "去掉某几项上的一个标签，别的标签留着",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "交房租和修电脑都不急了，把紧急去掉", "subfolders": [], "open_tasks": [{ "number": 51, "title": "交房租", "tags": ["紧急"] }, { "number": 52, "title": "修电脑", "tags": ["紧急", "出门"] }, { "number": 53, "title": "回客户邮件", "tags": ["紧急", "工作"] }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
+    "expect": { "allowed": ["tags"], "tags": [[51, []], [52, ["出门"]]], "untouched": [53] }
+  },
+  {
+    "id": "tags-swap-on-some",
+    "note": "只在一类事项上把一个标签换成另一个",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "运动的那几项把 #早上 换成 #晨练", "subfolders": [], "open_tasks": [{ "number": 61, "title": "跑步三公里", "tags": ["早上", "运动"] }, { "number": 62, "title": "买早饭", "tags": ["早上"] }, { "number": 63, "title": "做二十分钟拉伸", "tags": ["早上"] }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
+    "expect": { "allowed": ["tags"], "tags": [[61, ["晨练", "运动"]], [63, ["晨练"]]], "untouched": [62] }
+  },
+  {
+    "id": "tags-not-asked",
+    "note": "要求和标签无关时不动标签",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/工作", "request": "把交周报推迟到周五", "subfolders": [], "open_tasks": [{ "number": 71, "title": "交周报", "due": "2026-11-10", "tags": ["工作"] }, { "number": 72, "title": "订会议室", "tags": ["电话"] }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["due"], "due": [[71, "2026-11-13"]], "tags": [], "untouched": [72] }
+  },
+  {
+    "id": "tags-new-task",
+    "note": "新建的事项带上要求说的标签",
+    "input": { "local_time": "2026-11-09 10:00 星期一", "folder": "/生活", "request": "加一项：给保险公司打电话问理赔进度，标成电话", "subfolders": [], "open_tasks": [{ "number": 81, "title": "交房租", "tags": ["紧急"] }], "done_tasks": [], "looks": [{ "folder": "/生活" }] },
+    "expect": { "allowed": ["create"], "created": [1, 1], "new_tags": [["保险", ["电话"]]], "untouched": [81] }
   }
 ]

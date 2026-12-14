@@ -1,5 +1,38 @@
 [
   {
+    "name": "暂停的重复事项不挡着后续，不进接下来",
+    "folders": [],
+    "tasks": [
+      { "id": "背单词", "key": "a0", "due": { "date": "2026-11-10", "repeat": { "every": 1, "unit": "day", "from": "due" } }, "completions": { "count": 3, "last": "2026-11-09" }, "paused": true },
+      { "id": "阅读", "key": "a1" },
+      { "id": "浇花", "key": "a2", "due": { "date": "2026-11-20", "repeat": { "every": 1, "unit": "week", "from": "due" } }, "paused": true }
+    ],
+    "deps": [["背单词", "阅读"], ["浇花", "阅读"]],
+    "expect": {
+      "status": { "背单词": "paused", "阅读": "ready", "浇花": "paused" },
+      "unlocks": { "背单词": [], "浇花": [] },
+      "next": ["阅读"]
+    }
+  },
+  {
+    "name": "暂停的后续不算前置要赶的截止，也不算完成后可做；放弃时照样一起放弃。暂停的事项到了开始时间也不用重新算可做的事项",
+    "today": "2026-11-13",
+    "folders": [],
+    "tasks": [
+      { "id": "报名", "key": "a0" },
+      { "id": "背单词", "key": "a1", "due": { "date": "2026-11-10", "repeat": { "every": 1, "unit": "day", "from": "due" } }, "paused": true },
+      { "id": "晨跑", "key": "a2", "start": "2026-11-15", "due": { "date": "2026-11-16", "repeat": { "every": 1, "unit": "week", "from": "due" } }, "paused": true }
+    ],
+    "deps": [["报名", "背单词"]],
+    "expect": {
+      "status": { "报名": "ready", "背单词": "paused", "晨跑": "paused" },
+      "unlocks": { "报名": [] },
+      "open_after": { "报名": ["背单词"] },
+      "due_by": {},
+      "next": ["报名"]
+    }
+  },
+  {
     "name": "依赖决定状态和顺序",
     "folders": [],
     "tasks": [
@@ -33,14 +66,14 @@
     }
   },
   {
-    "name": "经过文件夹外事项的间接依赖也算先后约束",
+    "name": "经过文件夹外事项的间接依赖也算先后约束：后续照样紧跟在前置后面",
     "folders": [
       { "id": "f", "name": "前端", "key": "a0" },
       { "id": "g", "name": "后端", "key": "a1" }
     ],
     "tasks": [
       { "id": "x", "folder": "g", "key": "a0" },
-      { "id": "b", "folder": "f", "key": "a0" },
+      { "id": "b", "folder": "f", "key": "a4" },
       { "id": "a", "folder": "f", "key": "a1" },
       { "id": "p", "folder": "f", "key": "a2" },
       { "id": "y", "folder": "g", "key": "a1" },
@@ -60,18 +93,19 @@
       { "id": "g", "name": "后端", "key": "a1" }
     ],
     "tasks": [
-      { "id": "c", "folder": "f", "key": "a0" },
+      { "id": "c", "folder": "f", "key": "a4" },
       { "id": "b", "folder": "f", "key": "a1" },
       { "id": "a", "folder": "f", "key": "a2" },
+      { "id": "w", "folder": "f", "key": "a3" },
       { "id": "x1", "folder": "g", "key": "a0" },
       { "id": "x2", "folder": "g", "key": "a1" },
       { "id": "z", "folder": "g", "key": "a2" }
     ],
     "deps": [["a", "x1"], ["x1", "x2"], ["x2", "c"], ["z", "x2"]],
     "expect": {
-      "status": { "a": "ready", "b": "ready", "c": "waiting 1", "x1": "waiting 1", "x2": "waiting 2", "z": "ready" },
-      "order": { "f": ["b", "a", "c"], "g": ["x1", "z", "x2"] },
-      "next": ["b", "a", "z"]
+      "status": { "a": "ready", "b": "ready", "c": "waiting 1", "w": "ready", "x1": "waiting 1", "x2": "waiting 2", "z": "ready" },
+      "order": { "f": ["b", "a", "c", "w"], "g": ["x1", "z", "x2"] },
+      "next": ["b", "a", "w", "z"]
     }
   },
   {
@@ -92,21 +126,75 @@
     }
   },
   {
-    "name": "一个后续有多个前置时，做完其中一个不算解锁",
+    "name": "放弃的事项和完成的一样算结束：不再挡着后续，排在已完成里，关联进度照常算它一步",
+    "folders": [],
+    "tasks": [
+      { "id": "a", "key": "a0", "done_at": 100, "dropped": true },
+      { "id": "b", "key": "a1" },
+      { "id": "c", "key": "a2" },
+      { "id": "x", "key": "a3", "done_at": 200 }
+    ],
+    "deps": [["a", "b"], ["b", "c"]],
+    "expect": {
+      "status": { "a": "dropped", "b": "ready", "c": "waiting 1", "x": "done" },
+      "unlocks": { "a": [], "b": ["c"] },
+      "order": { "/": ["b", "c", "x", "a"] },
+      "next": ["b"],
+      "steps": { "a": [1, 3], "b": [2, 3], "c": [3, 3] }
+    }
+  },
+  {
+    "name": "放弃时可以连同的后续：还没结束的后续和它们的后续，不经过已经结束的",
+    "folders": [],
+    "tasks": [
+      { "id": "a", "key": "a0" },
+      { "id": "g", "key": "a1" },
+      { "id": "b", "key": "a2" },
+      { "id": "c", "key": "a3" },
+      { "id": "f", "key": "a4" },
+      { "id": "d", "key": "a5", "done_at": 1 },
+      { "id": "e", "key": "a6" }
+    ],
+    "deps": [["a", "b"], ["b", "c"], ["g", "c"], ["c", "f"], ["a", "d"], ["d", "e"]],
+    "expect": {
+      "open_after": { "a": ["b", "c", "f"], "g": ["c", "f"], "f": [], "d": ["e"] },
+      "next": ["a", "g", "e"]
+    }
+  },
+  {
+    "name": "有先后关系的挨在一起：后续紧跟在前置后面，后续的后续接在它后面，一串排完再排下一项",
     "folders": [],
     "tasks": [
       { "id": "a", "key": "a0" },
       { "id": "b", "key": "a1" },
       { "id": "c", "key": "a2" },
-      { "id": "d", "key": "a3", "done_at": 1 },
-      { "id": "e", "key": "a4" }
+      { "id": "d", "key": "a3" },
+      { "id": "e", "key": "a4" },
+      { "id": "f", "key": "a5" }
+    ],
+    "deps": [["a", "d"], ["d", "e"], ["a", "f"]],
+    "expect": {
+      "order": { "/": ["a", "d", "e", "f", "b", "c"] },
+      "next": ["a", "b", "c"]
+    }
+  },
+  {
+    "name": "一个后续有多个前置时，做完其中一个不算解锁；它跟在排得最后的那个前置后面，排在还没排的事项前面",
+    "folders": [],
+    "tasks": [
+      { "id": "a", "key": "a0" },
+      { "id": "b", "key": "a1" },
+      { "id": "w", "key": "a2" },
+      { "id": "c", "key": "a3" },
+      { "id": "d", "key": "a4", "done_at": 1 },
+      { "id": "e", "key": "a5" }
     ],
     "deps": [["a", "c"], ["b", "c"], ["d", "e"], ["a", "e"]],
     "expect": {
-      "status": { "a": "ready", "b": "ready", "c": "waiting 2", "d": "done", "e": "waiting 1" },
+      "status": { "a": "ready", "b": "ready", "w": "ready", "c": "waiting 2", "d": "done", "e": "waiting 1" },
       "unlocks": { "a": ["e"], "b": [] },
-      "order": { "/": ["a", "b", "c", "e", "d"] },
-      "next": ["a", "b"]
+      "order": { "/": ["a", "e", "b", "c", "w", "d"] },
+      "next": ["a", "b", "w"]
     }
   },
   {
@@ -233,13 +321,14 @@
     }
     },
   {
-    "name": "共享的文件夹：接下来只列交给我的和没指定负责人的，别人共享的文件夹路径以 @ 开头、排在自己的后面，里面的事项不算在根目录里",
+    "name": "共享的文件夹：接下来只列交给我的和没指定负责人的，只读文件夹里没有我的，别人共享的文件夹路径以 @ 开头、排在自己的后面，里面的事项不算在根目录里",
     "folders": [
       { "id": "work", "name": "工作", "key": "a0" },
       { "id": "proj", "name": "项目", "key": "a1" },
       { "id": "reno", "name": "装修", "key": "a0" },
       { "id": "plumb", "name": "水电", "parent": "reno", "key": "a0" },
-      { "id": "garden", "name": "花园", "key": "a0" }
+      { "id": "garden", "name": "花园", "key": "a0" },
+      { "id": "club", "name": "读书会", "key": "a1" }
     ],
     "tasks": [
       { "id": "own", "folder": "work", "key": "a0" },
@@ -248,18 +337,528 @@
       { "id": "free", "folder": "reno", "key": "a0" },
       { "id": "bobs", "folder": "reno", "key": "a1", "assignees": ["bob"] },
       { "id": "mine", "folder": "plumb", "key": "a0", "assignees": ["bob", "me"] },
-      { "id": "weed", "folder": "garden", "key": "a0" }
+      { "id": "weed", "folder": "garden", "key": "a0" },
+      { "id": "look", "folder": "club", "key": "a0" }
     ],
     "deps": [],
     "shares": [
       { "folder": "proj", "owner": "me", "members": ["bob"] },
       { "folder": "reno", "owner": "alice", "members": ["me", "bob"] },
-      { "folder": "garden", "owner": "abby", "members": ["me"] }
+      { "folder": "garden", "owner": "abby", "members": ["me"] },
+      { "folder": "club", "owner": "alice", "members": ["me", "bob"], "viewers": ["me"] }
     ],
     "expect": {
       "next": ["own", "anyone", "weed", "free", "mine"],
-      "paths": { "work": "/工作", "proj": "/项目", "reno": "@alice/装修", "plumb": "@alice/装修/水电", "garden": "@abby/花园" },
+      "paths": { "work": "/工作", "proj": "/项目", "reno": "@alice/装修", "plumb": "@alice/装修/水电", "garden": "@abby/花园", "club": "@alice/读书会" },
       "within": { "/": ["anyone", "forbob", "own"], "proj": ["anyone", "forbob"], "reno": ["bobs", "free", "mine"], "plumb": ["mine"] }
+    }
+  },
+  {
+    "name": "重复的前置完成过、这一次还没开始时不挡后续",
+    "today": "2026-11-12",
+    "time": "09:00",
+    "folders": [],
+    "tasks": [
+      { "id": "words", "key": "a0", "due": { "date": "2026-11-13", "repeat": { "every": 1, "unit": "day", "from": "due" } }, "completions": { "count": 3, "last": "2026-11-12" } },
+      { "id": "read", "key": "a1" },
+      { "id": "meeting", "key": "a2", "due": { "date": "2026-11-12", "repeat": { "every": 1, "unit": "week", "from": "due" } }, "completions": { "count": 3, "last": "2026-11-05" } },
+      { "id": "notes", "key": "a3" },
+      { "id": "fresh", "key": "a4", "due": { "date": "2026-11-19", "repeat": { "every": 1, "unit": "week", "from": "due" } } },
+      { "id": "draft", "key": "a5" },
+      { "id": "renew", "key": "a6", "start": "2026-11-10", "due": { "date": "2026-11-20", "repeat": { "every": 1, "unit": "month", "from": "due" } }, "completions": { "count": 3, "last": "2026-11-05" } },
+      { "id": "file", "key": "a7" },
+      { "id": "evening", "key": "a8", "start": "2026-11-12", "start_time": "20:00", "due": { "date": "2026-11-12", "time": "21:00", "repeat": { "every": 1, "unit": "day", "from": "due" } }, "completions": { "count": 3, "last": "2026-11-05" } },
+      { "id": "late", "key": "a9" },
+      { "id": "ended", "key": "aA", "due": { "date": "2026-11-12" }, "completions": { "count": 3, "last": "2026-11-05" } },
+      { "id": "after_ended", "key": "aB" }
+    ],
+    "deps": [["words", "read"], ["meeting", "notes"], ["fresh", "draft"], ["renew", "file"], ["evening", "late"], ["ended", "after_ended"]],
+    "expect": {
+      "status": {
+        "words": "ready", "read": "ready", "meeting": "ready", "notes": "waiting 1", "fresh": "ready", "draft": "waiting 1",
+        "renew": "ready", "file": "waiting 1", "evening": "not started", "late": "ready", "ended": "ready", "after_ended": "waiting 1"
+      },
+      "unlocks": { "words": [], "meeting": ["notes"], "fresh": ["draft"], "renew": ["file"], "evening": [], "ended": ["after_ended"] },
+      "next": ["meeting", "ended", "words", "fresh", "renew", "read", "late"],
+      "next_start": "2026-11-12 20:00"
+    }
+  },
+  {
+    "name": "重复的前置这一次开始时，要再取一次接下来",
+    "today": "2026-11-12",
+    "time": "09:00",
+    "folders": [],
+    "tasks": [
+      { "id": "words", "key": "a0", "due": { "date": "2026-11-14", "repeat": { "every": 1, "unit": "day", "from": "done" } }, "completions": { "count": 1, "last": "2026-11-12" } },
+      { "id": "read", "key": "a1" },
+      { "id": "later", "key": "a2", "start": "2026-11-15" }
+    ],
+    "deps": [["words", "read"]],
+    "expect": {
+      "status": { "words": "ready", "read": "ready", "later": "not started" },
+      "next": ["words", "read"],
+      "next_start": "2026-11-14"
+    }
+  },
+  {
+    "name": "补做逾期的重复事项后截止还在今天，今天这次已经开始，后续仍要等，不算解锁；顺延后还没开始的、最后一次的照常解锁",
+    "today": "2026-11-22",
+    "time": "09:00",
+    "folders": [],
+    "tasks": [
+      { "id": "背单词", "key": "a0", "due": { "date": "2026-11-21", "repeat": { "every": 1, "unit": "day", "from": "due" } } },
+      { "id": "做阅读", "key": "a1" },
+      { "id": "写日记", "key": "a2", "due": { "date": "2026-11-22", "repeat": { "every": 1, "unit": "day", "from": "due" } } },
+      { "id": "复盘", "key": "a3" },
+      { "id": "晚课", "key": "a4", "start": "2026-11-21", "start_time": "20:00", "due": { "date": "2026-11-21", "time": "21:00", "repeat": { "every": 1, "unit": "day", "from": "due" } } },
+      { "id": "笔记", "key": "a5" },
+      { "id": "练字", "key": "a6", "due": { "date": "2026-11-21", "repeat": { "every": 1, "unit": "day", "from": "due", "until": "2026-11-21" } } },
+      { "id": "交作业", "key": "a7" }
+    ],
+    "deps": [["背单词", "做阅读"], ["写日记", "复盘"], ["晚课", "笔记"], ["练字", "交作业"]],
+    "expect": {
+      "unlocks": { "背单词": [], "写日记": ["复盘"], "晚课": ["笔记"], "练字": ["交作业"] },
+      "next": ["晚课", "背单词", "练字", "写日记"]
+    }
+  },
+  {
+    "name": "日程：重复事项以后的每一次也在那天，从完成那天算的按截止那天完成来推，推到重复到的那天为止；有时间的排在前面，同一时间的按文件夹和手动顺序；截止在今天以前的另列为逾期",
+    "today": "2026-11-19",
+    "time": "08:00",
+    "folders": [],
+    "tasks": [
+      { "id": "卷子", "key": "a0", "due": { "date": "2026-11-18", "repeat": { "every": 1, "unit": "day", "from": "due", "until": "2026-11-21" } } },
+      { "id": "滤芯", "key": "a1", "due": { "date": "2026-11-24", "time": "09:00", "repeat": { "every": 10, "unit": "day", "from": "done" } } },
+      { "id": "报告", "key": "a2", "due": { "date": "2026-11-19" }, "done_at": 1 },
+      { "id": "例会", "key": "a3", "due": { "date": "2026-11-19", "time": "10:00", "repeat": { "every": 1, "unit": "week", "from": "due" } } },
+      { "id": "月报", "key": "a4", "due": { "date": "2026-11-25" } },
+      { "id": "无期", "key": "a5" },
+      { "id": "早会", "key": "a6", "due": { "date": "2026-11-19", "time": "08:30" } },
+      { "id": "晚会", "key": "a7", "due": { "date": "2026-11-17", "time": "20:00" } },
+      { "id": "交费", "key": "a8", "due": { "date": "2026-11-25" } }
+    ],
+    "deps": [],
+    "expect": {
+      "next": ["晚会", "卷子", "早会", "例会", "滤芯", "月报", "交费", "无期"],
+      "digest": ["晚会", "卷子", "早会", "例会"],
+      "agenda": {
+        "days": 7,
+        "overdue": ["晚会", "卷子"],
+        "due": {
+          "2026-11-19": ["早会", "例会", "卷子+"],
+          "2026-11-20": ["卷子+"],
+          "2026-11-21": ["卷子+"],
+          "2026-11-24": ["滤芯"],
+          "2026-11-25": ["月报", "交费"]
+        },
+        "done": { "2026-11-19": ["报告"] }
+      }
+    }
+  },
+  {
+    "name": "接下来只列我的事项，日程也列共享的文件夹里交给别人的",
+    "today": "2026-11-19",
+    "folders": [{ "id": "home", "name": "家", "key": "a0" }],
+    "tasks": [
+      { "id": "倒垃圾", "folder": "home", "key": "a0", "due": { "date": "2026-11-20" }, "assignees": ["bob"] },
+      { "id": "买菜", "folder": "home", "key": "a1", "due": { "date": "2026-11-20" } }
+    ],
+    "deps": [],
+    "shares": [{ "folder": "home", "owner": "me", "members": ["bob"] }],
+    "expect": {
+      "next": ["买菜"],
+      "agenda": { "days": 3, "overdue": [], "due": { "2026-11-20": ["倒垃圾*", "买菜"] } }
+    }
+  },
+  {
+    "name": "日程从过去的一天起：那以后没完成的列在截止那天，不再另列为逾期；done 时每天另列截止在那天、已经完成或放弃的，和重复事项那一次的完成记录，结束重复事项的那条记录不另列；有时间的排在前面",
+    "today": "2026-11-19",
+    "time": "08:00",
+    "folders": [],
+    "tasks": [
+      { "id": "交表", "key": "a0", "due": { "date": "2026-11-16" }, "done_at": 1 },
+      { "id": "旧稿", "key": "a1", "due": { "date": "2026-11-17", "time": "20:00" }, "done_at": 1, "dropped": true },
+      { "id": "跑步", "key": "a2", "due": { "date": "2026-11-19", "repeat": { "every": 1, "unit": "day", "from": "due" } }, "completions": { "count": 3, "last": "2026-11-18" } },
+      { "id": "读书", "key": "a3", "due": { "date": "2026-11-18", "repeat": { "every": 1, "unit": "week", "from": "due" } }, "done_at": 1, "completions": { "count": 2, "last": "2026-11-18" } },
+      { "id": "补卡", "key": "a4", "due": { "date": "2026-11-17" } },
+      { "id": "早交", "key": "a5", "due": { "date": "2026-11-10" } },
+      { "id": "周会", "key": "a6", "due": { "date": "2026-11-20", "time": "10:00" } }
+    ],
+    "completions": [
+      { "task": "跑步", "due": "2026-11-16", "done": "2026-11-16" },
+      { "task": "跑步", "due": "2026-11-17", "done": "2026-11-17" },
+      { "task": "跑步", "due": "2026-11-18", "done": "2026-11-18" },
+      { "task": "读书", "due": "2026-11-11", "done": "2026-11-11" },
+      { "task": "读书", "due": "2026-11-18", "done": "2026-11-18" }
+    ],
+    "deps": [],
+    "expect": {
+      "next": ["早交", "补卡", "跑步", "周会"],
+      "agenda": {
+        "from": "2026-11-16",
+        "days": 7,
+        "overdue": ["早交"],
+        "due": {
+          "2026-11-17": ["补卡"],
+          "2026-11-19": ["跑步"],
+          "2026-11-20": ["周会", "跑步+"],
+          "2026-11-21": ["跑步+"],
+          "2026-11-22": ["跑步+"]
+        },
+        "done": {
+          "2026-11-16": ["交表", "跑步✓"],
+          "2026-11-17": ["旧稿", "跑步✓"],
+          "2026-11-18": ["读书", "跑步✓"]
+        }
+      }
+    }
+  },
+  {
+    "name": "后续的截止：没设截止的前置按后续里最早的截止排，晚于后续截止的也按后续的排；只看没结束的后续，经过已结束的不算；只有日期的算当天最晚",
+    "folders": [],
+    "tasks": [
+      { "id": "outline", "key": "a0" },
+      { "id": "draft", "key": "a1" },
+      { "id": "report", "key": "a2", "due": { "date": "2026-11-20", "time": "18:00" } },
+      { "id": "late", "key": "a3", "due": { "date": "2026-11-30" } },
+      { "id": "early", "key": "a4", "due": { "date": "2026-11-15" } },
+      { "id": "ahead", "key": "a5", "due": { "date": "2026-11-14" } },
+      { "id": "behind", "key": "a6", "due": { "date": "2026-11-25" } },
+      { "id": "past", "key": "a7" },
+      { "id": "finished", "key": "a8", "done_at": 1, "due": { "date": "2026-11-13" } },
+      { "id": "after_finished", "key": "a9", "due": { "date": "2026-11-16" } },
+      { "id": "prep", "key": "aA" },
+      { "id": "day", "key": "aB", "due": { "date": "2026-11-20" } },
+      { "id": "morning", "key": "aC", "due": { "date": "2026-11-20", "time": "09:00" } },
+      { "id": "alone", "key": "aD" }
+    ],
+    "deps": [["outline", "draft"], ["draft", "report"], ["late", "early"], ["ahead", "behind"], ["past", "finished"], ["finished", "after_finished"], ["prep", "day"], ["prep", "morning"]],
+    "expect": {
+      "due_by": { "outline": "report", "draft": "report", "late": "early", "prep": "morning" },
+      "next": ["ahead", "late", "after_finished", "prep", "outline", "past", "alone"]
+    }
+  },
+  {
+    "name": "后续的截止：只沿还挡着后续的事项算，重复的前置这一次做完、下一次还没开始时不算；同时截止的取 ID 在前的",
+    "today": "2026-11-12",
+    "time": "09:00",
+    "folders": [],
+    "tasks": [
+      { "id": "setup", "key": "a0" },
+      { "id": "weekly", "key": "a1", "due": { "date": "2026-11-19", "repeat": { "every": 1, "unit": "week", "from": "due" } }, "completions": { "count": 3, "last": "2026-11-12" } },
+      { "id": "ship", "key": "a2", "due": { "date": "2026-11-14" } },
+      { "id": "pick", "key": "a3" },
+      { "id": "tie_a", "key": "a4", "due": { "date": "2026-11-16" } },
+      { "id": "tie_b", "key": "a5", "due": { "date": "2026-11-16" } }
+    ],
+    "deps": [["setup", "weekly"], ["weekly", "ship"], ["pick", "tie_b"], ["pick", "tie_a"]],
+    "expect": {
+      "due_by": { "setup": "weekly", "pick": "tie_a" },
+      "next": ["ship", "pick", "setup"],
+      "next_start": "2026-11-19"
+    }
+  },
+  {
+    "name": "后续的截止：重复事项这一次开始、又挡着后续时，前面的事项要赶的截止会变，到时要再取一次接下来（交给别人的事项也算）",
+    "today": "2026-11-26",
+    "time": "09:59",
+    "folders": [{ "id": "proj", "name": "项目", "key": "a0" }],
+    "tasks": [
+      { "id": "prepare", "folder": "proj", "key": "a0" },
+      { "id": "weekly", "folder": "proj", "key": "a1", "assignees": ["bob"], "start": "2026-11-26", "start_time": "10:00", "due": { "date": "2026-12-03", "time": "18:00", "repeat": { "every": 1, "unit": "week", "from": "due" } }, "completions": { "count": 1, "last": "2026-11-20" } },
+      { "id": "urgent", "folder": "proj", "key": "a2", "assignees": ["bob"], "due": { "date": "2026-11-26", "time": "11:00" } }
+    ],
+    "deps": [["prepare", "weekly"], ["weekly", "urgent"]],
+    "shares": [{ "folder": "proj", "owner": "me", "members": ["bob"] }],
+    "expect": {
+      "due_by": { "prepare": "weekly" },
+      "next": ["prepare"],
+      "next_start": "2026-11-26 10:00"
+    }
+  },
+  {
+    "name": "后续的截止：重复事项这一次开始以后又挡着后续，前面的事项按后续里更早的截止算",
+    "today": "2026-11-26",
+    "time": "10:00",
+    "folders": [{ "id": "proj", "name": "项目", "key": "a0" }],
+    "tasks": [
+      { "id": "prepare", "folder": "proj", "key": "a0" },
+      { "id": "weekly", "folder": "proj", "key": "a1", "assignees": ["bob"], "start": "2026-11-26", "start_time": "10:00", "due": { "date": "2026-12-03", "time": "18:00", "repeat": { "every": 1, "unit": "week", "from": "due" } }, "completions": { "count": 1, "last": "2026-11-20" } },
+      { "id": "urgent", "folder": "proj", "key": "a2", "assignees": ["bob"], "due": { "date": "2026-11-26", "time": "11:00" } }
+    ],
+    "deps": [["prepare", "weekly"], ["weekly", "urgent"]],
+    "shares": [{ "folder": "proj", "owner": "me", "members": ["bob"] }],
+    "expect": {
+      "due_by": { "prepare": "urgent", "weekly": "urgent" },
+      "next": ["prepare"]
+    }
+  },
+  {
+    "name": "日历：共享的文件夹里交给别人的和只读文件夹里的也在日程里（* 是不是我的），共享面板里关掉的文件夹只剩我的；接下来仍只列我的；日程里的事项开始时要再取一次",
+    "today": "2026-11-19",
+    "time": "08:00",
+    "folders": [
+      { "id": "proj", "name": "项目", "key": "a0" },
+      { "id": "reno", "name": "装修", "key": "a0" },
+      { "id": "garden", "name": "花园", "key": "a0" },
+      { "id": "club", "name": "读书会", "key": "a1" }
+    ],
+    "tasks": [
+      { "id": "own", "key": "a0", "due": { "date": "2026-11-19" } },
+      { "id": "forbob", "folder": "proj", "key": "a0", "assignees": ["bob"], "due": { "date": "2026-11-20" } },
+      { "id": "donebob", "folder": "proj", "key": "a1", "assignees": ["bob"], "due": { "date": "2026-11-20" }, "done_at": 1 },
+      { "id": "free", "folder": "reno", "key": "a0", "due": { "date": "2026-11-21" } },
+      { "id": "bobs", "folder": "reno", "key": "a1", "assignees": ["bob"], "start": "2026-11-20", "start_time": "09:00", "due": { "date": "2026-11-21" } },
+      { "id": "late", "folder": "reno", "key": "a2", "assignees": ["bob"], "due": { "date": "2026-11-17" } },
+      { "id": "weed", "folder": "garden", "key": "a0", "due": { "date": "2026-11-22" } },
+      { "id": "abbys", "folder": "garden", "key": "a1", "assignees": ["abby"], "start": "2026-11-19", "start_time": "12:00", "due": { "date": "2026-11-22" } },
+      { "id": "look", "folder": "club", "key": "a0", "due": { "date": "2026-11-23" } }
+    ],
+    "deps": [],
+    "shares": [
+      { "folder": "proj", "owner": "me", "members": ["bob"] },
+      { "folder": "reno", "owner": "alice", "members": ["me", "bob"] },
+      { "folder": "garden", "owner": "abby", "members": ["me"] },
+      { "folder": "club", "owner": "alice", "members": ["me", "bob"], "viewers": ["me"] }
+    ],
+    "calendar_only_mine": ["garden"],
+    "expect": {
+      "next": ["own", "free", "weed"],
+      "digest": ["own"],
+      "next_start": "2026-11-20 09:00",
+      "agenda": {
+        "days": 7,
+        "overdue": ["late*"],
+        "due": {
+          "2026-11-19": ["own"],
+          "2026-11-20": ["forbob*"],
+          "2026-11-21": ["free", "bobs*"],
+          "2026-11-22": ["weed"],
+          "2026-11-23": ["look*"]
+        },
+        "done": { "2026-11-20": ["donebob*"] }
+      }
+    }
+  },
+  {
+    "name": "提醒：按截止、开始和指定时间算，同一时刻只算一次，说的是先列的那种；内容是到了什么时候（按提醒那天说）、文件夹和重复事项的完成次数；只提醒我的、没结束的事项",
+    "folders": [
+      { "id": "work", "name": "工作", "key": "a0" },
+      { "id": "weekly", "name": "周报", "parent": "work", "key": "a0" },
+      { "id": "reno", "name": "装修", "key": "a0" },
+      { "id": "plumb", "name": "水电", "parent": "reno", "key": "a0" },
+      { "id": "club", "name": "读书会", "key": "a1" }
+    ],
+    "tasks": [
+      {
+        "id": "report",
+        "folder": "weekly",
+        "key": "a0",
+        "start": "2026-11-14",
+        "start_time": "17:30",
+        "start_reminders": [{ "days": 1, "time": "09:00" }, { "before": 0 }],
+        "due": { "date": "2026-11-14", "time": "18:00", "reminders": [{ "days": 2, "time": "18:00" }, { "before": 1440 }, { "before": 30 }, { "before": 0 }] }
+      },
+      {
+        "id": "pay",
+        "key": "a0",
+        "due": { "date": "2026-11-16", "reminders": [{ "days": 4, "time": "20:00" }, { "days": 0, "time": "09:00" }] },
+        "remind_at": [{ "date": "2026-11-15", "time": "10:00" }, { "date": "2026-11-17", "time": "10:00" }]
+      },
+      { "id": "ping", "key": "a1", "remind_at": [{ "date": "2026-11-13", "time": "08:00" }] },
+      { "id": "call", "folder": "work", "key": "a0", "remind_at": [{ "date": "2026-11-20", "time": "15:00" }] },
+      {
+        "id": "run",
+        "key": "a2",
+        "due": { "date": "2026-11-19", "time": "07:00", "reminders": [{ "before": 10 }], "repeat": { "every": 1, "unit": "day", "from": "due" } },
+        "completions": { "count": 3, "last": "2026-11-18" }
+      },
+      { "id": "trip", "key": "a3", "start": "2026-11-21", "start_reminders": [{ "days": 1, "time": "20:00" }, { "days": 0, "time": "08:00" }] },
+      { "id": "fix", "folder": "plumb", "key": "a0", "due": { "date": "2027-01-05", "reminders": [{ "days": 7, "time": "09:00" }] } },
+      { "id": "forbob", "folder": "plumb", "key": "a1", "assignees": ["bob"], "due": { "date": "2026-11-13", "reminders": [{ "days": 0, "time": "09:00" }] } },
+      { "id": "read", "folder": "club", "key": "a0", "due": { "date": "2026-11-13", "reminders": [{ "days": 0, "time": "09:00" }] } },
+      { "id": "done", "key": "a4", "done_at": 1, "due": { "date": "2026-11-13", "reminders": [{ "days": 0, "time": "09:00" }] } }
+    ],
+    "deps": [],
+    "shares": [
+      { "folder": "reno", "owner": "alice", "members": ["me", "bob"] },
+      { "folder": "club", "owner": "alice", "members": ["me"], "viewers": ["me"] }
+    ],
+    "expect": {
+      "next": ["pay", "run", "fix", "ping", "call"],
+      "next_start": "2026-11-14 17:30",
+      "reminders": [
+        ["report", "2026-11-12 18:00", "周六 18:00 截止 · 工作 / 周报"],
+        ["pay", "2026-11-12 20:00", "11月16日截止"],
+        ["ping", "2026-11-13 08:00", ""],
+        ["report", "2026-11-13 09:00", "明天 17:30 开始 · 工作 / 周报"],
+        ["report", "2026-11-13 18:00", "明天 18:00 截止 · 工作 / 周报"],
+        ["report", "2026-11-14 17:30", "今天 18:00 截止 · 工作 / 周报"],
+        ["report", "2026-11-14 18:00", "今天 18:00 截止 · 工作 / 周报"],
+        ["pay", "2026-11-15 10:00", "明天截止"],
+        ["pay", "2026-11-16 09:00", "今天截止"],
+        ["pay", "2026-11-17 10:00", "昨天截止"],
+        ["run", "2026-11-19 06:50", "今天 07:00 截止 · 已完成 3 次"],
+        ["call", "2026-11-20 15:00", "工作"],
+        ["trip", "2026-11-20 20:00", "明天开始"],
+        ["trip", "2026-11-21 08:00", "今天开始"],
+        ["fix", "2026-12-29 09:00", "2027年1月5日截止 · alice 的装修 / 水电"]
+      ]
+    }
+  },
+  {
+    "name": "只改这一次的重复事项，日程往后按每次完成后的样子排",
+    "today": "2027-02-01",
+    "folders": [],
+    "tasks": [{ "id": "交房租", "key": "a0", "due": { "date": "2027-02-01", "repeat": { "every": 1, "unit": "month", "from": "due", "moved_from": "2027-01-30" } } }],
+    "deps": [],
+    "expect": {
+      "next": ["交房租"],
+      "agenda": { "days": 89, "overdue": [], "due": { "2027-02-01": ["交房租"], "2027-02-28": ["交房租+"], "2027-03-31": ["交房租+"], "2027-04-30": ["交房租+"] } }
+    }
+  },
+  {
+    "name": "不在接下来中显示的文件夹：它和子文件夹里的不列，筛选时选了它或它里面的文件夹照样列",
+    "folders": [
+      { "id": "work", "name": "工作", "key": "a0" },
+      { "id": "memo", "name": "备忘", "key": "a1" },
+      { "id": "ideas", "name": "想法", "parent": "memo", "key": "a0" },
+      { "id": "kept", "name": "模板", "parent": "work", "key": "a0" }
+    ],
+    "tasks": [
+      { "id": "loose", "key": "a0" },
+      { "id": "report", "folder": "work", "key": "a0" },
+      { "id": "note", "folder": "memo", "key": "a0" },
+      { "id": "idea", "folder": "ideas", "key": "a0" },
+      { "id": "form", "folder": "kept", "key": "a0" }
+    ],
+    "deps": [],
+    "hidden_from_next": ["memo", "kept"],
+    "expect": {
+      "next": ["loose", "report", "form", "note", "idea"],
+      "in_next": { "/": ["loose", "report"], "work": ["report"], "memo": ["note", "idea"], "ideas": ["idea"], "kept": ["form"] }
+    }
+  },
+  {
+    "name": "交给设备的提醒：重复事项指定时间的提醒不能直接完成，也不说是哪一次，同一时刻有按截止算的也一样；别的说是哪一次；等的前置数按提醒时刻算，已经过了的按现在，重复的前置到那时开始了新的一次也算。每日汇总从昨天到 6 天后，没有要做的那天没有",
+    "time": "23:59",
+    "folders": [],
+    "tasks": [
+      { "id": "words", "key": "a0", "due": { "date": "2026-11-13", "repeat": { "every": 1, "unit": "day", "from": "due" } }, "completions": { "count": 1, "last": "2026-11-12" } },
+      { "id": "read", "key": "a1", "due": { "date": "2026-11-13", "time": "00:00", "reminders": [{ "before": 0 }] }, "remind_at": [{ "date": "2026-11-12", "time": "08:00" }] },
+      {
+        "id": "water",
+        "key": "a2",
+        "due": { "date": "2026-11-14", "time": "08:00", "reminders": [{ "before": 60 }, { "before": 0 }], "repeat": { "every": 1, "unit": "day", "from": "due" } },
+        "remind_at": [{ "date": "2026-11-14", "time": "08:00" }, { "date": "2026-11-15", "time": "12:00" }],
+        "completions": { "count": 2, "last": "2026-11-13" }
+      }
+    ],
+    "deps": [["words", "read"]],
+    "expect": {
+      "next": ["read", "words", "water"],
+      "next_start": "2026-11-13",
+      "reminders": [
+        ["read", "2026-11-12 08:00", "明天 00:00 截止"],
+        ["read", "2026-11-13 00:00", "今天 00:00 截止"],
+        ["water", "2026-11-14 07:00", "今天 08:00 截止 · 已完成 2 次"],
+        ["water", "2026-11-14 08:00", "今天 08:00 截止 · 已完成 2 次"],
+        ["water", "2026-11-15 12:00", "昨天 08:00 截止 · 已完成 2 次"]
+      ],
+      "device": [
+        ["read", "2026-11-12 08:00", true, null, 0],
+        ["read", "2026-11-13 00:00", true, null, 1],
+        ["water", "2026-11-14 07:00", true, "2026-11-14 #2", 0],
+        ["water", "2026-11-14 08:00", false, null, 0],
+        ["water", "2026-11-15 12:00", false, null, 0]
+      ],
+      "digests": [
+        ["2026-11-13 21:00", ["read", "words"]],
+        ["2026-11-14 21:00", ["read", "words", "water"]],
+        ["2026-11-15 21:00", ["read", "words", "water"]],
+        ["2026-11-16 21:00", ["read", "words", "water"]],
+        ["2026-11-17 21:00", ["read", "words", "water"]],
+        ["2026-11-18 21:00", ["read", "words", "water"]]
+      ]
+    }
+  },
+  {
+    "name": "别处处理过的提醒：知道了的不交给设备，推迟了的带着推迟到的时刻；记的是另一个时刻的（之后改过时间）不算，同一事项的下一个提醒到点了的也不算",
+    "today": "2026-11-14",
+    "time": "09:10",
+    "folders": [],
+    "tasks": [
+      { "id": "read", "key": "a0", "due": { "date": "2026-11-14", "time": "08:00", "reminders": [{ "before": 60 }, { "before": 0 }] } },
+      { "id": "call", "key": "a1", "due": { "date": "2026-11-14", "time": "09:00", "reminders": [{ "before": 0 }] } },
+      { "id": "pay", "key": "a2", "due": { "date": "2026-11-14", "time": "10:00", "reminders": [{ "before": 0 }] } },
+      { "id": "walk", "key": "a3", "due": { "date": "2026-11-14", "time": "09:05", "reminders": [{ "before": 15 }, { "before": 0 }] } }
+    ],
+    "deps": [],
+    "handles": [
+      { "task": "read", "at": "2026-11-14 07:00" },
+      { "task": "call", "at": "2026-11-14 09:00", "until": "2026-11-14 09:30" },
+      { "task": "pay", "at": "2026-11-14 09:00", "until": "2026-11-14 09:15" },
+      { "task": "walk", "at": "2026-11-14 08:50", "until": "2026-11-14 09:40" }
+    ],
+    "expect": {
+      "next": ["read", "call", "walk", "pay"],
+      "reminders": [
+        ["read", "2026-11-14 07:00", "今天 08:00 截止"],
+        ["read", "2026-11-14 08:00", "今天 08:00 截止"],
+        ["walk", "2026-11-14 08:50", "今天 09:05 截止"],
+        ["call", "2026-11-14 09:00", "今天 09:00 截止"],
+        ["walk", "2026-11-14 09:05", "今天 09:05 截止"],
+        ["pay", "2026-11-14 10:00", "今天 10:00 截止"]
+      ],
+      "device": [
+        ["read", "2026-11-14 08:00", true, null, 0],
+        ["walk", "2026-11-14 08:50", true, null, 0],
+        ["call", "2026-11-14 09:00", true, null, 0],
+        ["walk", "2026-11-14 09:05", true, null, 0],
+        ["pay", "2026-11-14 10:00", true, null, 0]
+      ],
+      "snoozed": [["call", "2026-11-14 09:00", "2026-11-14 09:30"]]
+    }
+  },
+  {
+    "name": "按截止排序：同一层按要赶的截止（自己的，或后续更早的），只有日期的算当天最晚，没有截止的在后面按手动顺序；一串不拆开",
+    "folders": [{ "id": "w", "name": "工作", "key": "a0", "sort": "due" }],
+    "tasks": [
+      { "id": "a", "folder": "w", "key": "a0" },
+      { "id": "b", "folder": "w", "key": "a1", "due": { "date": "2026-11-20" } },
+      { "id": "c", "folder": "w", "key": "a2", "due": { "date": "2026-11-15", "time": "18:00" } },
+      { "id": "d", "folder": "w", "key": "a3", "due": { "date": "2026-11-10" } },
+      { "id": "e", "folder": "w", "key": "a4" },
+      { "id": "f", "folder": "w", "key": "a5", "due": { "date": "2026-11-15" } },
+      { "id": "g", "folder": "w", "key": "a6" },
+      { "id": "h", "folder": "w", "key": "a7", "due": { "date": "2026-11-12" } },
+      { "id": "i", "folder": "w", "key": "a8" }
+    ],
+    "deps": [["a", "d"], ["a", "h"], ["c", "e"]],
+    "expect": {
+      "order": { "w": ["a", "d", "h", "c", "e", "f", "b", "g", "i"] },
+      "next": ["a", "c", "f", "b", "g", "i"]
+    }
+  },
+  {
+    "name": "按开始排序（只有日期的算当天最早）、根目录按设置里的创建时间排序（新的在前）",
+    "root_sort": "created",
+    "folders": [{ "id": "v", "name": "旅行", "key": "a0", "sort": "start" }],
+    "tasks": [
+      { "id": "p", "key": "a0", "created": 100 },
+      { "id": "q", "key": "a1", "created": 300 },
+      { "id": "r", "key": "a2", "created": 200 },
+      { "id": "s", "key": "a3", "created": 400 },
+      { "id": "m", "folder": "v", "key": "a0", "start": "2026-11-20" },
+      { "id": "n", "folder": "v", "key": "a1", "start": "2026-11-18", "start_time": "09:00" },
+      { "id": "o", "folder": "v", "key": "a2" },
+      { "id": "k", "folder": "v", "key": "a3", "start": "2026-11-18" }
+    ],
+    "deps": [["p", "s"]],
+    "expect": {
+      "order": { "/": ["q", "r", "p", "s"], "v": ["k", "n", "m", "o"] },
+      "next": ["p", "q", "r", "o"],
+      "next_start": "2026-11-18"
     }
   }
 ]

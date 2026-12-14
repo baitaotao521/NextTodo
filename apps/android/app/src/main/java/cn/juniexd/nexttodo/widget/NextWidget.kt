@@ -5,9 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -22,7 +22,7 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
@@ -32,11 +32,11 @@ import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
-import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.ColumnScope
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
@@ -50,102 +50,139 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.TextDecoration
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import cn.juniexd.nexttodo.AppActivity
 import cn.juniexd.nexttodo.Changes
-import cn.juniexd.nexttodo.MainActivity
-import cn.juniexd.nexttodo.Palette
+import cn.juniexd.nexttodo.Language
+import cn.juniexd.nexttodo.Occurrence
+import cn.juniexd.nexttodo.QuickAddActivity
 import cn.juniexd.nexttodo.Server
 import cn.juniexd.nexttodo.R
 import cn.juniexd.nexttodo.forUser
+import cn.juniexd.nexttodo.upperFirst
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
-/** The palette's colours, light and dark. */
-private object Colors {
-    private fun of(color: Palette.() -> Color) = ColorProvider(day = Palette.light.color(), night = Palette.dark.color())
-
-    val background = of { surface }
-    val text = of { onSurface }
-    val secondary = of { onSurfaceVariant }
-    val primary = of { primary }
-    val overdue = of { error }
-    val today = of { warn }
-    val onPrimary = of { onPrimary }
-    val done = of { outline }
-    val divider = of { divider }
+/** A widget's background, with `content` over it. An image, which rounds it before Android 12 too, where
+ * Glance's corners do nothing; from 12 on, they also clip what is drawn over it. The image's alpha makes
+ * it translucent: a tint takes that of the image, whatever its own. */
+@Composable
+internal fun Card(content: @Composable ColumnScope.() -> Unit) {
+    val colors = LocalColors.current
+    Box(GlanceModifier.fillMaxSize().cornerRadius(R.dimen.widget_radius)) {
+        Image(
+            ImageProvider(R.drawable.widget_card),
+            null,
+            alpha = colors.opacity,
+            modifier = GlanceModifier.fillMaxSize(),
+            contentScale = ContentScale.FillBounds,
+            colorFilter = ColorFilter.tint(colors.background),
+        )
+        Column(GlanceModifier.fillMaxSize(), content = content)
+    }
 }
 
 private val TaskKey = ActionParameters.Key<String>("task")
 private val TitleKey = ActionParameters.Key<String>("title")
 
-/** Opens the app at `nexttodo://…`, which the web app reads (`apps/web/src/android.ts`). */
-private fun open(context: Context, url: String) =
-    actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), context, MainActivity::class.java))
+/** The time the widget shows, as JSON, should the task repeat. */
+private val OccurrenceKey = ActionParameters.Key<String>("occurrence")
 
-/** The home-screen widget: what can be done now. See docs/android.md#小组件. */
+/** Opens the app at `nexttodo://…`, which the web app reads (`apps/web/src/mobile.ts`). */
+internal fun open(context: Context, url: String) =
+    actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), context, AppActivity::class.java))
+
+/** The home-screen widget: what can be done now. See docs/android/widgets.md#小组件. */
 class NextWidget : GlanceAppWidget() {
     /** Laid out for the size it is, to fit more tasks in a low one. */
     override val sizeMode = SizeMode.Exact
 
+    override val previewSizeMode = previewAt(300.dp, 170.dp)
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val changes = Widget.changes(context)
+        val widget = GlanceAppWidgetManager(context).getAppWidgetId(id)
+        val changes = Widget.changes(context, widget)
         // Glance keeps a session going for a while after an update or a tap, and updates during it
         // only recompose: what to show is read here, again on every change.
+        val first = Widget.firstShown { Widget.shown(context, widget) }
         provideContent {
-            val shown by changes.collectAsState(Widget.shown(context))
-            Content(context, shown, LocalDateTime.now())
+            val shown by changes.collectAsState(first)
+            CompositionLocalProvider(LocalColors provides Colors(shown.look, shown.palettes)) { Content(shown.speaking, shown) }
         }
+    }
+
+    override suspend fun providePreview(context: Context, widgetCategory: Int) = provideContent {
+        val shown = Sample.shown(context)
+        CompositionLocalProvider(LocalColors provides Colors(shown.look, shown.palettes)) { Content(shown.speaking, shown) }
     }
 }
 
 /** Lower than this, a task takes a line, its folder left out: on most home screens, under three rows,
- * which the 4×2 the widget starts as is. */
-private val COMPACT_BELOW = 260.dp
+ * which the 4×2 the widget starts as is. So does it at any height with tasks in their folders' colours. */
+internal val COMPACT_BELOW = 260.dp
+
+/** Narrower than this, two cells on most phones, the title has the line to itself: what is to its
+ * right would leave it a character or two. */
+internal val NARROW_BELOW = 220.dp
+
+/** Narrower than this, a cell on most phones and two on some, a row is the title alone, which opens the
+ * task: a deadline would leave the title nothing; nor does a header fit. */
+internal val TINY_BELOW = 130.dp
+
+/** Narrower than this, a cell, a title leaves two or three characters: too few to tell which task a
+ * circle would complete. Not `TINY_BELOW`: Android has two cells about 130dp across, some home screens
+ * less (#44). */
+private val NO_CIRCLE_BELOW = 100.dp
 
 /** How far the content keeps from the widget's sides, and from its top. Inside what is tapped there:
  * the widget leaves no gap, which HyperOS's launcher would give to whichever action it picks
- * (docs/android.md#小组件). */
-private val EDGE = 14.dp
-private val TOP = 10.dp
+ * (docs/android/widgets.md#小组件). */
+internal val EDGE = 14.dp
+internal val TOP = 10.dp
 
-/** Below the header, and how tall it is with that and `TOP`. */
-private val UNDER_HEADER = 4.dp
-private val HEADER = TOP + 32.dp + UNDER_HEADER
+/** Below the header. */
+internal val UNDER_HEADER = 4.dp
 
 @Composable
-private fun Content(context: Context, shown: Shown, now: LocalDateTime) {
-    val compact = LocalSize.current.height < COMPACT_BELOW
-    Column(GlanceModifier.fillMaxSize().background(Colors.background).cornerRadius(20.dp)) {
-        Row(GlanceModifier.fillMaxWidth().height(HEADER), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                GlanceModifier.defaultWeight().fillMaxHeight().padding(start = EDGE, top = TOP, bottom = UNDER_HEADER).clickable(open(context, "nexttodo://home")),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text("接下来", style = TextStyle(color = Colors.text, fontSize = 17.sp * shown.scale, fontWeight = FontWeight.Bold))
-            }
-            Icon(R.drawable.ic_widget_refresh, "刷新", actionRunCallback<RefreshAction>(), 4.dp)
-            Icon(R.drawable.ic_add, "添加事项", open(context, "nexttodo://add"), EDGE)
-        }
+private fun Content(context: Context, shown: Shown) {
+    val now = shown.now
+    val look = shown.look
+    val tiny = LocalSize.current.width < TINY_BELOW
+    val compact = tiny || look.oneLine(LocalSize.current.height < COMPACT_BELOW || LocalColors.current.byFolder(shown.items.map { it.folder }))
+    val narrow = LocalSize.current.width < NARROW_BELOW
+    val circle = LocalSize.current.width >= NO_CIRCLE_BELOW
+    Card {
+        Header(context, look, shown.title ?: context.getString(R.string.next_widget_name), open(context, "nexttodo://home"), actionRunCallback<RefreshAction>(), actionStartActivity(Intent(context, QuickAddActivity::class.java)))
         when {
-            !shown.signedIn -> Note("打开 NextTodo 登录", open(context, "nexttodo://home"))
-            shown.items.isEmpty() && shown.more == 0 -> Note("暂无可做的事项", open(context, "nexttodo://home"))
+            !shown.signedIn -> Note(context.getString(R.string.open_to_sign_in), open(context, "nexttodo://home"))
+            shown.items.isEmpty() && shown.more == 0 -> Note(
+                context.getString(
+                    when (shown.within) {
+                        null -> R.string.nothing_ready
+                        0 -> R.string.nothing_due_today
+                        else -> R.string.nothing_due_in_week
+                    },
+                ),
+                open(context, "nexttodo://home"),
+            )
             // Under the list, all the rest of the widget, so that a tap below the last task opens the app:
             // beside the list rather than around it, whose actions it would take.
             else -> Box(GlanceModifier.defaultWeight().fillMaxWidth()) {
                 Box(GlanceModifier.fillMaxSize().clickable(open(context, "nexttodo://home"))) {}
                 LazyColumn(GlanceModifier.fillMaxWidth()) {
-                    itemsIndexed(shown.items) { i, item -> TaskItem(context, item, i == 0, item.id in shown.ticked, now, compact, shown.scale) }
-                    if (shown.more > 0) item { More(context, shown.more, shown.items.isEmpty(), shown.scale) }
+                    itemsIndexed(shown.items) { i, item -> TaskItem(context, item, i == 0, (item.id to item.occurrence) in shown.ticked, now, shown.countdown.of(item.dueTags), compact, narrow, tiny, circle, look.scale) }
+                    if (shown.more > 0) item { More(context, shown.more, shown.items.isEmpty(), if (circle) CIRCLE else 0.dp, look.scale) }
                 }
             }
         }
     }
 }
 
-/** A line between tasks, from where the titles start, as in the app's lists. */
+/** A line between tasks, from where the titles start, `indent` in, as in the app's lists. */
 @Composable
-private fun Divider() {
-    Box(GlanceModifier.fillMaxWidth().padding(start = CIRCLE)) {
-        Spacer(GlanceModifier.fillMaxWidth().height(1.dp).background(Colors.divider))
+internal fun Divider(indent: Dp = CIRCLE) {
+    Box(GlanceModifier.fillMaxWidth().padding(start = indent)) {
+        Spacer(GlanceModifier.fillMaxWidth().height(1.dp).background(LocalColors.current.divider))
     }
 }
 
@@ -153,90 +190,108 @@ private fun Divider() {
  * rest of the item, the line above it too, opens it. The two are side by side in the tree, the circle
  * drawn over the start of the other, which comes first and leaves no gap: HyperOS's launcher takes a
  * tap on a clickable with another inside as a tap on the inner one, and a tap on none as a tap on
- * the first in the item. */
+ * the first in the item. `tiny`, it is the title alone; narrower still, not `circle`, it has no circle. */
 @Composable
-private fun TaskItem(context: Context, item: Item, first: Boolean, ticked: Boolean, now: LocalDateTime, compact: Boolean, scale: Float) {
+private fun TaskItem(context: Context, item: Item, first: Boolean, ticked: Boolean, now: LocalDateTime, countdown: Boolean, compact: Boolean, narrow: Boolean, tiny: Boolean, circle: Boolean, scale: Float) {
+    val colors = LocalColors.current
+    val indent = if (circle) CIRCLE else 0.dp
     Box(GlanceModifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         Column(GlanceModifier.fillMaxWidth().padding(horizontal = EDGE).clickable(open(context, "nexttodo://task/${item.id}"))) {
-            if (!first) Divider()
+            if (!first) Divider(indent)
             val title = TextStyle(
-                color = if (ticked) Colors.done else Colors.text,
+                color = if (ticked) colors.done else colors.text,
                 fontSize = 15.sp * scale,
                 textDecoration = if (ticked) TextDecoration.LineThrough else null,
+                fontFamily = colors.font,
             )
-            val doneToday = "今天已完成".takeIf { item.lastDone == now.toLocalDate() }
+            // Not when catching up left it due today still: today's time is to do (docs/design/repeat.md#重复).
+            val doneToday = context.getString(R.string.done_today).takeIf { item.lastDone == now.toLocalDate() && item.due?.date?.isAfter(now.toLocalDate()) == true }
             // In a line, the folder gives way to the title.
-            val meta = listOfNotNull(item.folder.takeIf { it.isNotEmpty() && !compact }, doneToday, item.due?.label(now)).joinToString(" · ")
+            // Its own deadline, or else that of a task after it it is to make (docs/design/dates.md#后续的截止).
+            val due = item.due?.label(context, now, countdown)?.upperFirst() ?: item.dueBy?.let { context.getString(R.string.follow_up_due, it.label(context, now, countdown)) }
+            val meta = listOfNotNull(item.folder.takeIf { it != "/" && !compact }?.let(::folderName), doneToday, due).joinToString(" · ")
+            // Narrow, in a line, the deadline alone and short; too narrow, the title alone.
+            val short = if (tiny) null else item.due?.shortLabel(context, now, countdown)?.upperFirst()
+                ?: item.dueBy?.let { context.getString(R.string.follow_up_due, it.shortLabel(context, now, countdown)) }
             val color = when {
-                item.due?.overdue(now) == true -> Colors.overdue
-                item.due?.today(now) == true -> Colors.today
-                else -> Colors.secondary
+                (item.due ?: item.dueBy)?.overdue(now) == true -> colors.overdue
+                (item.due ?: item.dueBy)?.today(now) == true -> colors.today
+                else -> colors.secondary
             }
-            val metaStyle = TextStyle(color = color, fontSize = 12.sp * scale)
-            val stepStyle = TextStyle(color = Colors.secondary, fontSize = 12.sp * scale)
+            val metaStyle = TextStyle(color = color, fontSize = 12.sp * scale, fontFamily = colors.font)
+            val late = item.due != null && item.dueBy != null
+            val lateStyle = TextStyle(color = colors.today, fontSize = 12.sp * scale, fontWeight = colors.medium, fontFamily = colors.font)
+            val stepStyle = TextStyle(color = colors.secondary, fontSize = 12.sp * scale, fontFamily = colors.font)
             if (compact) {
-                Row(GlanceModifier.fillMaxWidth().padding(start = CIRCLE, top = 7.dp * scale, bottom = 7.dp * scale), verticalAlignment = Alignment.CenterVertically) {
+                Row(GlanceModifier.fillMaxWidth().padding(start = indent, top = 7.dp * scale, bottom = 7.dp * scale), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.title, GlanceModifier.defaultWeight(), style = title, maxLines = 1)
-                    if (item.step != null) Text(item.step, GlanceModifier.padding(start = 6.dp), style = stepStyle, maxLines = 1)
-                    if (meta.isNotEmpty()) Text(meta, GlanceModifier.padding(start = 8.dp), style = metaStyle, maxLines = 1)
+                    if (item.step != null && !narrow) Text(item.step, GlanceModifier.padding(start = 6.dp), style = stepStyle, maxLines = 1)
+                    (if (narrow) short else meta.ifEmpty { null })?.let { Text(it, GlanceModifier.padding(start = 8.dp), style = metaStyle, maxLines = 1) }
+                    if (late && !narrow) Text(context.getString(R.string.later_than_follow_up), GlanceModifier.padding(start = 6.dp), style = lateStyle, maxLines = 1)
                 }
             } else {
-                Column(GlanceModifier.fillMaxWidth().padding(start = CIRCLE, top = 8.dp * scale, bottom = 8.dp * scale)) {
+                Column(GlanceModifier.fillMaxWidth().padding(start = indent, top = 8.dp * scale, bottom = 8.dp * scale)) {
                     // The step whole, however long the title.
                     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(item.title, GlanceModifier.defaultWeight(), style = title, maxLines = 1)
-                        if (item.step != null) Text(item.step, GlanceModifier.padding(start = 6.dp), style = stepStyle, maxLines = 1)
+                        if (item.step != null && !narrow) Text(item.step, GlanceModifier.padding(start = 6.dp), style = stepStyle, maxLines = 1)
                     }
-                    if (meta.isNotEmpty()) Text(meta, style = metaStyle, maxLines = 1)
+                    // The warning at the end, as the step above it, however long the folder.
+                    if (late) {
+                        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(meta, GlanceModifier.defaultWeight(), style = metaStyle, maxLines = 1)
+                            Text(context.getString(R.string.later_than_follow_up), GlanceModifier.padding(start = 6.dp), style = lateStyle, maxLines = 1)
+                        }
+                    } else if (meta.isNotEmpty()) Text(meta, style = metaStyle, maxLines = 1)
                 }
             }
         }
-        if (ticked) {
-            Box(GlanceModifier.width(EDGE + 26.dp).height(26.dp).padding(start = EDGE + 2.dp, top = 2.dp, end = 2.dp, bottom = 2.dp)) {
-                Image(ImageProvider(R.drawable.ic_widget_dot), "已完成", GlanceModifier.fillMaxSize(), colorFilter = ColorFilter.tint(Colors.primary))
-                Image(ImageProvider(R.drawable.ic_widget_tick), null, GlanceModifier.fillMaxSize(), colorFilter = ColorFilter.tint(Colors.onPrimary))
-            }
-        } else {
-            // Larger than the circle, from the widget's side up to where the title starts, to be easy to
-            // hit; round at the ends, for its ripple.
-            Box(
-                GlanceModifier.width(EDGE + CIRCLE).height(CIRCLE).padding(start = EDGE).cornerRadius(CIRCLE / 2).clickable(actionRunCallback<CompleteAction>(actionParametersOf(TaskKey to item.id, TitleKey to item.title))),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Image(ImageProvider(R.drawable.ic_widget_check), "标为完成", GlanceModifier.size(26.dp).padding(2.dp), colorFilter = ColorFilter.tint(Colors.primary))
-            }
+        if (circle) Tick(context, item.id, item.title, item.folder, item.occurrence, ticked)
+    }
+}
+
+/** The circle at the start of a task's row, drawn over the start of what opens it, in the colours of
+ * its `folder`: it completes the task, its time `occurrence` should it repeat; `ticked` off, it shows
+ * it done while that goes on. */
+@Composable
+internal fun Tick(context: Context, task: String, title: String, folder: String, occurrence: Occurrence?, ticked: Boolean) {
+    val (mark, onMark) = LocalColors.current.mark(folder)
+    if (ticked) {
+        Box(GlanceModifier.width(EDGE + 26.dp).height(26.dp).padding(start = EDGE + 2.dp, top = 2.dp, end = 2.dp, bottom = 2.dp)) {
+            Image(ImageProvider(R.drawable.ic_widget_dot), context.getString(R.string.done), GlanceModifier.fillMaxSize(), colorFilter = ColorFilter.tint(mark))
+            Image(ImageProvider(R.drawable.ic_widget_tick), null, GlanceModifier.fillMaxSize(), colorFilter = ColorFilter.tint(onMark))
+        }
+    } else {
+        val complete = listOfNotNull(TaskKey to task, TitleKey to title, occurrence?.let { OccurrenceKey to it.json().toString() })
+        // Larger than the circle, from the widget's side up to where the title starts, to be easy to
+        // hit; round at the ends, for its ripple.
+        Box(
+            GlanceModifier.width(EDGE + CIRCLE).height(CIRCLE).padding(start = EDGE).cornerRadius(CIRCLE / 2).clickable(actionRunCallback<CompleteAction>(actionParametersOf(*complete.toTypedArray()))),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Image(ImageProvider(R.drawable.ic_widget_check), context.getString(R.string.mark_done), GlanceModifier.size(26.dp).padding(2.dp), colorFilter = ColorFilter.tint(mark))
         }
     }
 }
 
 /** Past the tasks listed, how many more there are, which opens the app; `first` when none are listed,
- * all done here say, with no line above it then. */
+ * all done here say, with no line above it then. `indent` in, as the titles are. */
 @Composable
-private fun More(context: Context, more: Int, first: Boolean, scale: Float) {
+private fun More(context: Context, more: Int, first: Boolean, indent: Dp, scale: Float) {
+    val colors = LocalColors.current
     Column(GlanceModifier.fillMaxWidth().padding(horizontal = EDGE).clickable(open(context, "nexttodo://home"))) {
-        if (!first) Divider()
-        Text("还有 $more 项", GlanceModifier.padding(start = CIRCLE, top = 8.dp * scale, bottom = 8.dp * scale), style = TextStyle(color = Colors.secondary, fontSize = 13.sp * scale))
+        if (!first) Divider(indent)
+        Text(context.resources.getQuantityString(R.plurals.more, more, more), GlanceModifier.padding(start = indent, top = 8.dp * scale, bottom = 8.dp * scale), style = TextStyle(color = colors.secondary, fontSize = 13.sp * scale, fontFamily = colors.font), maxLines = 1)
     }
 }
 
 /** Where the title starts: the circle, and the space after it. */
-private val CIRCLE = 36.dp
-
-/** An icon of the header, 22dp across, tapped anywhere in the header's height and `end` beyond it. */
-@Composable
-private fun Icon(drawable: Int, label: String, onClick: Action, end: Dp) {
-    Image(
-        ImageProvider(drawable),
-        label,
-        GlanceModifier.width(32.dp + end).fillMaxHeight().padding(start = 5.dp, top = TOP + 5.dp, end = 5.dp + end, bottom = UNDER_HEADER + 5.dp).clickable(onClick),
-        colorFilter = ColorFilter.tint(Colors.secondary),
-    )
-}
+internal val CIRCLE = 36.dp
 
 /** In place of the list, all the rest of the widget: tapped, it opens the app. */
 @Composable
-private fun ColumnScope.Note(text: String, onClick: Action) {
-    Text(text, GlanceModifier.defaultWeight().fillMaxWidth().padding(horizontal = EDGE, vertical = 12.dp).clickable(onClick), style = TextStyle(color = Colors.secondary, fontSize = 14.sp))
+internal fun ColumnScope.Note(text: String, onClick: Action) {
+    Text(text, GlanceModifier.defaultWeight().fillMaxWidth().padding(horizontal = EDGE, vertical = 12.dp).clickable(onClick), style = TextStyle(color = LocalColors.current.secondary, fontSize = 14.sp, fontFamily = LocalColors.current.font))
 }
 
 /** Marks a task done (docs/android.md#原生发出的改动), and fetches the list again. The task shows as
@@ -244,11 +299,12 @@ private fun ColumnScope.Note(text: String, onClick: Action) {
 class CompleteAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val task = parameters[TaskKey]!!
+        val occurrence = parameters[OccurrenceKey]?.let { Occurrence.from(JSONObject(it)) }
         val token = Server.token(context) ?: return
         val start = SystemClock.elapsedRealtime()
-        Widget.tick(context, task, token)
+        Widget.tick(context, task, occurrence, token)
         val outcome = try {
-            Changes.complete(context, task, parameters[TitleKey]!!).also {
+            Changes.complete(context, task, parameters[TitleKey]!!, occurrence).also {
                 if (it !is Changes.Outcome.Refused) delay(LINGER_MS - (SystemClock.elapsedRealtime() - start))
             }
         } finally {
@@ -256,7 +312,11 @@ class CompleteAction : ActionCallback {
         }
         when (outcome) {
             is Changes.Outcome.Refused -> Widget.toast(context, outcome.message)
-            is Changes.Outcome.Sent -> refresh(context)
+            // The agenda too, where the task moves on or goes.
+            is Changes.Outcome.Sent -> refreshing(context) {
+                Widget.refresh(context)
+                if (Agenda.placed(context)) Agenda.refresh(context)
+            }
             // Offline: it goes later, and the list with it.
             Changes.Outcome.Kept -> {}
         }
@@ -266,19 +326,24 @@ class CompleteAction : ActionCallback {
 /** How long a task ticked off stays in the list, as in the app (`apps/web/src/views/marks.tsx`). */
 private const val LINGER_MS = 900L
 
-private suspend fun refresh(context: Context) {
+/** Runs `fetch`, telling the user should it fail. */
+internal suspend fun refreshing(context: Context, fetch: suspend () -> Unit) {
     try {
-        Widget.refresh(context)
+        fetch()
     } catch (e: Exception) {
-        Widget.toast(context, forUser("刷新", e))
+        val speaking = Language.speaking(context)
+        Widget.toast(context, forUser(speaking, speaking.getString(R.string.refreshing), e))
     }
 }
 
 class RefreshAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) = refresh(context)
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) = refreshing(context) {
+        Widget.pull(context, Widget.TAPPED_PULL_MS)
+        Widget.refresh(context)
+    }
 }
 
-class NextWidgetReceiver : GlanceAppWidgetReceiver() {
+class NextWidgetReceiver : WidgetReceiver() {
     override val glanceAppWidget = NextWidget()
 
     override fun onEnabled(context: Context) {

@@ -6,18 +6,21 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
 use clap::Parser;
 use nexttodo_core::board::{Board, Now, Snapshot};
 use nexttodo_core::dag::find_path;
-use nexttodo_core::model::{AiJob, Due, RepeatFrom, Suggestion, TaskId};
+use nexttodo_core::model::{
+    AiJob, AiPictures, AttachmentId, CompletionMark, Date, Due, Period, Remind, RemindAt, Repeat, RepeatFrom, Suggestion, TaskId, Time,
+    days_in_month,
+};
 use nexttodo_core::ops::{MAX_OPS, Op};
-use nexttodo_server::ai::llm::{Api, Config, Https, Prompt, Thinking};
+use nexttodo_server::ai::llm::{Api, Config, Format, Http, Picture, Prompt, Thinking};
 use nexttodo_server::ai::{organize, tidy};
-use nexttodo_server::tools;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -33,11 +36,11 @@ struct Args {
     #[arg(long, default_value_t = 1)]
     repeat: usize,
     /// How many to ask at once.
-    #[arg(long, default_value_t = 4)]
+    #[arg(long, default_value_t = 2)]
     jobs: usize,
-    /// Only the cases whose id has this in it.
-    #[arg(long)]
-    only: Option<String>,
+    /// Only the cases whose id has one of these in it.
+    #[arg(long, value_delimiter = ',', value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    only: Vec<String>,
     #[arg(long, env = "NEXTTODO_EVAL_URL")]
     url: String,
     #[arg(long, env = "NEXTTODO_EVAL_MODEL")]
@@ -55,24 +58,32 @@ struct RawCase {
     id: String,
     /// What it tries, for people.
     #[serde(default)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "people read it, the eval does not")]
     note: String,
-    /// What the server gives the model: for organizing, local_time, folder, open_tasks and text; for
-    /// tidying, what `tidy::prompt` sends, with `request`.
+    /// What the server gives the model: for organizing, what `organize::chat` takes, with `day`
+    /// when picked in the calendar; for tidying, what `tidy::prompt` sends, with `request`.
     input: Value,
     expect: Value,
+    /// The files of the attachments the input says are sent as pictures, in its order, from the cases'
+    /// directory; and what becomes of them after, as the user has it (docs/ai.md#附件).
+    #[serde(default)]
+    pictures: Vec<PathBuf>,
+    #[serde(default)]
+    ai_pictures: AiPictures,
 }
 
 struct Case {
     id: String,
     input: Value,
     expect: Kind,
+    pictures: Vec<Picture>,
+    kept: AiPictures,
 }
 
 enum Kind {
-    Organize(Expect),
+    Organize(Box<Expect>),
     /// The folder the input shows, and the job tidying it.
-    Tidy(TidyExpect, Box<(Snapshot, AiJob)>),
+    Tidy(Box<TidyExpect>, Box<(Snapshot, AiJob)>),
 }
 
 /// What a good answer does. Whatever is left out is not checked.
@@ -95,12 +106,23 @@ struct Expect {
     /// The text is written prose already: its words may stay.
     #[serde(default)]
     written: bool,
-    /// The due times, in any order.
+    /// The due dates in full, as `due_text` writes them, in any order.
     due: Option<Vec<String>>,
-    remind: Option<Vec<u32>>,
+    /// Some tasks' due dates in full, each by a word in its title, which only that one has; the others'
+    /// not checked.
+    #[serde(default)]
+    dated: Vec<(String, String)>,
+    /// The tasks due some days after their prerequisites, each by a word in its title and its
+    /// `due_after` in days, `30d` or `3d 17:00`; empty for none. Each is to have a prerequisite.
+    due_after: Option<Vec<(String, String)>>,
+    /// The start times, in any order.
+    start: Option<Vec<String>>,
+    /// Completed new tasks and which day, in the fixture's UTC clock.
+    #[serde(default)]
+    done_on: Vec<(String, String)>,
     /// The repeated tasks, each by a word in its title, and its due date in full as `due_text` writes
-    /// it, in one of its wordings (`~1w` or `~1w:1`, due on a Monday); empty for none.
-    repeat: Option<Vec<(String, Vec<String>)>>,
+    /// it; empty for none.
+    repeat: Option<Vec<(String, String)>>,
     /// The open tasks made to come before the new ones, and after them.
     after: Option<Vec<i64>>,
     before: Option<Vec<i64>>,
@@ -109,6 +131,19 @@ struct Expect {
     /// Words in the titles of new tasks, in the order the tasks are to be done.
     #[serde(default)]
     order: Vec<String>,
+    /// What of the text asks to change tasks there are, each by a word in it, for the edits left to
+    /// tidying (docs/ai.md#添加); empty for none.
+    edits: Option<Vec<String>>,
+    /// The tasks with tags, each by a word in its title, and its tags in any order; empty for none.
+    tags: Option<Vec<(String, Vec<String>)>>,
+    /// The tasks put in other folders than the case's, each by a word in its title, and the folder's
+    /// path; empty for none.
+    folders: Option<Vec<(String, String)>>,
+    /// The pictures, by `ref`, to be put under a task after, and those to be deleted.
+    #[serde(default)]
+    kept: Vec<String>,
+    #[serde(default)]
+    dropped: Vec<String>,
 }
 
 /// Spoken words, out of place in a description.
@@ -145,27 +180,40 @@ const COPIED: f64 = 0.5;
 /// Nor is a description made of the title's words more than the title.
 const REPEATED: f64 = 0.7;
 const TIMEOUT: Duration = Duration::from_secs(300);
+/// Where the calls to the model run: they are async, and the cases run on threads of their own.
+static RUNTIME: LazyLock<tokio::runtime::Runtime> =
+    LazyLock::new(|| tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime"));
 
 /// What a good tidying suggests. Whatever is left out is not checked.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TidyExpect {
-    /// What may be done at all, of `title`, `description`, `due`, `done`, `reopen`, `folder`,
-    /// `after`, `unlink`, `delete`, `create` and `order`.
+    /// What may be done at all, of `title`, `description`, `start`, `due`, `done`, `reopen`, `folder`,
+    /// `tags`, `after`, `unlink`, `delete`, `create`, `order` and `style`.
     allowed: Option<Vec<String>>,
     /// The tasks deleted, done and opened again: exactly these.
     deleted: Option<Vec<i64>>,
     /// How many are deleted, whichever they are.
     deletes: Option<usize>,
     done: Option<Vec<i64>>,
+    #[serde(default)]
+    done_on: Vec<(i64, String)>,
+    #[serde(default)]
+    new_done_on: Vec<(String, String)>,
     reopened: Option<Vec<i64>>,
     /// Tasks moved, and where to.
     moved: Option<Vec<(i64, String)>>,
     /// The due dates changed, exactly these, as `due_text` writes them; empty for one cleared.
     due: Option<Vec<(i64, String)>>,
+    /// The start dates changed, exactly these, `2026-11-13` or `2026-11-13 09:00`; empty for one cleared.
+    start: Option<Vec<(i64, String)>>,
     /// New tasks' due dates, a word in the title for each.
     #[serde(default)]
     new_due: Vec<(String, String)>,
+    /// The tasks whose tags change, exactly these, with all they have then, in any order.
+    tags: Option<Vec<(i64, Vec<String>)>>,
+    /// New tasks with tags, exactly these, a word in the title for each.
+    new_tags: Option<Vec<(String, Vec<String>)>>,
     /// Tasks before others once everything is taken, through others maybe, and not; and tasks no
     /// longer right before others. A task is given by its number, or by a word in its title then.
     #[serde(default)]
@@ -189,7 +237,16 @@ struct TidyExpect {
     /// Tasks in the order a reordering is to put them.
     #[serde(default)]
     order: Vec<i64>,
+    /// Folders given a colour or an icon, exactly these: `[path, colours, icons]`.
+    styled: Option<Vec<(String, Looks, Looks)>>,
+    /// Folders whose colours are all different once everything is taken.
+    #[serde(default)]
+    apart: Vec<String>,
 }
+
+/// The colours or icons a folder may get, `"*"` for any, `"default"` for back to that; `null` for left
+/// as it is.
+type Looks = Option<Vec<String>>;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -211,7 +268,15 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let key = std::env::var("NEXTTODO_EVAL_KEY").map_err(|_| anyhow::anyhow!("缺少环境变量 NEXTTODO_EVAL_KEY"))?;
     let thinking = Thinking::parse(&args.thinking).ok_or_else(|| anyhow::anyhow!("思考程度是 off、low 或 high"))?;
-    let config = Config { provider: args.provider, base_url: args.url, model: args.model, thinking, vision: false, api_key: key };
+    let config = Config {
+        provider: args.provider,
+        base_url: args.url,
+        model: args.model,
+        thinking,
+        vision: false,
+        format: Format::Chat,
+        api_key: key,
+    };
     config.check().map_err(anyhow::Error::msg)?;
     let system = args.system.as_ref().map(std::fs::read_to_string).transpose()?;
     let mut cases = Vec::new();
@@ -222,16 +287,29 @@ fn main() -> anyhow::Result<()> {
             let expect = if c.input.get("request").is_some() {
                 let data = tidy_data(&c.input);
                 // So that the case is what the server would send.
-                let sent: Value = serde_json::from_str(&tidy::prompt(&data.1, data.0.clone(), ME, notes(&c.input), &[], false).0.user)?;
-                anyhow::ensure!(sent == c.input, "{}：服务端发给模型的会是\n{}", c.id, serde_json::to_string_pretty(&sent)?);
-                Kind::Tidy(serde_json::from_value(c.expect).map_err(|e| anyhow::anyhow!("{}：{e}", c.id))?, Box::new(data))
+                let sent = tidy::prompt(&data.1, data.0.clone(), ME, notes(&c.input), &[], false).0.user;
+                anyhow::ensure!(sent == organize::chat("", &c.input).user, "{}：服务端发给模型的会是\n{sent}", c.id);
+                Kind::Tidy(Box::new(serde_json::from_value(c.expect).map_err(|e| anyhow::anyhow!("{}：{e}", c.id))?), Box::new(data))
             } else {
-                Kind::Organize(serde_json::from_value(c.expect).map_err(|e| anyhow::anyhow!("{}：{e}", c.id))?)
+                Kind::Organize(Box::new(serde_json::from_value(c.expect).map_err(|e| anyhow::anyhow!("{}：{e}", c.id))?))
             };
-            cases.push(Case { id: c.id, input: c.input, expect });
+            let shown: Vec<&Value> = c.input["attachments"].as_array().into_iter().flatten().filter(|a| a["image"] == true).collect();
+            anyhow::ensure!(shown.len() == c.pictures.len(), "{}：pictures 要和 attachments 里 image 为 true 的一一对应", c.id);
+            let dir = path.parent().expect("a file's directory");
+            let pictures = shown
+                .iter()
+                .zip(&c.pictures)
+                .map(|(a, file)| {
+                    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(dir.join(file))?);
+                    // As the server captions them.
+                    let caption = format!("附件 {}：{}", a["ref"].as_str().unwrap_or_default(), a["name"].as_str().unwrap_or_default());
+                    anyhow::Ok(Picture { caption, url: format!("data:{};base64,{data}", a["type"].as_str().unwrap_or_default()) })
+                })
+                .collect::<anyhow::Result<_>>()?;
+            cases.push(Case { id: c.id, input: c.input, expect, pictures, kept: c.ai_pictures });
         }
     }
-    cases.retain(|c| args.only.as_ref().is_none_or(|only| c.id.contains(only.as_str())));
+    cases.retain(|c| args.only.is_empty() || args.only.iter().any(|only| c.id.contains(only.as_str())));
 
     let work: Vec<(usize, usize)> = (0..args.repeat).flat_map(|run| (0..cases.len()).map(move |case| (case, run))).collect();
     let next = AtomicUsize::new(0);
@@ -282,12 +360,28 @@ fn main() -> anyhow::Result<()> {
         count("出错"),
         dir.display()
     );
+    let mut listed = HashSet::new();
+    let failed: Vec<&str> =
+        outcomes.iter().filter(|o| !o.problems.is_empty()).map(|o| cases[o.case].id.as_str()).filter(|id| listed.insert(*id)).collect();
+    if !failed.is_empty() {
+        println!("没过的：--only {}", failed.join(","));
+    }
     Ok(())
 }
 
-/// The checks read no task's status, which is all a board's time is for.
-fn board(snap: &Snapshot) -> Board<'_> {
-    Board::new(snap, Now::utc(0), ME)
+/// The checks read no task's status, which is all a board's time is for, but for when a case is asked,
+/// which dates said from it count from (农历八月十五).
+fn board<'a>(snap: &'a Snapshot, input: &Value) -> Board<'a> {
+    let mut parts = input["local_time"].as_str().expect("a case's local time").split_whitespace();
+    let today = Date::try_from(parts.next().expect("a date").to_owned()).expect("a valid date");
+    let time = parts.next().and_then(|t| Time::try_from(t.to_owned()).ok());
+    Board::new(snap, Now { today, time }, ME)
+}
+
+fn fixture_now(local: &Now) -> i64 {
+    let time = local.time.as_ref().expect("a fixture clock");
+    let (h, m) = time.as_str().split_once(':').expect("HH:MM");
+    (local.today.days_after(&Date::utc(0)) * 1440 + h.parse::<i64>().unwrap() * 60 + m.parse::<i64>().unwrap()) * 60_000
 }
 
 fn ask(config: &Config, system: Option<&str>, case: &Case, index: usize, run: usize) -> Outcome {
@@ -296,17 +390,47 @@ fn ask(config: &Config, system: Option<&str>, case: &Case, index: usize, run: us
         Kind::Tidy(e, data) => return ask_tidy(config, system, e, data, &case.input, index, run),
     };
     let snap = snapshot(&case.input);
-    let shown = organize::Shown { tasks: snap.tasks.iter().map(|t| (t.number, t.id)).collect(), attachments: Vec::new() };
-    let prompt = organize::chat(system.unwrap_or(organize::SYSTEM), &case.input);
+    let attachments: Vec<(String, bool, AttachmentId)> = case.input["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| (a["ref"].as_str().unwrap_or_default().to_owned(), a["image"] == true, AttachmentId(uuid::Uuid::now_v7())))
+        .collect();
+    let shown = organize::Shown {
+        tasks: snap.tasks.iter().map(|t| (t.number, t.id)).collect(),
+        attachments: attachments.iter().map(|a| a.2).collect(),
+        pictures: attachments.iter().filter(|a| a.1).map(|a| a.2).collect(),
+        kept: case.kept,
+    };
+    let mut prompt = organize::chat(system.unwrap_or(organize::SYSTEM), &case.input);
+    if case.kept == AiPictures::Auto && !case.pictures.is_empty() {
+        prompt = organize::judging(prompt);
+    }
+    prompt.pictures = case.pictures.clone();
     let (answer, seconds) = chat(config, &prompt);
     let facts = e.facts.len();
+    let mut pictures_wrong: Vec<String> = Vec::new();
     let (answer, checked) = match answer {
         Err(e) => (String::new(), Err(format!("出错：{e}"))),
         Ok(text) => {
             // As the server adds them: what it refuses fails the job.
             let planned = organize::parse(&text, &shown)
-                .and_then(|(tasks, _)| {
-                    tools::plan_into(&board(&snap), snap.folders.first().map(|f| f.id), tasks, &shown.tasks).map_err(|e| e.describe())
+                .and_then(|answer| {
+                    if answer.tasks.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    let b = board(&snap, &case.input);
+                    let home = b.find_folder(case.input["folder"].as_str().expect("a folder")).expect("the case's folder");
+                    let plan = organize::plan(&b, home, &answer.tasks, &shown, fixture_now(b.now()), None).map_err(|e| e.describe())?;
+                    let held = |r: &String| attachments.iter().find(|a| &a.0 == r).and_then(|a| plan.holder(a.2, &shown));
+                    pictures_wrong = e
+                        .kept
+                        .iter()
+                        .filter(|r| held(r).is_none())
+                        .map(|r| format!("附件 {r} 没留下"))
+                        .chain(e.dropped.iter().filter(|r| held(r).is_some()).map(|r| format!("附件 {r} 没删掉")))
+                        .collect();
+                    Ok(plan.ops)
                 })
                 .and_then(|ops| accepted(&snap, &ops).map(|()| ops));
             let checked = match planned {
@@ -316,10 +440,11 @@ fn ask(config: &Config, system: Option<&str>, case: &Case, index: usize, run: us
             (text, checked)
         }
     };
-    let (problems, facts) = match checked {
+    let (mut problems, facts) = match checked {
         Ok((problems, found)) => (problems, (found, facts)),
         Err(e) => (vec![e], (0, facts)),
     };
+    problems.extend(pictures_wrong);
     Outcome { case: index, run, answer, problems, facts, seconds }
 }
 
@@ -331,7 +456,7 @@ fn chat(config: &Config, prompt: &Prompt) -> (Result<String, String>, f64) {
     loop {
         let start = Instant::now();
         // As in local mode, where any address is called: a proxy here may give every name one of its own.
-        let answer = Https { public_only: false }.chat(config, prompt, true, TIMEOUT);
+        let answer = RUNTIME.block_on(Http::new(false).chat(config.clone(), prompt.clone(), true, TIMEOUT));
         if let Err(f) = &answer
             && f.status.is_some_and(|s| s == 429 || s >= 500)
             && let Some(wait) = waits.next()
@@ -339,25 +464,32 @@ fn chat(config: &Config, prompt: &Prompt) -> (Result<String, String>, f64) {
             std::thread::sleep(Duration::from_secs(wait));
             continue;
         }
-        return (answer.map_err(|f| f.message), start.elapsed().as_secs_f64());
+        return (answer.map(|r| r.text).map_err(|f| f.message), start.elapsed().as_secs_f64());
     }
 }
 
-/// The case's folder as the server keeps it: its open tasks, and their dependencies. With `people`, a
-/// folder the user shares with them, as the root cannot be shared; otherwise the root.
+/// The case's folders as the server keeps them: its folder with its open tasks and their dependencies,
+/// and the `folders` it may put tasks in. With `people`, its folder is one the user shares with them.
 fn snapshot(input: &Value) -> Snapshot {
     let id = |n: i64| format!("00000000-0000-7000-8000-{n:012}");
     let people: Vec<&Value> = input["people"].as_array().into_iter().flatten().collect();
     let user = |p: &Value| if p["me"] == true { ME.to_owned() } else { format!("user-{}", p["username"].as_str().expect("usernames")) };
-    let folder = (!people.is_empty()).then_some("00000000-0000-7000-9000-000000000001");
-    let folders: Vec<Value> = folder
+    let mut tree = Tree::default();
+    let folder = tree.folder(input["folder"].as_str().expect("a folder"));
+    for path in input["folders"].as_array().into_iter().flatten() {
+        tree.folder(path.as_str().expect("folder paths"));
+    }
+    if !people.is_empty() {
+        let members: Vec<String> = people.iter().map(|p| user(p)).filter(|u| u != ME).collect();
+        tree.shares.push(
+            json!({ "folder_id": folder.as_ref().expect("a shared folder, not the root"), "owner": ME, "members": members, "viewers": [] }),
+        );
+    }
+    let persons: Vec<Value> = people
         .iter()
-        .map(|f| json!({ "id": f, "parent_id": null, "name": "共享", "sort_key": "a0", "created_at": 0, "updated_at": 0 }))
+        .map(|p| json!({ "id": user(p), "username": p["username"], "display_name": p["name"] }))
+        .chain(tree.owners())
         .collect();
-    let members: Vec<String> = people.iter().map(|p| user(p)).filter(|u| u != ME).collect();
-    let shares: Vec<Value> = folder.iter().map(|f| json!({ "folder_id": f, "owner": ME, "members": members })).collect();
-    let persons: Vec<Value> =
-        people.iter().map(|p| json!({ "id": user(p), "username": p["username"], "display_name": p["name"] })).collect();
     let open: Vec<&Value> = input["open_tasks"].as_array().into_iter().flatten().collect();
     let tasks: Vec<Value> = open
         .iter()
@@ -372,7 +504,7 @@ fn snapshot(input: &Value) -> Snapshot {
         .flat_map(|t| t["after"].as_array().into_iter().flatten().map(|b| json!({ "before": id(b.as_i64().unwrap_or_default()), "after": id(t["number"].as_i64().unwrap_or_default()), "created_at": 0 })))
         .collect();
     serde_json::from_value(
-        json!({ "folders": folders, "tasks": tasks, "dependencies": dependencies, "ai_jobs": [], "shares": shares, "people": persons }),
+        json!({ "folders": tree.folders, "tasks": tasks, "dependencies": dependencies, "ai_jobs": [], "shares": tree.shares, "people": persons }),
     )
     .expect("a snapshot")
 }
@@ -410,6 +542,15 @@ fn check(e: &Expect, input: &Value, v: &Value, snap: &Snapshot, ops: &[Op]) -> (
     {
         problems.push(format!("条数 {}，应为 {least}–{most}", tasks.len()));
     }
+    if let Some(words) = &e.edits {
+        let edits: Vec<&str> = v["edits"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if words.is_empty() && !edits.is_empty() {
+            problems.push(format!("不该摘出要修改的：{}", edits.join("；")));
+        }
+        for w in words.iter().filter(|w| !edits.iter().any(|e| e.contains(w.as_str()))) {
+            problems.push(format!("没有摘出要修改的：{w}"));
+        }
+    }
     let missing: Vec<&str> =
         e.facts.iter().filter(|alts| !alts.iter().any(|a| flat.contains(&squash(a)))).map(|alts| alts[0].as_str()).collect();
     if !missing.is_empty() {
@@ -445,16 +586,54 @@ fn check(e: &Expect, input: &Value, v: &Value, snap: &Snapshot, ops: &[Op]) -> (
         }
     }
 
+    for (word, want) in &e.done_on {
+        let got: Vec<_> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::TaskCreate { title, done: true, done_at: Some(at), .. } if squash(title.as_str()).contains(&squash(word)) => {
+                    Some(Date::utc(*at).as_str().to_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        if got != [want.clone()] {
+            problems.push(format!("{word} 的完成时间 {got:?}，应为 {want}"));
+        }
+    }
     if let Some(want) = &e.due {
-        let got: Vec<String> = sorted(tasks.iter().map(|t| field(t, "due")).filter(|d| !d.is_empty()));
+        let got: Vec<String> = sorted(ops.iter().filter_map(|op| match op {
+            Op::TaskCreate { due, remind_at, .. } if due.is_some() || !remind_at.is_empty() => {
+                Some(format!("{}{}", due_text(due.as_ref()), more_text(None, &[], remind_at)).trim().to_owned())
+            }
+            _ => None,
+        }));
         if got != sorted(want.iter().cloned()) {
             problems.push(format!("截止时间 {got:?}，应为 {want:?}"));
         }
     }
-    if let Some(want) = &e.remind {
-        let got: Vec<u32> = sorted(tasks.iter().filter_map(|t| t["remind"].as_u64()).map(|r| r as u32));
-        if got != sorted(want.iter().copied()) {
-            problems.push(format!("提醒 {got:?}，应为 {want:?}"));
+    for (word, want) in &e.dated {
+        // Of the one task with the word, not the first of several.
+        let got: Vec<String> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::TaskCreate { title, due, .. } if squash(title.as_str()).contains(&squash(word)) => Some(due_text(due.as_ref())),
+                _ => None,
+            })
+            .collect();
+        if got != [want.as_str()] {
+            problems.push(format!("标题里有“{word}”的事项截止时间 {got:?}，应为一项 {want:?}"));
+        }
+    }
+    if let Some(want) = &e.start {
+        let got: Vec<String> = sorted(ops.iter().filter_map(|op| match op {
+            Op::TaskCreate { start: Some(date), start_time, start_reminders, .. } => {
+                let time = start_time.as_ref().map_or(String::new(), |t| format!(" {}", t.as_str()));
+                Some(format!("{}{time}{}", date.as_str(), more_text(start_time.as_ref(), start_reminders, &[])))
+            }
+            _ => None,
+        }));
+        if got != sorted(want.iter().cloned()) {
+            problems.push(format!("开始时间 {got:?}，应为 {want:?}"));
         }
     }
     if let Some(want) = &e.repeat {
@@ -467,9 +646,43 @@ fn check(e: &Expect, input: &Value, v: &Value, snap: &Snapshot, ops: &[Op]) -> (
             })
             .collect();
         let right = got.len() == want.len()
-            && want.iter().all(|(word, ways)| got.iter().any(|(title, r)| title.contains(&squash(word)) && ways.contains(r)));
+            && want.iter().all(|(word, due)| got.iter().any(|(title, r)| title.contains(&squash(word)) && r == due));
         if !right {
             problems.push(format!("重复 {got:?}，应为 {want:?}"));
+        }
+    }
+    if let Some(want) = &e.tags {
+        let got: Vec<(String, Vec<&str>)> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::TaskCreate { title, tags, .. } if !tags.is_empty() => {
+                    Some((squash(title.as_str()), tags.iter().map(|t| t.as_str()).collect()))
+                }
+                _ => None,
+            })
+            .collect();
+        let same = |got: &[&str], want: &[String]| got.len() == want.len() && want.iter().all(|w| got.contains(&w.as_str()));
+        let right = got.len() == want.len()
+            && want.iter().all(|(word, tags)| got.iter().any(|(title, g)| title.contains(&squash(word)) && same(g, tags)));
+        if !right {
+            problems.push(format!("标签 {got:?}，应为 {want:?}"));
+        }
+    }
+    if let Some(want) = &e.folders {
+        let b = board(snap, input);
+        let got: Vec<(String, String)> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::TaskCreate { title, folder_id, .. } if b.path(*folder_id) != input["folder"] => {
+                    Some((squash(title.as_str()), b.path(*folder_id)))
+                }
+                _ => None,
+            })
+            .collect();
+        let right = got.len() == want.len()
+            && want.iter().all(|(word, path)| got.iter().any(|(title, p)| title.contains(&squash(word)) && p == path));
+        if !right {
+            problems.push(format!("文件夹 {got:?}，应为 {want:?}"));
         }
     }
     // The dependencies as added: an open task is known by its number, a new one by its title.
@@ -503,6 +716,31 @@ fn check(e: &Expect, input: &Value, v: &Value, snap: &Snapshot, ops: &[Op]) -> (
     {
         problems.push(if want { "新事项之间没有连上先后".into() } else { "新事项之间不该连先后".into() });
     }
+    if let Some(want) = &e.due_after {
+        // As the server takes them, so that `1w` is `7d`.
+        let got: Vec<(String, String)> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::TaskCreate { title, due_after: Some(a), .. } => {
+                    let time = a.at.as_ref().map_or(String::new(), |at| format!(" {}", at.time.as_str()));
+                    Some((squash(title.as_str()), format!("{}d{time}", a.days)))
+                }
+                _ => None,
+            })
+            .collect();
+        let right = got.len() == want.len()
+            && want.iter().all(|(word, days)| got.iter().any(|(title, d)| title.contains(&squash(word)) && d == days));
+        if !right {
+            problems.push(format!("前置完成后 {got:?}，应为 {want:?}"));
+        }
+        let alone = ops.iter().filter_map(|op| match op {
+            Op::TaskCreate { id, title, due_after: Some(_), .. } if !edges.iter().any(|(_, a)| a == id) => Some(title.as_str()),
+            _ => None,
+        });
+        for title in alone {
+            problems.push(format!("“{title}”写了 due_after，却没有前置"));
+        }
+    }
     let titled = |word: &str| created.iter().find(|(_, t)| t.contains(&squash(word))).map(|(id, _)| *id);
     for pair in e.order.windows(2) {
         match (titled(&pair[0]), titled(&pair[1])) {
@@ -515,22 +753,66 @@ fn check(e: &Expect, input: &Value, v: &Value, snap: &Snapshot, ops: &[Op]) -> (
     (problems, found)
 }
 
-/// A due date in full, for comparing: `2026-12-01 09:00 !1440 ~1m`, the reminder after `!` and the
+/// A due date in full, for comparing: `2026-12-01 09:00 !1440 ~1m`, each reminder after a `!` and the
 /// repeat after `~` as the model writes it (`1w:1,3,5` on some days), `/done` when counted from the day
-/// it is done; empty for none.
+/// it is done, `..2026-12-19` when it ends; empty for none. Written one way whichever way it was put: a
+/// reminder in minutes before the due time, by the day (`!1d20:00`) only on a date alone; a repeat on
+/// the due date's own weekday or day of the month alone without it, where that comes to the same.
 fn due_text(d: Option<&Due>) -> String {
     let Some(d) = d else { return String::new() };
     let mut s = d.date.as_str().to_owned();
     if let Some(at) = &d.at {
         s += &format!(" {}", at.time.as_str());
-        if let Some(m) = at.remind_before {
-            s += &format!(" !{m}");
+    }
+    for r in d.reminders() {
+        s += &format!(" !{}", before_text(&r, d.at.as_ref().map(|at| &at.time)));
+    }
+    if let Some(r) = &d.repeat {
+        let monday = Date::try_from("2026-11-23".to_owned()).expect("a Monday");
+        let weekday = u8::try_from(d.date.days_after(&monday).rem_euclid(7) + 1).expect("1 to 7");
+        let date = d.date.as_str();
+        let (y, m): (u32, u32) = (date[0..4].parse().expect("a year"), date[5..7].parse().expect("a month"));
+        let day: u8 = date[8..10].parse().expect("a day");
+        // Its own weekday or day of the month alone, counted from the due date, falls on the dates
+        // none would. Not from the 28th to the 30th: `1m` keeps to the month's ends once it is at one.
+        let plain = match r.period {
+            Period::Week(Some(days)) if r.from == RepeatFrom::Due && Vec::from(days) == [weekday] => Some(Period::Week(None)),
+            Period::Month(Some(days))
+                if r.from == RepeatFrom::Due
+                    && (Vec::from(days) == [day] && day <= 27 || Vec::from(days) == [31] && u32::from(day) == days_in_month(y, m)) =>
+            {
+                Some(Period::Month(None))
+            }
+            _ => None,
+        };
+        let r = &Repeat { period: plain.unwrap_or(r.period), ..r.clone() };
+        s += &format!(" ~{}{}", tidy::repeat_text(r), if r.from == RepeatFrom::Done { "/done" } else { "" });
+        if let Some(until) = &r.until {
+            s += &format!("..{}", until.as_str());
         }
     }
-    if let Some(r) = d.repeat {
-        s += &format!(" ~{}{}", tidy::repeat_text(r), if r.from == RepeatFrom::Done { "/done" } else { "" });
-    }
     s
+}
+
+/// How long before a time a reminder is, for comparing: in minutes, `1440`, but by the day,
+/// `1d20:00`, on a date alone.
+fn before_text(r: &Remind, time: Option<&Time>) -> String {
+    let minutes = |t: &Time| {
+        let (h, m) = t.as_str().split_once(':').expect("HH:MM");
+        h.parse::<i64>().expect("hours") * 60 + m.parse::<i64>().expect("minutes")
+    };
+    match (r, time) {
+        (Remind::Before(b), _) => b.before.to_string(),
+        (Remind::On(o), Some(at)) => (i64::from(o.days) * 1440 + minutes(at) - minutes(&o.time)).to_string(),
+        (Remind::On(o), None) => format!("{}d{}", o.days, o.time.as_str()),
+    }
+}
+
+/// The reminders by the start and at times of their own, after a due's or a start's for comparing:
+/// ` s!30` as `before_text` has it from the start, ` @2026-12-15 10:00`.
+fn more_text(start_time: Option<&Time>, by_start: &[Remind], at: &[RemindAt]) -> String {
+    let by_start = by_start.iter().map(|r| format!(" s!{}", before_text(r, start_time)));
+    by_start.chain(at.iter().map(|r| format!(" @{} {}", r.date.as_str(), r.time.as_str()))).collect()
 }
 
 /// The spoken words in `prose`, if any.
@@ -586,39 +868,98 @@ fn copied(prose: &str, text: &str, run: usize) -> f64 {
     covered.iter().filter(|&&c| c).count() as f64 / p.len().max(1) as f64
 }
 
-/// The data a tidying case shows: its folder and subfolders, their tasks in the order listed, done
-/// ones done in it, and the job.
-fn tidy_data(input: &Value) -> (Snapshot, AiJob) {
-    let id = |n: usize| format!("00000000-0000-7000-8000-{n:012}");
-    let mut folders = Vec::new();
-    let mut paths: HashMap<String, String> = HashMap::new();
-    let list = |k: &str| input[k].as_array().cloned().unwrap_or_default();
-    let mut folder_of = |path: &str, folders: &mut Vec<Value>| -> Option<String> {
+/// The folders a case's paths make, with ids from 1000 on. A path `@alice/装修` is a folder Alice shares
+/// with the user.
+#[derive(Default)]
+struct Tree {
+    folders: Vec<Value>,
+    shares: Vec<Value>,
+    /// The ids by path.
+    paths: HashMap<String, String>,
+}
+
+impl Tree {
+    /// The folder at `path`, made with those it is in as needed; none for the root.
+    fn folder(&mut self, path: &str) -> Option<String> {
+        let (owner, names) = match path.strip_prefix('@') {
+            Some(p) => p.split_once('/').map(|(owner, names)| (Some(owner), names)).expect("@owner/folder"),
+            None => (None, path),
+        };
         let mut parent: Option<String> = None;
-        let mut full = String::new();
-        for name in path.split('/').filter(|s| !s.is_empty()) {
+        let mut full = owner.map_or(String::new(), |o| format!("@{o}"));
+        for name in names.split('/').filter(|s| !s.is_empty()) {
             full = format!("{full}/{name}");
-            let next = paths.len() + 1000;
-            let f = paths.entry(full.clone()).or_insert_with(|| {
-                folders
-                    .push(json!({ "id": id(next), "parent_id": parent, "name": name, "sort_key": "a0", "created_at": 0, "updated_at": 0 }));
-                id(next)
+            let next = format!("00000000-0000-7000-8000-{:012}", self.paths.len() + 1000);
+            let f = self.paths.entry(full.clone()).or_insert_with(|| {
+                if let (Some(owner), None) = (owner, &parent) {
+                    self.shares.push(json!({ "folder_id": next, "owner": owner, "members": [ME], "viewers": [] }));
+                }
+                self.folders
+                    .push(json!({ "id": next, "parent_id": parent, "name": name, "sort_key": "a0", "created_at": 0, "updated_at": 0 }));
+                next.clone()
             });
             parent = Some(f.clone());
         }
         parent
-    };
-    let folder = folder_of(input["folder"].as_str().expect("a folder"), &mut folders);
-    for p in list("subfolders") {
-        folder_of(p.as_str().expect("folder paths"), &mut folders);
+    }
+
+    /// Those who share folders with the user.
+    fn owners(&self) -> impl Iterator<Item = Value> + '_ {
+        self.shares
+            .iter()
+            .filter(|s| s["owner"] != ME)
+            .map(|s| json!({ "id": s["owner"], "username": s["owner"], "display_name": s["owner"] }))
+    }
+}
+
+/// The data a tidying case shows: its folder and subfolders, their tasks in the order listed, in the
+/// folder or, in `subfolder_tasks`, the one their `folder` says, done ones latest first, and the job.
+fn tidy_data(input: &Value) -> (Snapshot, AiJob) {
+    let id = |n: usize| format!("00000000-0000-7000-8000-{n:012}");
+    let list = |k: &str| input[k].as_array().cloned().unwrap_or_default();
+    let mut tree = Tree::default();
+    let folder = tree.folder(input["folder"].as_str().expect("a folder"));
+    let tasks_in = list("subfolder_tasks").into_iter().chain(list("done_tasks")).filter_map(|t| t["folder"].as_str().map(str::to_owned));
+    for p in list("subfolders").iter().map(|p| p.as_str().expect("folder paths").to_owned()).chain(tasks_in) {
+        tree.folder(&p);
+    }
+    let people: Vec<Value> = tree.owners().collect();
+    for look in list("looks") {
+        let at = &tree.paths[look["folder"].as_str().expect("looks are of folders")];
+        let f = tree.folders.iter_mut().find(|f| f["id"] == at.as_str()).expect("folders listed");
+        f["color"] = look["color"].clone();
+        f["icon"] = look["icon"].clone();
     }
     let task_id = |n: i64| id(n as usize);
     let mut tasks = Vec::new();
     let mut dependencies = Vec::new();
-    let open = list("open_tasks");
+    let open: Vec<Value> = list("open_tasks").into_iter().chain(list("subfolder_tasks")).collect();
     let done = list("done_tasks");
     for (i, t) in open.iter().chain(&done).enumerate() {
         let n = t["number"].as_i64().expect("tasks have numbers");
+        let task_folder = t["folder"].as_str().map_or_else(|| folder.clone(), |path| Some(tree.paths[path].clone()));
+        // As the server writes them: minutes before the due, `start 30` before the start, `2026-12-15 10:00`.
+        let (mut by_due, mut by_start, mut at) = (Vec::new(), Vec::new(), Vec::new());
+        let items = match &t["remind"] {
+            Value::Array(all) => all.clone(),
+            Value::Null => Vec::new(),
+            one => vec![one.clone()],
+        };
+        for r in items {
+            match (r.as_u64(), r.as_str()) {
+                (Some(before), _) => by_due.push(json!({ "before": before })),
+                (_, Some(text)) => match text.strip_prefix("start ") {
+                    Some(m) => by_start.push(json!({ "before": m.parse::<u32>().expect("minutes before the start") })),
+                    None => {
+                        let (date, time) = text.split_once(' ').expect("a date and a time");
+                        at.push(json!({ "date": date, "time": time }));
+                    }
+                },
+                _ => panic!("reminders are numbers or text"),
+            }
+        }
+        let reminders = (!by_due.is_empty()).then(|| json!(by_due));
+        let start = t["start"].as_str().map(|s| s.split_once(' ').map_or((s, None), |(d, t)| (d, Some(t))));
         let due = t["due"].as_str().map(|d| {
             let (date, time) = d.split_once(' ').map_or((d, None), |(d, t)| (d, Some(t)));
             let repeat = t["repeat"].as_str().map(|r| {
@@ -630,31 +971,39 @@ fn tidy_data(input: &Value) -> (Snapshot, AiJob) {
                     "w" => "week",
                     _ => "month",
                 };
-                json!({ "every": every.parse::<u32>().expect("a number"), "unit": unit, "from": t["repeat_from"].as_str().unwrap_or("due"), "days": days })
+                json!({ "every": every.parse::<u32>().expect("a number"), "unit": unit, "from": t["repeat_from"].as_str().unwrap_or("due"), "days": days, "until": t["repeat_until"] })
             });
-            json!({ "date": date, "time": time, "remind_before": t["remind"], "repeat": repeat })
+            json!({ "date": date, "time": time, "reminders": reminders, "repeat": repeat })
         });
-        let due = due.map(|mut d| {
-            d.as_object_mut().unwrap().retain(|_, v| !v.is_null());
-            d
+        let due_after = t["due_after"].as_str().map(|a| {
+            let (days, time) = a.split_once(' ').map_or((a, None), |(d, t)| (d, Some(t)));
+            let days: u16 = days.strip_suffix('d').and_then(|d| d.parse().ok()).expect("due_after as 30d");
+            json!({ "days": days, "time": time, "reminders": reminders })
+        });
+        let [due, due_after] = [due, due_after].map(|d| {
+            d.map(|mut d| {
+                d.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+                d
+            })
         });
         tasks.push(json!({
-            "id": task_id(n), "number": n, "folder_id": folder, "title": t["title"], "description": t["description"].as_str().unwrap_or_default(),
+            "id": task_id(n), "number": n, "folder_id": task_folder, "title": t["title"], "description": t["description"].as_str().unwrap_or_default(),
             // Listed latest first.
-            "done_at": (i >= open.len()).then(|| 10_000 - i), "due": due, "sort_key": format!("a{i:02}1"),
-            "assignees": [], "created_at": 0, "updated_at": 0, "created_by": ME, "updated_by": ME, "created_via": null, "updated_via": null,
+            "done_at": (i >= open.len()).then(|| 10_000 - i), "due": due, "due_after": due_after, "sort_key": format!("a{i:02}1"),
+            "start": start.map(|s| s.0), "start_time": start.and_then(|s| s.1), "start_reminders": by_start, "remind_at": at,
+            "tags": t["tags"].as_array().cloned().unwrap_or_default(), "assignees": [], "created_at": 0, "updated_at": 0, "created_by": ME, "updated_by": ME, "created_via": null, "updated_via": null,
         }));
         for b in t["requires"].as_array().into_iter().flatten() {
             dependencies.push(json!({ "before": task_id(b.as_i64().expect("numbers")), "after": task_id(n), "created_at": 0 }));
         }
     }
     let snap = serde_json::from_value(
-        json!({ "folders": folders, "tasks": tasks, "dependencies": dependencies, "ai_jobs": [], "shares": [], "people": [] }),
+        json!({ "folders": tree.folders, "tasks": tasks, "dependencies": dependencies, "ai_jobs": [], "shares": tree.shares, "people": people }),
     )
     .expect("a snapshot");
     let job = serde_json::from_value(json!({
         "id": id(999), "folder_id": folder, "kind": "tidy", "text": input["request"], "local_time": input["local_time"],
-        "state": "running", "error": null, "created_at": 0, "updated_at": 0,
+        "state": "running", "error": null, "created_at": fixture_now(board(&snap, input).now()), "updated_at": 0,
     }))
     .expect("a job");
     (snap, job)
@@ -683,7 +1032,7 @@ fn ask_tidy(
     let (answer, checked) = match answer {
         Err(e) => (String::new(), Err(format!("出错：{e}"))),
         Ok(text) => {
-            let checked = tidy::parse(&text, &shown).map_err(|e| format!("出错：{e}")).map(|s| check_tidy(e, snap, &s));
+            let checked = tidy::parse(&text, &shown).map_err(|e| format!("出错：{e}")).map(|s| check_tidy(e, snap, input, &s));
             (text, checked)
         }
     };
@@ -695,19 +1044,51 @@ fn ask_tidy(
 }
 
 /// What is wrong with the suggestions `s` for `snap`, and how many of the facts all of them taken keep.
-fn check_tidy(e: &TidyExpect, snap: &Snapshot, s: &[Suggestion]) -> (Vec<String>, usize) {
-    let b = board(snap);
+fn check_tidy(e: &TidyExpect, snap: &Snapshot, input: &Value, s: &[Suggestion]) -> (Vec<String>, usize) {
+    let b = board(snap, input);
     let number = |id: &TaskId| b.task(*id).map(|t| t.number);
     let mut problems = Vec::new();
+    for (n, want) in &e.done_on {
+        let got: Vec<_> = s
+            .iter()
+            .filter_map(|s| match s {
+                Suggestion::Edit(t) if number(&t.task) == Some(*n) => match &t.done {
+                    Some(CompletionMark::Date(date)) => Some(date.as_str().to_owned()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        if got != [want.clone()] {
+            problems.push(format!("#{n} 的完成时间 {got:?}，应为 {want}"));
+        }
+    }
+    for (word, want) in &e.new_done_on {
+        let got: Vec<_> = s
+            .iter()
+            .filter_map(|s| match s {
+                Suggestion::Create(t) if squash(t.title.as_str()).contains(&squash(word)) => match &t.done {
+                    Some(CompletionMark::Date(date)) => Some(date.as_str().to_owned()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        if got != [want.clone()] {
+            problems.push(format!("新事项 {word} 的完成时间 {got:?}，应为 {want}"));
+        }
+    }
     let mut kinds = BTreeSet::new();
-    let (mut deleted, mut done, mut reopened, mut moved, mut due, mut new_due, mut touched) =
-        (vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+    let (mut deleted, mut done, mut reopened, mut moved, mut due, mut starts, mut new_due, mut touched) =
+        (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+    let (mut tagged, mut new_tagged) = (vec![], vec![]);
     let mut texts: HashMap<TaskId, (String, String)> =
         snap.tasks.iter().map(|t| (t.id, (t.title.as_str().into(), t.description.as_str().into()))).collect();
     let mut edges: HashSet<(TaskId, TaskId)> = snap.dependencies.iter().map(|d| (d.before, d.after)).collect();
     let mut created = Vec::new();
     let mut rewritten = Vec::new();
     let mut order = Vec::new();
+    let mut styled = Vec::new();
     for x in s {
         match x {
             Suggestion::Edit(t) => {
@@ -717,10 +1098,12 @@ fn check_tidy(e: &TidyExpect, snap: &Snapshot, s: &[Suggestion]) -> (Vec<String>
                 for (kind, on) in [
                     ("title", t.title.is_some()),
                     ("description", t.description.is_some()),
-                    ("due", t.due.is_some()),
-                    ("done", t.done == Some(true)),
-                    ("reopen", t.done == Some(false)),
+                    ("start", t.start.is_some()),
+                    ("due", t.due.is_some() || t.start_reminders.is_some() || t.remind_at.is_some()),
+                    ("done", matches!(t.done, Some(CompletionMark::State(true) | CompletionMark::Date(_)))),
+                    ("reopen", t.done == Some(CompletionMark::State(false))),
                     ("folder", t.folder.is_some()),
+                    ("tags", !t.tag.is_empty() || !t.untag.is_empty()),
                     ("after", !t.after.is_empty()),
                     ("unlink", !t.unlink.is_empty()),
                 ] {
@@ -735,16 +1118,32 @@ fn check_tidy(e: &TidyExpect, snap: &Snapshot, s: &[Suggestion]) -> (Vec<String>
                     text.1 = x.as_str().into();
                     rewritten.push(x.as_str().to_owned());
                 }
-                if let Some(d) = &t.due {
-                    due.push((n, due_text(d.as_ref())));
+                let now = b.task(t.task).expect("edits are of tasks there");
+                let start_time = match &t.start {
+                    Some(_) => t.start_time.clone().flatten(),
+                    None => now.start_time.clone(),
+                };
+                if let Some(start) = &t.start {
+                    let time = start_time.as_ref().map_or(String::new(), |t| format!(" {}", t.as_str()));
+                    starts.push((n, start.as_ref().map_or(String::new(), |d| format!("{}{time}", d.as_str()))));
+                }
+                if t.due.is_some() || t.start_reminders.is_some() || t.remind_at.is_some() {
+                    let d = t.due.as_ref().map_or(now.due.as_ref(), Option::as_ref);
+                    let by_start = t.start_reminders.as_ref().unwrap_or(&now.start_reminders);
+                    let at = t.remind_at.as_ref().unwrap_or(&now.remind_at);
+                    due.push((n, format!("{}{}", due_text(d), more_text(start_time.as_ref(), by_start, at)).trim().to_owned()));
                 }
                 match t.done {
-                    Some(true) => done.push(n),
-                    Some(false) => reopened.push(n),
+                    Some(CompletionMark::State(true) | CompletionMark::Date(_)) => done.push(n),
+                    Some(CompletionMark::State(false)) => reopened.push(n),
                     None => {}
                 }
                 if let Some(f) = t.folder {
-                    moved.push((n, b.path(Some(f))));
+                    moved.push((n, b.path(f)));
+                }
+                if !t.tag.is_empty() || !t.untag.is_empty() {
+                    let all = now.tags.iter().chain(&t.tag).filter(|g| !t.untag.contains(g));
+                    tagged.push((n, sorted(all.map(|g| g.as_str().to_owned()))));
                 }
                 edges.extend(t.after.iter().map(|a| (*a, t.task)));
                 for u in &t.unlink {
@@ -769,14 +1168,26 @@ fn check_tidy(e: &TidyExpect, snap: &Snapshot, s: &[Suggestion]) -> (Vec<String>
                 if let Some(d) = &c.due {
                     new_due.push((c.title.as_str().to_owned(), due_text(Some(d))));
                 }
+                if !c.tags.is_empty() {
+                    new_tagged.push((c.title.as_str().to_owned(), sorted(c.tags.iter().map(|g| g.as_str().to_owned()))));
+                }
                 edges.extend(c.after.iter().map(|a| (*a, c.create)).chain(c.before.iter().map(|x| (c.create, *x))));
             }
             Suggestion::Order(o) => {
                 kinds.insert("order");
                 order = o.order.iter().filter_map(number).collect();
                 // Those that change places among themselves.
-                let listed: Vec<i64> = b.tasks_in(snap.tasks[0].folder_id).iter().map(|t| t.number).filter(|n| order.contains(n)).collect();
+                let tidied = b.find_folder(input["folder"].as_str().expect("a folder")).expect("the folder tidied");
+                let listed: Vec<i64> = b.tasks_in(tidied).iter().map(|t| t.number).filter(|n| order.contains(n)).collect();
                 touched.extend(order.iter().zip(&listed).filter(|(a, b)| a != b).map(|(a, _)| *a));
+            }
+            Suggestion::Style(r) => {
+                kinds.insert("style");
+                styled.push((
+                    b.path(Some(r.style)),
+                    r.color.map(|c| c.map(String::from)),
+                    r.icon.map(|i| i.map(|i| i.as_str().to_owned())),
+                ));
             }
         }
     }
@@ -799,7 +1210,7 @@ fn check_tidy(e: &TidyExpect, snap: &Snapshot, s: &[Suggestion]) -> (Vec<String>
     {
         problems.push(format!("删除了 {} 项，应为 {n} 项", deleted.len()));
     }
-    for (what, want, got) in [("移动", &e.moved, &moved), ("截止时间", &e.due, &due)] {
+    for (what, want, got) in [("移动", &e.moved, &moved), ("截止时间", &e.due, &due), ("开始时间", &e.start, &starts)] {
         if let Some(want) = want
             && sorted(want.iter().cloned()) != sorted(got.iter().cloned())
         {
@@ -810,6 +1221,21 @@ fn check_tidy(e: &TidyExpect, snap: &Snapshot, s: &[Suggestion]) -> (Vec<String>
         match new_due.iter().find(|(t, _)| squash(t).contains(&squash(word))) {
             Some((_, got)) if got == want => {}
             got => problems.push(format!("新事项“{word}”的截止时间 {:?}，应为 {want:?}", got.map(|g| &g.1))),
+        }
+    }
+    if let Some(want) = &e.tags {
+        let want: Vec<(i64, Vec<String>)> = want.iter().map(|(n, tags)| (*n, sorted(tags.iter().cloned()))).collect();
+        if sorted(want.iter().cloned()) != sorted(tagged.iter().cloned()) {
+            problems.push(format!("标签 {tagged:?}，应为 {want:?}"));
+        }
+    }
+    if let Some(want) = &e.new_tags {
+        let fits = want.len() == new_tagged.len()
+            && want.iter().all(|(word, tags)| {
+                new_tagged.iter().any(|(t, got)| squash(t).contains(&squash(word)) && *got == sorted(tags.iter().cloned()))
+            });
+        if !fits {
+            problems.push(format!("新事项的标签 {new_tagged:?}，应为 {want:?}"));
         }
     }
     // The tasks a word names: those there once everything is taken with it in their titles.
@@ -859,6 +1285,41 @@ fn check_tidy(e: &TidyExpect, snap: &Snapshot, s: &[Suggestion]) -> (Vec<String>
         if got != e.order {
             problems.push(format!("顺序 {got:?}，应为 {:?}", e.order));
         }
+    }
+    if let Some(want) = &e.styled {
+        // Whether a colour or an icon given is one of those wanted; or none given, none wanted.
+        let fits = |want: &Looks, got: &Option<Option<String>>| match (want, got) {
+            (None, None) => true,
+            (Some(w), Some(g)) => w.iter().any(|w| g.as_ref().map_or(w == "default", |g| w == "*" || w == g)),
+            _ => false,
+        };
+        for (path, color, icon) in &styled {
+            match want.iter().find(|(p, ..)| p == path) {
+                None => problems.push(format!("不该改 {path} 的颜色和图标")),
+                Some((_, c, i)) => {
+                    if !fits(c, color) {
+                        problems.push(format!("{path} 的颜色 {color:?}，应为 {c:?}"));
+                    }
+                    if !fits(i, icon) {
+                        problems.push(format!("{path} 的图标 {icon:?}，应为 {i:?}"));
+                    }
+                }
+            }
+        }
+        for (path, ..) in want.iter().filter(|(p, ..)| !styled.iter().any(|(s, ..)| s == p)) {
+            problems.push(format!("没有改 {path} 的颜色和图标"));
+        }
+    }
+    let colors: Vec<Option<String>> = e
+        .apart
+        .iter()
+        .map(|path| match styled.iter().find(|(p, ..)| p == path) {
+            Some((_, Some(c), _)) => c.clone(),
+            _ => b.folder(b.find_folder(path).flatten().expect("apart lists folders the case has")).and_then(|f| f.color).map(String::from),
+        })
+        .collect();
+    if colors.iter().enumerate().any(|(i, c)| colors[..i].contains(c)) {
+        problems.push(format!("{} 的颜色有重复：{colors:?}", e.apart.join("、")));
     }
     let all: String = texts.values().map(|(t, d)| format!("{t}\n{d}\n")).collect();
     let flat = squash(&all);

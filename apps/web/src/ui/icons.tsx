@@ -1,10 +1,21 @@
 // Lucide icons drawn the way the design asks (24 grid, 1.8 stroke), plus the few Lucide lacks.
 
-import { type LucideIcon, createLucideIcon } from "lucide-react";
+import { Calendar, type LucideIcon, createLucideIcon } from "lucide-react";
+import { forwardRef } from "react";
+import { language } from "../i18n";
 
 export function Icon({ of: I, size = 20, width = 1.8 }: { of: LucideIcon; size?: number; width?: number }) {
   return <I size={size} strokeWidth={width} aria-hidden />;
 }
+
+/** 今天: a calendar with 今 written in it; in English, the day of the month, as a calendar's page shows. */
+export const Today: LucideIcon = forwardRef((props, ref) => (
+  <Calendar ref={ref} {...props}>
+    <text x="12" y="19.2" textAnchor="middle" fontSize={language === "zh" ? 11 : 10} fontWeight={600} fill="currentColor" stroke="none">
+      {language === "zh" ? "今" : new Date().getDate()}
+    </text>
+  </Calendar>
+));
 
 /** Waits for others. */
 export const Inbound = createLucideIcon("inbound", [

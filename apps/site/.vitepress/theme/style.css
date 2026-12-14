@@ -30,6 +30,17 @@ html.dark .light-only {
   display: none;
 }
 
+/* The ways to use it (guide/index.md), a picture each: two by two, one under another on a phone. */
+.modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+.modes img {
+  width: 100%;
+}
+
 /* The video on the home page, as wide as the screenshots. */
 .video {
   display: block;
@@ -42,4 +53,73 @@ html.dark .light-only {
 /* A table's first column labels its rows: on a phone it would wrap a character a line. */
 .vp-doc td:first-child {
   white-space: nowrap;
+}
+
+/* The sponsor page (sponsor.md): the words, and beside them on a wide screen the code to pay with, framed
+   in WeChat's green as its own codes are, to be known at a glance; the code itself on white whatever the
+   theme, which scanners read best. */
+.sponsor-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 40px;
+  align-items: center;
+}
+.sponsor-qr {
+  margin: 16px 0;
+  padding: 10px 12px 12px;
+  border-radius: 18px;
+  background: #07c160;
+  text-align: center;
+}
+.sponsor-qr .sponsor-brand {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: 0.08em;
+  color: #fff;
+}
+.sponsor-qr figure {
+  margin: 0;
+  padding: 12px 12px 8px;
+  border-radius: 12px;
+  background: #fff;
+}
+.sponsor-qr img {
+  display: block;
+  width: 220px;
+  height: 220px;
+}
+.sponsor-qr figcaption {
+  max-width: 220px;
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: #3c3c43;
+}
+.sponsor-qr .on-phone {
+  display: none;
+}
+@media (max-width: 640px) {
+  .sponsor-top {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+  /* Four buttons in a row don't fit a phone: two by two, rather than one left alone below. */
+  .VPHero .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .VPHero .action .VPButton {
+    display: block;
+    text-align: center;
+  }
+}
+@media (pointer: coarse) {
+  .sponsor-qr .on-desktop {
+    display: none;
+  }
+  .sponsor-qr .on-phone {
+    display: inline;
+  }
 }

@@ -11,23 +11,32 @@ import java.io.File
 
 /** The app's notification channels, which users can tune in the system settings. */
 object Channels {
-    /** Reminders: a banner at the top of the screen (docs/android.md#通知). */
+    /** Reminders: a banner at the top of the screen (docs/android/reminders.md#通知). */
     const val DUE = "due"
 
-    /** Reminders shown on the reminder card as well: a sound, no banner (docs/android.md#弹窗提醒). */
+    /** Reminders shown on the reminder card as well: a sound, no banner (docs/android/reminders.md#弹窗提醒). */
     const val DUE_QUIET = "due-quiet"
+
+    /** The daily digest: a banner, as reminders (docs/android/reminders.md#提醒). */
+    const val DIGEST = "digest"
 
     /** Changes made natively that the server turned down later (docs/android.md#原生发出的改动). */
     const val REFUSED = "refused"
 
-    /** Made at every start: the names follow the app, the user's settings stay. */
+    /** The community plugins' notifications: a banner, as reminders (docs/design/plugins.md#运行). */
+    const val PLUGINS = "plugins"
+
+    /** Made at every start, and as the language changes: the names follow the app, the user's settings stay. */
     fun create(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
+        val speaking = Language.speaking(context)
         manager.createNotificationChannels(
             listOf(
-                NotificationChannel(DUE, "截止提醒", NotificationManager.IMPORTANCE_HIGH),
-                NotificationChannel(DUE_QUIET, "截止提醒（弹窗时）", NotificationManager.IMPORTANCE_DEFAULT),
-                NotificationChannel(REFUSED, "未生效的改动", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(DUE, speaking.getString(R.string.channel_reminders), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(DUE_QUIET, speaking.getString(R.string.channel_reminders_card), NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(DIGEST, speaking.getString(R.string.channel_digest), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(REFUSED, speaking.getString(R.string.channel_refused), NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(PLUGINS, speaking.getString(R.string.channel_plugins), NotificationManager.IMPORTANCE_HIGH),
             ),
         )
         dropPlugin(context, manager)

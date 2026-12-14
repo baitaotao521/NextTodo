@@ -1,0 +1,96 @@
+.screen { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--surface); }
+.screen.anim-push { animation: push-in .36s var(--ease); }
+.screen.anim-pop { animation: pop-in .36s var(--ease); }
+@keyframes push-in { from { transform: translateX(100%); box-shadow: -20px 0 40px rgba(0,0,0,.12); } }
+@keyframes pop-in { from { transform: translateX(-28%); opacity: .6; } }
+
+/* The bar's height: lower on the pages with no way back, where nothing is in it until scrolled. */
+.screen { --nav-h: calc(44px * var(--text-scale)); }
+.screen.top { --nav-h: calc(32px * var(--text-scale)); }
+.nav { position: absolute; z-index: 5; top: 0; left: 0; right: 0; height: calc(var(--nav-h) + var(--safe-top)); padding: var(--safe-top) 8px 0;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; transition: background .2s, box-shadow .2s; }
+.screen.scrolled .nav { background: var(--bar-bg); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); box-shadow: 0 .5px 0 var(--outline-variant); }
+.nav-title { font-size: 18px; font-weight: 600; opacity: 0; transition: opacity .2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 56vw; }
+.screen.scrolled .nav-title { opacity: 1; }
+.back-btn { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 8px 0 2px; color: var(--primary); font-size: 17px; justify-self: start; }
+.icon-btn { width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; color: var(--on-surface-variant); transition: background-color .15s, box-shadow .15s; }
+.icon-btn:active { background-color: var(--press); }
+.icon-btn.sm { width: 32px; height: 32px; }
+/* With a mouse, what lights up under it, hovered, pressed or on, is a circle of 32 round its icon; it is still
+   40 to hit and to lay out. The smaller ones keep theirs. */
+@media (pointer: fine) { .icon-btn:not(.sm, .sb-fold, .fold-all, .md-tools *) { border: 4px solid transparent; background-clip: padding-box; } }
+:is(.cal-bar, .head-actions, .hero-actions) .icon-btn:is([aria-pressed="true"], .on) { background-color: var(--secondary-container); color: var(--on-secondary-container); }
+
+.scroll { flex: 1; overflow-y: auto; padding-top: calc(var(--nav-h) + var(--safe-top)); padding-bottom: calc(var(--tabbar-h) + 84px); scroll-padding-top: calc(var(--nav-h) + var(--safe-top)); }
+/* The time grid's page, and the month's with titles, keep their title row at the top, with the days
+   under it. The bar is opaque at once: fading in, it would show the grid scrolled to the hour under it. */
+.screen.pinned .nav { background: var(--surface); transition: none; }
+.screen.pinned .hero { position: sticky; top: 0; z-index: 7; background: var(--surface); }
+.screen .cal-top { scroll-margin-top: var(--hero); }
+.screen.pinned .cal-page.time .tg-head, .screen.pinned .cal-page.titles .cal-week { top: var(--hero); }
+.screen.pinned .cal-page.titles .cal-titled-day { scroll-margin-top: calc(var(--hero) + 28px); }
+.scroll.fill { display: flex; flex-direction: column; overflow: hidden; padding-bottom: var(--tabbar-h); }
+/* Nothing scrolls here, so a long folder name keeps to two lines and leaves the graph its room. */
+.scroll.fill .large-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.hero { display: flex; align-items: flex-end; justify-content: space-between; padding: 4px 16px 0; }
+/* A group right under the title, as the settings' first is. */
+.hero + .group { margin-top: 12px; }
+/* The calendar's title row (docs/ui/calendar.md): a finger turns the month by swiping. The buttons stay
+   for screen readers, whose swipes move between items. */
+.cal-hero { padding-bottom: 4px; }
+.cal-hero .cal-bar { flex: 1; min-width: 0; margin: 0; }
+@media (pointer: coarse) { .cal-hero .turn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+.text-btn.select-text { display: inline-flex; align-items: center; gap: 2px; padding: 0 6px 0 10px; }
+/* A long name breaks anywhere, before it would push the buttons beside it off the screen. */
+.large-title { margin: 0; font-size: 32px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; min-width: 0; overflow-wrap: anywhere; }
+.subtitle { margin: 4px 16px 6px; font-size: 15px; color: var(--on-surface-variant); }
+/* How syncing through a drive goes, under the date; the padding makes it easier to tap. */
+.sync-line { display: flex; align-items: center; gap: 5px; max-width: calc(100% - 32px); margin: -6px 16px 0; padding: 6px 0; font-size: 13px; color: var(--outline); }
+.sync-line > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sync-line svg { flex: none; }
+.sync-line.warn { color: var(--warn); }
+.avatar { width: 36px; height: 36px; border-radius: 18px; background: var(--primary); color: var(--on-primary); font-weight: 600; font-size: 15px; display: grid; place-items: center; margin-bottom: 4px; }
+.tab .avatar { width: 26px; height: 26px; font-size: 12px; margin: 0; }
+/* Drawn as the other tabs' icons are till its tab is the one on: filled, it looked chosen. */
+.tab:not(.on) .avatar { width: 22px; height: 22px; font-size: 11px; background: none; color: inherit; box-shadow: inset 0 0 0 1.7px currentColor; }
+
+/* ---------- tab bar ---------- */
+.tabbar { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; min-height: var(--tabbar-h); padding-bottom: var(--safe-bottom);
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--bar-bg); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); box-shadow: 0 -.5px 0 var(--outline-variant); }
+.tab { min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); }
+.tab-ic { width: 56px; height: 30px; border-radius: 15px; display: grid; place-items: center; transition: background .25s; }
+.tab.on { color: var(--on-surface); }
+.tab.on .tab-ic { background: var(--secondary-container); color: var(--on-secondary-container); }
+/* On one line, as `--tabbar-h` has room for under the quick add, the largest text on a narrow phone too;
+   the batch actions wrap, the quick add hidden then. */
+.tabbar:not(.batch-bar) .tab { white-space: nowrap; }
+/* A word longer than its column, as English's with the largest text on a narrow phone, cut with a “…”:
+   it would widen the column and push the last tab off the screen. */
+.tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.batch-bar .tab { color: var(--on-surface); }
+.batch-bar .tab.danger { color: var(--error); }
+.batch-bar .tab:disabled { opacity: .38; }
+.nav .batch-title { font-size: 18px; font-weight: 600; white-space: nowrap; }
+.nav .batch-all { justify-self: end; }
+
+/* Android's quick add card: a sheet at the bottom, the app it is over showing dimmed above it. */
+.in-card, .in-card body, .app.card { background: transparent; }
+.card-page { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
+.card-sheet { background: var(--surface); border-radius: 28px 28px 0 0; padding: 12px 0 calc(12px + var(--safe-bottom)); }
+.card .quick-add { position: relative; inset: auto; margin: 0 12px; box-shadow: none; }
+.card-note { margin: 0; padding: 14px 24px; color: var(--on-surface-variant); }
+.card-out { display: grid; justify-items: center; gap: 12px; padding: 12px 24px; text-align: center; color: var(--on-surface-variant); }
+.card-out p { margin: 0; }
+.card .snackbar { bottom: auto; top: calc(12px + var(--safe-top)); }
+
+/* Banners over the app on the app page (views/WebLocal.tsx): they take the top of the window, the
+   first under the system's bars, and the app the rest; on a phone as it keeps clear of those bars. */
+.banners { position: absolute; z-index: 6; top: 0; left: 0; right: 0; }
+.app.with-banner { --safe-top: var(--banner-h); }
+.banner { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 8px 4px 16px; font-size: 14px; text-align: start; }
+.banners > .banner:first-child { padding-top: calc(4px + var(--system-top)); }
+.banner > span { flex: 1; }
+.banner.warn { padding-right: 12px; background: var(--warn); color: var(--on-warn); font-weight: 600; }
+.banner.warn:active { opacity: .9; }
+.banner.remind { background: var(--secondary-container); color: var(--on-surface); }
+.banner .text-btn { min-height: 32px; padding: 0 10px; }

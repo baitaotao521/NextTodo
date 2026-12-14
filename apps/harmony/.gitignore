@@ -1,0 +1,13 @@
+/build/
+/entry/build/
+/oh_modules/
+/entry/oh_modules/
+/.hvigor/
+/.idea/
+/entry/.preview/
+/local.properties
+# DevEco's automatic signing for the developer's own Huawei account (docs/harmonyos.md#构建和发布).
+/.sign/
+/entry/src/main/resources/rawfile/web/
+# crates/harmony, which build.sh builds.
+/entry/libs/

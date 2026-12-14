@@ -1,4 +1,4 @@
-// Dragging rows to put them elsewhere (docs/ui.md#拖动): up or down a list, into a folder, about the
+// Dragging rows to put them elsewhere (docs/ui/drag.md): up or down a list, into a folder, about the
 // folder tree. A finger long-presses a row first, so as not to take a scroll or a swipe for a drag; a
 // mouse just drags it.
 
@@ -8,14 +8,17 @@ import type { FolderId } from "../api/types/FolderId";
 const HOLD_MS = 450;
 /** A finger moving further than this before the hold is over scrolls or swipes; a mouse moving this
  * far drags. */
-const SLOP = 8;
+export const SLOP = 8;
 const EDGE = 56;
 const SCROLL_STEP = 8;
 /** How long a folder folded away is held over before it unfolds. */
 const UNFOLD_MS = 700;
+/** How wide a row dragged out of its list is, over the folder tree say, so as to leave the folders seen. */
+const OUT_WIDTH = 220;
 
-/** The folder a row standing for one takes in: its `data-into`, empty for the root. */
-const intoOf = (row: HTMLElement): FolderId | null => row.dataset.into || null;
+/** What a row standing for a place takes in: its `data-into`, a folder's id, or none for the root; or a
+ * group of tags, `tag:` and its name. */
+const intoOf = (row: HTMLElement): string | null => row.dataset.into || null;
 
 /** The row standing for a folder under the pointer, other than the one `lifted`. */
 function intoUnder(x: number, y: number, lifted: HTMLElement): HTMLElement | null {
@@ -27,8 +30,11 @@ function intoUnder(x: number, y: number, lifted: HTMLElement): HTMLElement | nul
   );
 }
 
+/** What scrolls the page `el` is on: the main column's, the phone's or the desktop panel's. */
+export const scrollerOf = (el: HTMLElement) => el.closest<HTMLElement>(".scroll, .main-scroll, .panel-scroll")!;
+
 /** How far to scroll `scroller` with the pointer held near its top or bottom, over it. */
-function edgeStep(scroller: HTMLElement, x: number, y: number): number {
+export function edgeStep(scroller: HTMLElement, x: number, y: number): number {
   const box = scroller.getBoundingClientRect();
   if (x < box.left || x > box.right) return 0;
   return y < box.top + EDGE ? -SCROLL_STEP : y > box.bottom - EDGE ? SCROLL_STEP : 0;
@@ -55,30 +61,43 @@ function light(was: HTMLElement | null, now: HTMLElement | null) {
   if (now) now.dataset.drop = "";
 }
 
-interface Gesture {
+export interface Gesture {
   /** Whether a press on `row` may lift it. */
   can(row: HTMLElement): boolean;
-  lift(row: HTMLElement, x: number, y: number): void;
+  /** `held`: by holding it still, as on a phone, not by moving. */
+  lift(row: HTMLElement, x: number, y: number, held: boolean): void;
   move(x: number, y: number): void;
   /** Let go (`drop`), or cut short. */
   end(drop: boolean): void;
 }
 
 /** Hears a press on one of `rows` in `el` becoming a drag, and the drag's moves and end, wherever they
- * happen. Returns how to cut the drag short, and to stop hearing. */
-function hearDrags(el: HTMLElement, rows: string, g: Gesture): { cancel(): void; stop(): void } {
+ * happen: once up, the moves are the drag's alone, not also a swipe's under it. Returns how to cut the
+ * drag short, and to stop hearing, cutting it short too. */
+export function hearDrags(el: HTMLElement, rows: string, g: Gesture): { cancel(): void; stop(): void } {
   // The pointer whose press became a drag: letting it go is not also a tap.
   let spent: number | null = null;
   // A mouse's press has no timer: it drags as soon as it moves.
-  let press: { id: number; x: number; y: number; row: HTMLElement; timer?: ReturnType<typeof setTimeout> } | null = null;
-  let lifted: number | null = null;
+  let press: { id: number; x: number; y: number; row: HTMLElement; touched: EventTarget; timer?: ReturnType<typeof setTimeout> } | null = null;
+  /** The pointer whose press lifted a row, and what it touched. */
+  let lifted: { id: number; touched: EventTarget } | null = null;
+  // Once a row is up, the finger moves it instead of scrolling the page: heard on `el`, so that the
+  // browser waits for that from the touch's start, and on what it touched, which still has its touches
+  // should the row go meanwhile, as a calendar's page turns.
+  const still = (e: Event) => e.preventDefault();
+  const touchMove = (e: TouchEvent) => {
+    if (lifted !== null) e.preventDefault();
+  };
   const lift = () => {
-    const { id, x, y, row } = press!;
+    const { id, x, y, row, touched, timer } = press!;
     press = null;
-    lifted = id;
+    // Gone or changed while held.
+    if (!el.contains(row) || !g.can(row)) return;
     row.setPointerCapture(id);
+    lifted = { id, touched };
+    touched.addEventListener("touchmove", still, { passive: false });
     navigator.vibrate?.(10);
-    g.lift(row, x, y);
+    g.lift(row, x, y, timer !== undefined);
   };
   const cancelPress = () => {
     if (press) clearTimeout(press.timer);
@@ -87,7 +106,8 @@ function hearDrags(el: HTMLElement, rows: string, g: Gesture): { cancel(): void;
   const end = (drop: boolean) => {
     cancelPress();
     if (lifted === null) return;
-    spent = lifted;
+    spent = lifted.id;
+    lifted.touched.removeEventListener("touchmove", still);
     lifted = null;
     g.end(drop);
   };
@@ -96,17 +116,19 @@ function hearDrags(el: HTMLElement, rows: string, g: Gesture): { cancel(): void;
     // With Control held, a Mac takes the click for a right click: it opens the row's menu.
     if (!e.isPrimary || e.button !== 0 || e.ctrlKey || !row || !el.contains(row) || lifted !== null || !g.can(row)) return;
     spent = null;
-    press = { id: e.pointerId, x: e.clientX, y: e.clientY, row, timer: e.pointerType === "mouse" ? undefined : setTimeout(lift, HOLD_MS) };
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, row, touched: e.target!, timer: e.pointerType === "mouse" ? undefined : setTimeout(lift, HOLD_MS) };
   };
   const move = (e: PointerEvent) => {
     if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > SLOP) {
       if (press.timer === undefined) lift();
       else cancelPress();
     }
-    if (lifted === e.pointerId) g.move(e.clientX, e.clientY);
+    if (lifted?.id !== e.pointerId) return;
+    e.stopPropagation();
+    g.move(e.clientX, e.clientY);
   };
   const up = (e: PointerEvent) => {
-    if (press?.id === e.pointerId || lifted === e.pointerId) end(e.type === "pointerup");
+    if (press?.id === e.pointerId || lifted?.id === e.pointerId) end(e.type === "pointerup");
     // The click comes right after.
     if (spent === e.pointerId) setTimeout(() => (spent = null), 50);
   };
@@ -116,10 +138,6 @@ function hearDrags(el: HTMLElement, rows: string, g: Gesture): { cancel(): void;
     e.preventDefault();
     end(false);
   };
-  // Once a row is up, the finger moves it instead of scrolling the page.
-  const touchMove = (e: TouchEvent) => {
-    if (lifted !== null) e.preventDefault();
-  };
   const menu = (e: Event) => {
     if (press || lifted !== null) e.preventDefault();
   };
@@ -127,25 +145,27 @@ function hearDrags(el: HTMLElement, rows: string, g: Gesture): { cancel(): void;
     if (spent !== null) e.stopPropagation();
   };
   el.addEventListener("pointerdown", down);
-  // Moves and the release are heard wherever they happen, also outside `el`.
-  addEventListener("pointermove", move);
-  addEventListener("pointerup", up);
-  addEventListener("pointercancel", up);
+  // Moves and the release are heard wherever they happen, also outside `el`, and first: a row's swipe
+  // (rows.tsx) keeps its moves from what holds it.
+  addEventListener("pointermove", move, true);
+  addEventListener("pointerup", up, true);
+  addEventListener("pointercancel", up, true);
   addEventListener("blur", blur);
-  addEventListener("keydown", key);
+  // Before what Esc closes otherwise, such as the details (views/Desktop.tsx), whenever that listens from.
+  addEventListener("keydown", key, true);
   el.addEventListener("touchmove", touchMove, { passive: false });
   el.addEventListener("contextmenu", menu);
   el.addEventListener("click", click, true);
   return {
     cancel: () => end(false),
     stop() {
-      cancelPress();
+      end(false);
       el.removeEventListener("pointerdown", down);
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
-      removeEventListener("pointercancel", up);
+      removeEventListener("pointermove", move, true);
+      removeEventListener("pointerup", up, true);
+      removeEventListener("pointercancel", up, true);
       removeEventListener("blur", blur);
-      removeEventListener("keydown", key);
+      removeEventListener("keydown", key, true);
       el.removeEventListener("touchmove", touchMove);
       el.removeEventListener("contextmenu", menu);
       el.removeEventListener("click", click, true);
@@ -154,18 +174,37 @@ function hearDrags(el: HTMLElement, rows: string, g: Gesture): { cancel(): void;
 }
 
 export interface Drag {
-  /** Where the row at `from` may go, as places in the list without it. */
-  range(from: number): { min: number; max: number };
+  /** Where the row at `from` may go, first to last. */
+  places(from: number): Place[];
   /** The row at `from` was let go at place `to` in the list without it, which may be further up or
    * down than it may go. */
   drop(from: number, to: number): void;
-  /** Whether the row at `from` may go into `folder`, that of a row standing for one (`data-into`):
+  /** Whether the row at `from` may go into `into`, what a row standing for a place takes in (`data-into`):
    * one elsewhere under the pointer, or one of these rows, by its middle half. */
-  canInto(from: number, folder: FolderId | null): boolean;
-  /** The row at `from` was let go into `folder`. */
-  into(from: number, folder: FolderId | null): void;
+  canInto(from: number, into: string | null): boolean;
+  /** The row at `from` was let go into `into`. */
+  into(from: number, into: string | null): void;
   /** Rows stay put, as while tasks are being chosen. */
   off?: boolean;
+}
+
+/** A place a row may go, `at` that in the list without it, and the order the rows take then. */
+export interface Place {
+  at: number;
+  /** Where each row is now, top to bottom. */
+  rows(): number[];
+}
+
+/** Of `places`, first to last, the one closest to `target`. */
+export function nearest<P extends Place>(places: P[], target: number): P {
+  return places.reduce((best, p) => (Math.abs(p.at - target) < Math.abs(best.at - target) ? p : best));
+}
+
+/** The order of `count` rows with the one at `from` put at place `to`. */
+export function moved(count: number, from: number, to: number): number[] {
+  const rows = [...Array(count).keys()].filter((i) => i !== from);
+  rows.splice(to, 0, from);
+  return rows;
 }
 
 /** Drags the children of `list` that match `rows`, all as tall as each other. A drag stops without
@@ -177,19 +216,25 @@ export function useRowDrag(list: RefObject<HTMLDivElement | null>, rows: string,
   });
   useEffect(() => {
     const el = list.current!;
-    const scroller = el.closest<HTMLElement>(".scroll, .main-scroll")!;
+    const scroller = scrollerOf(el);
     const spring = springs();
     let l: {
       row: HTMLElement;
       rows: HTMLElement[];
       height: number;
       from: number;
+      startX: number;
       startY: number;
       startScroll: number;
+      /** Where the row was, how wide, and how far into it the pointer took it. */
+      left: number;
+      width: number;
+      grab: number;
       x: number;
       y: number;
-      min: number;
-      max: number;
+      places: Place[];
+      /** Where the rows are shown making way for it. */
+      shown?: Place;
       /** The rows take others in, as folders do: then the top or bottom quarter of one puts the row
        * before or after it. */
       nests: boolean;
@@ -200,8 +245,8 @@ export function useRowDrag(list: RefObject<HTMLDivElement | null>, rows: string,
       frame: number;
     } | null = null;
 
-    // The other rows make way where the row may go, or stay put while it is over a folder; its copy
-    // follows the pointer anyway.
+    // The other rows make way where the row may go, or stay put while it is over a folder or out of the
+    // list; its copy follows the pointer anyway, narrower out of the list.
     const layout = () => {
       const s = l!;
       const dy = s.y - s.startY + scroller.scrollTop - s.startScroll;
@@ -212,6 +257,8 @@ export function useRowDrag(list: RefObject<HTMLDivElement | null>, rows: string,
       const under = intoUnder(s.x, s.y, s.row);
       const elsewhere = under && !el.contains(under) ? under : null;
       const box = el.getBoundingClientRect();
+      const column = scroller.getBoundingClientRect();
+      const out = s.x < column.left || s.x > column.right;
       const here = s.nests && i !== s.from && part > 0.25 && part < 0.75 && s.x >= box.left && s.x <= box.right ? s.rows[i] : undefined;
       // A folder, whether or not the row may go into it: let go on one it may not, it goes back.
       const over = elsewhere ?? (here && "into" in here.dataset ? here : null);
@@ -220,24 +267,29 @@ export function useRowDrag(list: RefObject<HTMLDivElement | null>, rows: string,
       light(s.into, taken);
       s.into = taken;
       s.ghost.classList.toggle("into", !!taken);
-      s.ghost.style.transform = `translateY(${s.y - s.startY}px)`;
+      const width = out ? Math.min(OUT_WIDTH, s.width) : s.width;
+      // Narrower, the pointer stays on it, a little in from its end: its left end moves along as it narrows.
+      const grab = out ? Math.min(s.grab, width - 24) : s.grab;
+      s.ghost.style.width = `${width}px`;
+      s.ghost.style.left = `${s.left + s.grab - grab}px`;
+      s.ghost.style.transform = `translate(${s.x - s.startX}px, ${s.y - s.startY}px)`;
       // Before row `i` by its top half, after it by its bottom half; as places in the list without the
       // row lifted, those below it are one further up.
       const beside = i === s.from || !s.nests ? i : i - Number(i > s.from) + Number(part >= 0.5);
-      s.target = over ? s.from : Math.min(Math.max(beside, 0), s.rows.length - 1);
-      const to = Math.min(Math.max(s.target, s.min), s.max);
-      s.rows.forEach((r, k) => {
-        const shift = s.from < k && k <= to ? -s.height : to <= k && k < s.from ? s.height : 0;
-        r.style.transform = shift ? `translateY(${shift}px)` : "";
+      s.target = over || out ? s.from : Math.min(Math.max(beside, 0), s.rows.length - 1);
+      const place = nearest(s.places, s.target);
+      if (place === s.shown) return;
+      s.shown = place;
+      place.rows().forEach((r, k) => {
+        s.rows[r].style.transform = k === r ? "" : `translateY(${(k - r) * s.height}px)`;
       });
     };
-    // Near the top or bottom of the scrolling area, keep scrolling while the row is held there.
+    // Near the top or bottom of the scrolling area, keep scrolling while the row is held there; and where it
+    // goes anew each frame, as the sidebar may scroll under it too.
     const scroll = () => {
       const step = edgeStep(scroller, l!.x, l!.y);
-      if (step) {
-        scroller.scrollTop += step;
-        layout();
-      }
+      if (step) scroller.scrollTop += step;
+      layout();
       l!.frame = requestAnimationFrame(scroll);
     };
     const drags = hearDrags(el, rows, {
@@ -245,7 +297,7 @@ export function useRowDrag(list: RefObject<HTMLDivElement | null>, rows: string,
       lift(row, x, y) {
         const all = [...el.querySelectorAll<HTMLElement>(`:scope > ${rows}`)];
         const from = all.indexOf(row);
-        const { min, max } = latest.current.range(from);
+        const places = latest.current.places(from);
         const nests = all.some((r) => "into" in r.dataset);
         // The row in a copy of the list, which its look depends on, over the app.
         const ghost = el.cloneNode() as HTMLElement;
@@ -253,11 +305,36 @@ export function useRowDrag(list: RefObject<HTMLDivElement | null>, rows: string,
         ghost.ariaHidden = "true";
         ghost.append(row.cloneNode(true));
         const box = row.getBoundingClientRect();
-        Object.assign(ghost.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px` });
-        el.closest(".app")!.append(ghost);
-        l = { row, rows: all, height: row.offsetHeight, from, startY: y, startScroll: scroller.scrollTop, x, y, min, max, nests, target: from, into: null, ghost, frame: 0 };
-        row.dataset.lifted = "";
+        // What the folders there have unfolded folds away (drag.css), scrolling to keep the row in place.
         el.classList.add("reordering");
+        scroller.scrollTop += row.getBoundingClientRect().top - box.top;
+        // How far the row went all the same, near the top: where it would go is reckoned from where it is
+        // now, the copy staying under the pointer.
+        const off = row.getBoundingClientRect().top - box.top;
+        Object.assign(ghost.style, { left: `${box.left}px`, top: `${box.top + off}px`, width: `${box.width}px` });
+        el.closest(".app")!.append(ghost);
+        l = {
+          row,
+          rows: all,
+          height: row.offsetHeight,
+          from,
+          startX: x,
+          startY: y + off,
+          startScroll: scroller.scrollTop,
+          left: box.left,
+          width: box.width,
+          grab: x - box.left,
+          x,
+          y,
+          places,
+          nests,
+          target: from,
+          into: null,
+          ghost,
+          frame: 0,
+        };
+        row.dataset.lifted = "";
+        layout();
         l.frame = requestAnimationFrame(scroll);
       },
       move(x, y) {
@@ -292,6 +369,16 @@ export function useRowDrag(list: RefObject<HTMLDivElement | null>, rows: string,
       drags.stop();
     };
   }, [list, rows]);
+}
+
+/** Drags the children of `list` that match `rows` into a place elsewhere only, a folder in the sidebar
+ * say: they keep the order the app gives them, as those of Next do (docs/ui/drag.md). */
+export function useIntoDrag(list: RefObject<HTMLDivElement | null>, rows: string, drag: Pick<Drag, "canInto" | "into" | "off">) {
+  useRowDrag(list, rows, {
+    ...drag,
+    places: (from) => [{ at: from, rows: () => [...list.current!.querySelectorAll(`:scope > ${rows}`).keys()] }],
+    drop() {},
+  });
 }
 
 export interface TreeDrag {

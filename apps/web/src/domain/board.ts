@@ -3,24 +3,38 @@
 // A twin of `crates/core/src/board.rs`; both are checked against `fixtures/board.json`.
 
 import type { Attachment } from "../api/types/Attachment";
+import type { Base } from "./apply";
+import type { Completion } from "../api/types/Completion";
 import type { Folder } from "../api/types/Folder";
 import type { FolderId } from "../api/types/FolderId";
 import type { Person } from "../api/types/Person";
+import type { PluginBadge } from "../api/types/PluginBadge";
+import type { ReminderHandle } from "../api/types/ReminderHandle";
 import type { Share } from "../api/types/Share";
-import type { Snapshot } from "../api/types/Snapshot";
+import type { SortBy } from "../api/types/SortBy";
 import type { Task } from "../api/types/Task";
 import type { TaskId } from "../api/types/TaskId";
 import { isoDate, isoTime } from "./dates";
+import { nextDue, nextStart } from "./repeat";
+import { tr } from "../i18n";
 
-export type Status = "ready" | "waiting" | "done";
+export type Status = "ready" | "waiting" | "paused" | "done" | "dropped";
 
 /** Folder rank in the tree, manual order, id. */
 type Key = [number, string, string];
 
 const compare = (a: Key, b: Key) => a[0] - b[0] || cmp(a[1], b[1]) || cmp(a[2], b[2]);
 
+/** What a task goes by among those at its level before its manual order (`Board.order`): a deadline or
+ * start, none last, then a number. */
+type Lead = [string | null, number];
+
+const compareLead = (a: Lead, b: Lead) => (a[0] === b[0] ? 0 : a[0] === null ? 1 : b[0] === null ? -1 : cmp(a[0], b[0])) || a[1] - b[1];
+
 /** Plain string order, as Rust compares strings. */
 export const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+export const compareCompletion = (a: Completion, b: Completion) => cmp(a.done, b.done) || cmp(a.due, b.due) || a.again - b.again;
 
 /** Whether a task's title or description has `q`, given trimmed and in lower case. */
 export const matches = (t: Task, q: string) => t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q);
@@ -38,8 +52,40 @@ export const nowOf = (d: Date): Now => ({ today: isoDate(d), time: isoTime(d) })
 export const before = (now: Now, date: string, time?: string) =>
   date > now.today || (date === now.today && time !== undefined && now.time !== undefined && time > now.time);
 
+/** A day, and a time on it if any. */
+type Moment = { date: string; time?: string };
+
+/** When a repeating task done before holds up the tasks after it again: as its current occurrence
+ * begins, at its start or else on its due date (docs/design/repeat.md#重复). */
+function again(t: Task): Moment | null {
+  if (!t.due?.repeat || t.done_at !== null || !t.completions) return null;
+  return t.start !== null ? { date: t.start, time: t.start_time } : { date: t.due.date };
+}
+
+/** Whether `t` repeats and has been done before: when it holds up the tasks after it, it is that its
+ * time has come round again, which takes back no due date it gave them (docs/design/dates.md#前置完成后的截止). */
+export const comesRound = (t: Task) => again(t) !== null;
+
+/** Whether the tasks after `t` wait for it `now`: it is not done nor paused, and if it repeats, it has not been
+ * done yet or its current occurrence has begun (docs/design/repeat.md#重复). */
+export function holdsUp(t: Task, now: Now): boolean {
+  const a = again(t);
+  return t.done_at === null && !t.paused && (!a || !before(now, a.date, a.time));
+}
+
 /** A snapshot indexed for lookups, as of a moment, the user's `now`, for the user `me`. `null` as a
  * folder means the root, the user's own. */
+/** A task with a deadline. */
+export type Dated = Task & { due: NonNullable<Task["due"]> };
+const dated = (t: Task): t is Dated => !!t.due;
+
+/** When `t` is due, to sort by: a date without a time counts as the end of that day. */
+function deadline(t: Dated): string;
+function deadline(t: Task): string | null;
+function deadline(t: Task) {
+  return t.due ? `${t.due.date} ${t.due.time ?? "24:00"}` : null;
+}
+
 export class Board {
   private readonly tasks = new Map<TaskId, Task>();
   /** By owner and number: `${owner}#${number}`. */
@@ -58,11 +104,16 @@ export class Board {
   /** Position of each folder when the tree is listed top to bottom, root first. */
   private readonly rank = new Map<FolderId | null, number>();
   private readonly attached = new Map<TaskId, Attachment[]>();
+  private readonly records = new Map<TaskId, Completion[]>();
+  private readonly badged = new Map<TaskId, PluginBadge[]>();
+  private readonly handles: ReadonlyMap<TaskId, ReminderHandle>;
 
   private steps?: Map<TaskId, [number, number]>;
+  private firstAfter?: Map<TaskId, Dated>;
+  private chains?: Map<TaskId, TaskId>;
 
   constructor(
-    readonly snapshot: Snapshot,
+    readonly snapshot: Base,
     readonly now: Now,
     readonly me: string,
   ) {
@@ -97,6 +148,13 @@ export class Board {
     for (const a of snapshot.attachments) if (a.task_id) push(this.attached, a.task_id, a);
     // Ids are UUIDv7: in the order they were made.
     for (const list of this.attached.values()) list.sort((a, b) => cmp(a.id, b.id));
+    for (const c of snapshot.completions) push(this.records, c.task_id, c);
+    for (const list of this.records.values()) list.sort((a, b) => compareCompletion(b, a));
+    // Only an installed plugin puts badges on.
+    const installed = new Map(snapshot.plugins.flatMap((p) => (p.package ? [[p.id, p.package.installed_at]] : [])));
+    for (const b of snapshot.plugin_badges) push(this.badged, b.task, b);
+    this.handles = new Map(snapshot.reminder_handles.map((h) => [h.task, h]));
+    for (const list of this.badged.values()) list.sort((a, b) => installed.get(a.plugin)! - installed.get(b.plugin)! || cmp(a.plugin, b.plugin));
   }
 
   task(id: TaskId): Task | undefined {
@@ -105,6 +163,31 @@ export class Board {
 
   attachments(t: TaskId): Attachment[] {
     return this.attached.get(t) ?? [];
+  }
+
+  /** The attachments of the tasks in folder `f` and the folders in it, done and given up too, every one
+   * seen for the root; the latest added first (docs/ui/attachments.md#附件页). */
+  attachmentsIn(f: FolderId | null): { attachment: Attachment; task: Task }[] {
+    return this.snapshot.tasks
+      .filter((task) => this.inSubtree(task.folder_id, f))
+      .flatMap((task) => this.attachments(task.id).map((attachment) => ({ attachment, task })))
+      .sort((x, y) => y.attachment.created_at - x.attachment.created_at || cmp(y.attachment.id, x.attachment.id));
+  }
+
+  /** How the user last handled the reminder of task `t` at `at`, elsewhere too. */
+  handle(t: TaskId, at: number): ReminderHandle | undefined {
+    const h = this.handles.get(t);
+    return h?.at === at ? h : undefined;
+  }
+
+  /** The plugins' badges on task `t`, in the order the plugins were installed. */
+  badges(t: TaskId): PluginBadge[] {
+    return this.badged.get(t) ?? [];
+  }
+
+  /** The records of the times repeating task `t` was done, the latest first. */
+  completions(t: TaskId): Completion[] {
+    return this.records.get(t) ?? [];
   }
 
   /** The task with `number` among those of `owner`, a user id. */
@@ -116,9 +199,10 @@ export class Board {
     return this.people.get(id);
   }
 
-  /** Someone's display name; their id if this copy doesn't know them yet. */
+  /** Someone's display name; for someone this copy doesn't know, no longer sharing a folder with the
+   * user or deleted, `已离开的成员` (docs/design.md#账号). */
   name(id: string): string {
-    return this.people.get(id)?.display_name ?? id;
+    return this.people.get(id)?.display_name ?? tr("已离开的成员");
   }
 
   private username(id: string): string {
@@ -151,13 +235,28 @@ export class Board {
     return owner === this.me ? `#${t.number}` : `@${this.username(owner)}#${t.number}`;
   }
 
-  /** Whether the user is to do it: in a shared folder, if it is assigned to them or to nobody. */
+  /** Whether the user can change what is in folder `f`: not where it is shared with them only to view
+   * (docs/design/sharing.md). */
+  editable(f: FolderId | null): boolean {
+    return !this.share(f)?.viewers.includes(this.me);
+  }
+
+  /** Whether the user is to do it: in a shared folder they can change, if it is assigned to them or to
+   * nobody. */
   mine(t: Task): boolean {
-    return !this.share(t.folder_id) || !t.assignees.length || t.assignees.includes(this.me);
+    return !this.share(t.folder_id) || (this.editable(t.folder_id) && (!t.assignees.length || t.assignees.includes(this.me)));
+  }
+
+  /** Whether it is on the user's calendars: theirs to do, or in a shared folder whose others' tasks
+   * they have not taken off them (docs/design/sharing.md). The prefs are not known yet from a server
+   * that has none. */
+  onCalendar(t: Task): boolean {
+    const share = this.share(t.folder_id);
+    return this.mine(t) || (share !== undefined && !this.snapshot.prefs?.calendar_only_mine?.includes(share.folder_id));
   }
 
   /** Whether `a` and `b` are in the same place, where tasks can be linked: both private, or in the
-   * same shared folder (docs/design.md#共享). */
+   * same shared folder (docs/design/sharing.md). */
   together(a: Task, b: Task): boolean {
     return this.sharedRoot(a.folder_id) === this.sharedRoot(b.folder_id);
   }
@@ -181,12 +280,45 @@ export class Board {
     return this.linked(this.dependents, t);
   }
 
+  /** The tasks after `t` still open and theirs, not past one ended: those giving it up can give up
+   * with it (docs/design.md#放弃); without `paused`, not past a paused one either, which waits for nothing. */
+  openAfter(t: Task, paused = true): Task[] {
+    const found = new Map<TaskId, Task>();
+    const todo = this.after(t);
+    for (let a = todo.pop(); a; a = todo.pop()) {
+      if (a.done_at === null && (paused || !a.paused) && a.id !== t.id && !found.has(a.id)) {
+        found.set(a.id, a);
+        todo.push(...this.after(a));
+      }
+    }
+    return this.sort([...found.values()]);
+  }
+
+  /** The chain `t` is in, by the ID of one of its tasks: those linked to it by dependencies either way,
+   * directly or through others. One linked to none is a chain of its own. */
+  chainOf(t: Task): TaskId {
+    if (!this.chains) {
+      const chains = new Map<TaskId, TaskId>();
+      for (const id of this.tasks.keys()) {
+        const todo = [id];
+        for (let at = todo.pop(); at !== undefined; at = todo.pop()) {
+          if (chains.has(at)) continue;
+          chains.set(at, id);
+          todo.push(...(this.prerequisites.get(at) ?? []), ...(this.dependents.get(at) ?? []));
+        }
+      }
+      this.chains = chains;
+    }
+    return this.chains.get(t.id)!;
+  }
+
   private linked(edges: Map<TaskId, TaskId[]>, t: Task): Task[] {
     return this.sort((edges.get(t.id) ?? []).map((id) => this.tasks.get(id)!));
   }
 
   status(t: Task): Status {
-    if (t.done_at !== null) return "done";
+    if (t.done_at !== null) return t.dropped ? "dropped" : "done";
+    if (t.paused) return "paused";
     return this.waitingOn(t) === 0 && !this.notStarted(t) ? "ready" : "waiting";
   }
 
@@ -195,44 +327,84 @@ export class Board {
     return t.start !== null && before(this.now, t.start, t.start_time);
   }
 
-  /** When the first of the user's open tasks still to start does: the date, and the time if it has
-   * one. Shown with what is ready, so that what shows it can be fetched again then. */
-  nextStart(): { date: string; time?: string } | null {
-    let next: { date: string; time?: string } | null = null;
+  /** When the first open task on the user's calendars still to start does, or a repeating task holds up the
+   * open tasks after it again, which may change what is ready and the deadlines those before it are
+   * to make (`dueBy`): the date, and the time if it has one. Shown with what is ready, so that what
+   * shows it can be fetched again then. */
+  nextStart(): Moment | null {
+    const moments: Moment[] = [];
     for (const t of this.snapshot.tasks) {
-      if (t.done_at !== null || t.start === null || !this.mine(t) || !before(this.now, t.start, t.start_time)) continue;
+      if (t.done_at === null && !t.paused && this.onCalendar(t) && t.start !== null) moments.push({ date: t.start, time: t.start_time });
+    }
+    for (const [id, after] of this.dependents) {
+      const t = this.tasks.get(id)!;
+      const a = !t.paused && after.some((x) => this.tasks.get(x)!.done_at === null && !this.tasks.get(x)!.paused) && again(t);
+      if (a) moments.push(a);
+    }
+    let next: Moment | null = null;
+    for (const m of moments) {
+      if (!before(this.now, m.date, m.time)) continue;
       // A date alone starts the day: before any time on it.
-      if (!next || cmp(t.start, next.date) < 0 || (t.start === next.date && cmp(t.start_time ?? "", next.time ?? "") < 0)) {
-        next = { date: t.start, time: t.start_time };
-      }
+      if (!next || cmp(m.date, next.date) < 0 || (m.date === next.date && cmp(m.time ?? "", next.time ?? "") < 0)) next = m;
     }
     return next;
   }
 
-  /** How many prerequisites are not done yet. */
-  waitingOn(t: Task): number {
-    return (this.prerequisites.get(t.id) ?? []).filter((id) => this.tasks.get(id)!.done_at === null).length;
+  /** How many prerequisites the task still waits for, now or at another moment `at`. */
+  waitingOn(t: Task, at = this.now): number {
+    return (this.prerequisites.get(t.id) ?? []).filter((id) => this.holdsUp(this.tasks.get(id)!, at)).length;
+  }
+
+  holdsUp(t: Task, at = this.now): boolean {
+    return holdsUp(t, at);
+  }
+
+  /** Whether a repeating task done now would still hold up the tasks after it: its next time has
+   * begun by now too, as one caught up on is due today again. */
+  private heldAgain(t: Task): boolean {
+    const next = t.due?.repeat && nextDue(t.due.repeat, t.due.date, this.now.today);
+    if (!t.due || !next) return false;
+    return t.start !== null ? !before(this.now, nextStart(t.due, t.start, t.start_time, next), t.start_time) : !before(this.now, next);
   }
 
   /** Tasks that become ready once this one is done. */
   unlocks(t: Task): Task[] {
-    if (t.done_at !== null) return [];
-    return this.after(t).filter((a) => a.done_at === null && this.waitingOn(a) === 1 && !this.notStarted(a));
+    if (!this.holdsUp(t) || this.heldAgain(t)) return [];
+    return this.after(t).filter((a) => a.done_at === null && !a.paused && this.waitingOn(a) === 1 && !this.notStarted(a));
+  }
+
+  /** Each task holding up open tasks after it, directly or through others holding them up, and the one
+   * of them due first, where it is due before the task itself, or the task has no deadline; of those
+   * due at once, the first by ID (docs/design/dates.md#后续的截止). */
+  dueBy(): ReadonlyMap<TaskId, Dated> {
+    if (!this.firstAfter) {
+      const first = new Map<TaskId, Dated>();
+      const sooner = (c: Dated, than: Dated) => deadline(c) < deadline(than) || (deadline(c) === deadline(than) && c.id < than.id);
+      // Those after a task before it.
+      for (const id of this.inOrder().reverse()) {
+        if (!this.holdsUp(this.tasks.get(id)!)) continue;
+        let soonest: Dated | undefined;
+        for (const a of this.dependents.get(id) ?? []) {
+          const after = this.tasks.get(a)!;
+          if (after.done_at !== null || after.paused) continue;
+          for (const c of [dated(after) ? after : undefined, first.get(a)]) if (c && (!soonest || sooner(c, soonest))) soonest = c;
+        }
+        if (soonest) first.set(id, soonest);
+      }
+      for (const [id, s] of first) {
+        const own = deadline(this.tasks.get(id)!);
+        if (own !== null && own <= deadline(s)) first.delete(id);
+      }
+      this.firstAfter = first;
+    }
+    return this.firstAfter;
   }
 
   /** Which step a task linked to others is along its dependencies, and how many there are on the
    * longest chain through it (docs/design.md#关联进度). Done tasks are steps too. */
   step(t: Task): [number, number] | undefined {
     if (!this.steps) {
-      // Kahn's algorithm: each task after its prerequisites.
-      const waiting = new Map([...this.prerequisites].map(([id, b]) => [id, b.length]));
-      const order = [...this.dependents.keys()].filter((id) => !waiting.has(id));
-      for (let i = 0; i < order.length; i++)
-        for (const next of this.dependents.get(order[i]) ?? []) {
-          const n = waiting.get(next)! - 1;
-          waiting.set(next, n);
-          if (n === 0) order.push(next);
-        }
+      const order = this.inOrder();
       const longest = (edges: Map<TaskId, TaskId[]>, counted: Map<TaskId, number>, id: TaskId) =>
         1 + Math.max(0, ...(edges.get(id) ?? []).map((other) => counted.get(other)!));
       const depth = new Map<TaskId, number>();
@@ -242,6 +414,19 @@ export class Board {
       this.steps = new Map(order.map((id) => [id, [depth.get(id)!, depth.get(id)! + height.get(id)! - 1]]));
     }
     return this.steps.get(t.id);
+  }
+
+  /** The tasks linked to others, each after its prerequisites (Kahn's algorithm). */
+  private inOrder(): TaskId[] {
+    const waiting = new Map([...this.prerequisites].map(([id, b]) => [id, b.length]));
+    const order = [...this.dependents.keys()].filter((id) => !waiting.has(id));
+    for (let i = 0; i < order.length; i++)
+      for (const next of this.dependents.get(order[i]) ?? []) {
+        const n = waiting.get(next)! - 1;
+        waiting.set(next, n);
+        if (n === 0) order.push(next);
+      }
+    return order;
   }
 
   /** The tasks on a shortest dependency chain from `from` to `to`, if there is one: linking
@@ -292,6 +477,16 @@ export class Board {
     return n;
   }
 
+  /** Whether task `t` is in “接下来” picked from folder `from`: inside it, with no folder hidden from
+   * “接下来” on the way, `from` itself aside (docs/design.md#接下来). */
+  inNext(t: Task, from: FolderId | null): boolean {
+    const hidden = this.snapshot.prefs?.hidden_from_next ?? [];
+    for (let cur = t.folder_id; ; cur = this.folders.get(cur)!.parent_id) {
+      if (cur === from) return true;
+      if (cur === null || hidden.includes(cur)) return false;
+    }
+  }
+
   /** Whether `f` is `root` or inside it. */
   inSubtree(f: FolderId | null, root: FolderId | null): boolean {
     for (let cur = f; ; cur = this.folders.get(cur)!.parent_id) {
@@ -306,9 +501,10 @@ export class Board {
   }
 
   /** Whether folder `f` may move into `parent`: not into itself or a folder inside it, nor into a
-   * shared folder when it is one or has one inside (docs/design.md#共享). */
+   * shared folder when it is one or has one inside, nor out of or into one shared with the user only to
+   * view (docs/design/sharing.md). */
   canMove(f: FolderId, parent: FolderId | null): boolean {
-    return !this.inSubtree(parent, f) && !(this.sharedRoot(parent) && this.sharesWithin(f));
+    return !this.inSubtree(parent, f) && !(this.sharedRoot(parent) && this.sharesWithin(f)) && this.editable(f) && this.editable(parent);
   }
 
   /** `/` for the root, otherwise `/工作/网站改版`; `@alice/装修/水电` in a folder Alice shares. */
@@ -318,28 +514,36 @@ export class Board {
     return share && share.owner !== this.me ? `@${this.username(share.owner)}/${names.join("/")}` : `/${names.join("/")}`;
   }
 
+  /** The folders from the top down to `f`, none for the root. */
+  private path(f: FolderId | null): FolderId[] {
+    const path = [];
+    for (let cur = f; cur !== null; cur = this.folders.get(cur)!.parent_id) path.unshift(cur);
+    return path;
+  }
+
   private names(f: FolderId | null): string[] {
-    const names = [];
-    for (let cur = f; cur !== null; ) {
-      const folder = this.folders.get(cur)!;
-      names.unshift(folder.name);
-      cur = folder.parent_id;
-    }
-    return names;
+    return this.path(f).map((id) => this.folders.get(id)!.name);
   }
 
   /** Where a folder is, as people read it: `学习 / 毕业论文`, `根目录`, or `Alice 的装修 / 水电` in a
    * folder Alice shares. */
   place(f: FolderId | null): string {
-    if (!f) return this.folderName(null);
+    return this.crumbs(f)
+      .map(([, name]) => name)
+      .join(" / ");
+  }
+
+  /** The same, folder by folder from the top: `学习`, `毕业论文`. */
+  crumbs(f: FolderId | null): [FolderId | null, string][] {
+    if (!f) return [[null, this.folderName(null)]];
     const share = this.share(f);
-    const place = this.names(f).join(" / ");
-    return share && share.owner !== this.me ? `${this.name(share.owner)} 的${place}` : place;
+    const theirs = share && share.owner !== this.me ? tr("{{v1}} 的", { v1: this.name(share.owner) }) : "";
+    return this.path(f).map((id, i) => [id, `${i ? "" : theirs}${this.folders.get(id)!.name}`]);
   }
 
   /** A folder's name, or `根目录`. */
   folderName(f: FolderId | null): string {
-    return f ? this.folders.get(f)!.name : "根目录";
+    return f ? this.folders.get(f)!.name : tr("根目录");
   }
 
   /** The folder at a path such as `/工作/网站改版` (the leading `/` is optional) or `@alice/装修`. */
@@ -373,22 +577,36 @@ export class Board {
   /** Tasks directly in a folder: unfinished ones in dependency order, then finished ones, most
    * recently finished first. */
   tasksIn(f: FolderId | null): Task[] {
-    const tasks = this.contents(f);
-    const done = tasks.filter((t) => t.done_at !== null).sort((a, b) => b.done_at! - a.done_at! || cmp(a.id, b.id));
-    return [...this.order(tasks.filter((t) => t.done_at === null), (t) => t.done_at === null), ...done];
+    return [...this.order(this.contents(f).filter((t) => t.done_at === null), (t) => t.done_at === null, this.sortBy(f)), ...this.ended(f)];
   }
 
-  /** Ready tasks of the user's, in the order of `byDue`. */
+  /** How folder `f` lists its tasks: by its own `sort_by`, the root's by the user's settings. One just
+   * deleted elsewhere, still shown a moment, in manual order. */
+  sortBy(f: FolderId | null): SortBy | undefined {
+    return f === null ? this.snapshot.prefs?.root_sort_by : this.folder(f)?.sort_by;
+  }
+
+  /** The tasks ended in folder `f`, most recently ended first. */
+  ended(f: FolderId | null): Task[] {
+    return this.contents(f)
+      .filter((t) => t.done_at !== null)
+      .sort((a, b) => b.done_at! - a.done_at! || cmp(a.id, b.id));
+  }
+
+  /** Ready tasks of the user's, as `byDue` sorts them, but by the deadline each is to make: that of a
+   * task after it, should it be due first (`dueBy`). */
   next(): Task[] {
-    return this.byDue([...this.tasks.values()].filter((t) => this.mine(t) && this.status(t) === "ready"));
+    return this.byDue(
+      [...this.tasks.values()].filter((t) => this.mine(t) && this.status(t) === "ready"),
+      (t) => this.dueBy().get(t.id) ?? t,
+    );
   }
 
   /** Tasks with a due date first, earliest first (a date without a time counts as the end of that
-   * day), then the rest in folder order and manual order. */
-  byDue(list: Task[]): Task[] {
-    const due = (t: Task) => (t.due ? `${t.due.date} ${t.due.time ?? "24:00"}` : null);
+   * day), then the rest in folder order and manual order; each by the deadline of `by` it. */
+  byDue(list: Task[], by = (t: Task) => t): Task[] {
     return list
-      .map((t) => ({ t, due: due(t), key: this.key(t) }))
+      .map((t) => ({ t, due: deadline(by(t)), key: this.key(t) }))
       .sort((a, b) => {
         if (a.due !== b.due) {
           if (a.due === null) return 1;
@@ -406,13 +624,15 @@ export class Board {
   }
 
   /** Orders tasks so that every task comes after the tasks it depends on, directly or through other
-   * tasks for which `through` holds; otherwise in folder order and manual order. Among the tasks
-   * that can go next, the one earliest in manual order goes first. */
-  order(tasks: Task[], through: (t: Task) => boolean): Task[] {
-    const members = new Set(tasks.map((t) => t.id));
+   * tasks for which `through` holds, right after the last of them, with its own after it in turn
+   * (docs/design.md#排序); otherwise in folder order and manual order. Among the tasks freed by the
+   * same one, the one first `by` goes first, then the one earliest in manual order, by the sort keys of
+   * `tasks`, which may be ones they are yet to have. */
+  order(tasks: Task[], through: (t: Task) => boolean, by?: SortBy): Task[] {
+    const members = new Map(tasks.map((t) => [t.id, t]));
     // The members and the tasks through which they depend on each other.
     const relevant = new Set<TaskId>();
-    const stack = [...members];
+    const stack = [...members.keys()];
     while (stack.length) {
       const id = stack.pop()!;
       if (relevant.has(id)) continue;
@@ -421,34 +641,55 @@ export class Board {
         if (members.has(p) || through(this.tasks.get(p)!)) stack.push(p);
       }
     }
-    // Kahn's algorithm. The other tasks go as soon as nothing holds them back; members wait in the
-    // heap for their turn in manual order.
+    // Kahn's algorithm. The other tasks go as soon as nothing holds them back; members wait in heaps
+    // for their turn in manual order, those freed by the member listed last in a heap of their own,
+    // which goes before the ones below it.
     const waiting = new Map<TaskId, number>();
     for (const id of relevant) waiting.set(id, (this.prerequisites.get(id) ?? []).filter((p) => relevant.has(p)).length);
     const free = [...waiting].filter(([, n]) => n === 0).map(([id]) => id);
-    const heap = new Heap<Task>((a, b) => compare(this.key(a), this.key(b)));
-    const list: Task[] = [];
-    for (;;) {
-      let id: TaskId;
-      if (free.length) {
-        id = free.pop()!;
-        if (members.has(id)) {
-          heap.push(this.tasks.get(id)!);
-          continue;
-        }
-      } else if (heap.size) {
-        const t = heap.pop();
-        list.push(t);
-        id = t.id;
-      } else {
-        break;
-      }
+    const release = (id: TaskId) => {
       for (const next of this.dependents.get(id) ?? []) {
         const n = waiting.get(next);
         if (n === undefined) continue;
         waiting.set(next, n - 1);
         if (n === 1) free.push(next);
       }
+    };
+    // What it goes by before its manual order: the deadline it is to make, its start, or when it was made,
+    // latest first; one without a deadline or start after those with one.
+    // One finished, kept in its place while its chain goes on (docs/ui/settings.md), goes by those after it
+    // here or unfinished; filled from the last of a chain back.
+    const kept = new Map<TaskId, string | null>();
+    const due = (t: Task): string | null => (t.done_at === null ? deadline(this.dueBy().get(t.id) ?? t) : (kept.get(t.id) ?? null));
+    if (by === "due")
+      for (const id of this.inOrder().reverse()) {
+        const t = members.get(id);
+        if (!t || t.done_at === null) continue;
+        const dues = this.after(t).map((a) => (a.done_at === null || members.has(a.id) ? due(a) : null));
+        kept.set(id, dues.reduce((x, y) => (x === null || (y !== null && y < x) ? y : x), null));
+      }
+    const lead = (t: Task): Lead => {
+      if (by === "due") return [due(t), 0];
+      if (by === "start") return [t.start ? `${t.start} ${t.start_time ?? ""}` : null, 0];
+      return ["", by === "created" ? -t.created_at : 0];
+    };
+    const leads = new Map(tasks.map((t) => [t.id, lead(t)]));
+    const byKey = (a: Task, b: Task) => compareLead(leads.get(a.id)!, leads.get(b.id)!) || compare(this.key(a), this.key(b));
+    const heaps = [new Heap<Task>(byKey)];
+    const list: Task[] = [];
+    for (;;) {
+      while (free.length) {
+        const id = free.pop()!;
+        const member = members.get(id);
+        if (member) heaps.at(-1)!.push(member);
+        else release(id);
+      }
+      while (heaps.length > 1 && !heaps.at(-1)!.size) heaps.pop();
+      if (!heaps.at(-1)!.size) break;
+      const t = heaps.at(-1)!.pop();
+      list.push(t);
+      heaps.push(new Heap<Task>(byKey));
+      release(t.id);
     }
     return list;
   }
@@ -456,6 +697,27 @@ export class Board {
   private key(t: Task): Key {
     return [this.rank.get(t.folder_id)!, t.sort_key, t.id];
   }
+}
+
+/** For a folder's ended tasks, most recently ended first, those staying in place among its open ones
+ * (docs/ui/settings.md): the `keep` most recent besides those just ended, `lingering` a moment; with
+ * `chains`, those in a chain with a task not ended, or lingering. And of them those folding away now, as
+ * the `leaving` ones stop lingering. */
+export function keptEnded(board: Board, keep: number, chains: boolean, lingering: ReadonlySet<TaskId>, leaving: ReadonlySet<TaskId>) {
+  const kept = (lingering: ReadonlySet<TaskId>) => {
+    const going = new Set(chains ? board.snapshot.tasks.filter((t) => t.done_at === null || lingering.has(t.id)).map((t) => board.chainOf(t)) : []);
+    return (ended: Task[]) => {
+      const count = keep + ended.filter((t) => lingering.has(t.id)).length;
+      return new Set(ended.filter((t, i) => i < count || going.has(board.chainOf(t))).map((t) => t.id));
+    };
+  };
+  const now = kept(lingering);
+  const after = kept(new Set([...lingering].filter((id) => !leaving.has(id))));
+  return (ended: Task[]) => {
+    const shown = now(ended);
+    const later = after(ended);
+    return { shown, folding: new Set([...shown].filter((id) => !later.has(id))) };
+  };
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V) {

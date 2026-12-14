@@ -1,4 +1,4 @@
-//! Turning syncing through a drive on and off in the settings (docs/local.md#开启, #停止), and
+//! Turning syncing through a drive on and off in the settings (docs/local/drive.md#开启, #停止), and
 //! resuming it as the app starts.
 
 use std::collections::HashMap;
@@ -8,7 +8,6 @@ use std::sync::Arc;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use nexttodo_core::model::AttachmentId;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -16,34 +15,53 @@ use uuid::Uuid;
 
 use super::commit;
 use super::remote::{Created, Failed, Remote};
+#[cfg(not(target_family = "wasm"))]
 use super::s3::S3;
+#[cfg(not(target_family = "wasm"))]
 use super::webdav::WebDav;
-use super::{Drive, Status, read_in, snapshot, snapshots};
+use super::worker::{self, read_in, snapshots};
+use super::{Drive, Status, Trouble, WAIT, snapshot};
 use crate::auth::Auth;
-use crate::error::{ApiError, Json};
-use crate::{AppState, Db, backup};
+use crate::error::{ApiError, Json, Said};
+use crate::{AppState, Db, backup, store};
+use nexttodo_core::tr;
 
 /// Which generation of the drive's folder is the one, written last when it is made.
 pub(crate) const POINTER: &str = "nexttodo.json";
-/// The layout of the folder this version of the app writes and reads.
+/// The layout of the folder this version of the app writes, and the newest it reads
+/// (docs/local.md#格式版本).
 const FORMAT: i64 = 1;
 /// Where the drive's settings are kept, in the data directory: not in the database, so that
 /// backups, snapshots and the drive never have them.
 const CONFIG: &str = "sync.json";
+/// How this version of the app keeps them, and the newest it reads (docs/local.md#格式版本).
+const CONFIG_FORMAT: i64 = 1;
+
+/// What `CONFIG` holds.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    format: i64,
+    drive: Config,
+}
+
+/// Just the format of a file, read first: in a newer one, the rest may be anything.
+#[derive(Deserialize)]
+struct Format {
+    format: i64,
+}
 
 #[derive(Deserialize)]
 pub(crate) struct Pointer {
-    format: i64,
     pub id: String,
 }
 
 impl Pointer {
-    pub(crate) fn read(bytes: &[u8]) -> Result<Pointer, String> {
-        let p: Pointer = serde_json::from_slice(bytes).map_err(|_| "网盘的文件夹里有不是 NextTodo 写的 nexttodo.json".to_owned())?;
-        if p.format > FORMAT {
-            return Err("网盘里的数据来自更新版本的 NextTodo，请先更新 App".into());
+    pub(super) fn read(bytes: &[u8]) -> Result<Pointer, Trouble> {
+        let not_ours = |_| Trouble::Unreadable(tr!("网盘的文件夹中有非 NextTodo 写入的 nexttodo.json"));
+        if serde_json::from_slice::<Format>(bytes).map_err(not_ours)?.format > FORMAT {
+            return Err(Trouble::NewerVersion);
         }
-        Ok(p)
+        serde_json::from_slice(bytes).map_err(not_ours)
     }
 }
 
@@ -53,7 +71,7 @@ pub(crate) fn pointer(id: &str) -> Vec<u8> {
 }
 
 /// How to reach the drive, as the user set it up.
-#[derive(Clone, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 #[ts(export, rename = "DriveConfig")]
 pub enum Config {
@@ -76,57 +94,71 @@ pub enum Config {
     },
 }
 
-/// The drive's settings as shown: without the password or key.
+/// The drive's settings as shown: without the password or the secret key.
 #[derive(Serialize, TS)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 #[ts(export, rename = "DriveConfigView")]
 pub enum View {
     Webdav { url: String, user: String, folder: String },
-    S3 { endpoint: String, bucket: String, folder: String },
+    S3 { endpoint: String, region: String, bucket: String, access_key: String, path_style: bool, folder: String },
 }
 
 impl Config {
-    fn remote(&self) -> Result<Arc<dyn Remote>, ApiError> {
-        let invalid = |m: &str, field: &str| ApiError::invalid(m, Some(field.into()));
+    /// Pages can't reach the drives (docs/local/web.md#不做).
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn remote(&self) -> Result<Arc<dyn Remote>, ApiError> {
+        Err(ApiError::invalid(tr!("网页端无法借网盘同步"), None))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn remote(&self) -> Result<Arc<dyn Remote>, ApiError> {
+        let invalid = |m: String, field: &str| ApiError::invalid(m, Some(field.into()));
         let folder = match self {
             Config::Webdav { folder, .. } | Config::S3 { folder, .. } => folder,
         };
         if folder.split('/').all(str::is_empty) || folder.split('/').any(|p| p == "." || p == "..") {
-            return Err(invalid("请填写网盘里的文件夹", "folder"));
+            return Err(invalid(tr!("请填写网盘中的文件夹"), "folder"));
         }
         Ok(match self {
             Config::Webdav { url, user, password, folder } => {
                 if !(url.starts_with("https://") || url.starts_with("http://")) {
-                    return Err(invalid("地址要以 https:// 或 http:// 开头", "url"));
+                    return Err(invalid(tr!("地址须以 https:// 或 http:// 开头"), "url"));
                 }
                 Arc::new(WebDav::new(url.trim(), user.trim(), password, folder.trim()))
             }
             Config::S3 { endpoint, region, bucket, access_key, secret_key, path_style, folder } => {
                 if bucket.trim().is_empty() {
-                    return Err(invalid("请填写存储桶", "bucket"));
+                    return Err(invalid(tr!("请填写存储桶"), "bucket"));
                 }
                 let region = if region.trim().is_empty() { "us-east-1" } else { region.trim() };
                 Arc::new(
                     S3::new(endpoint.trim(), region, bucket.trim(), access_key.trim(), secret_key.trim(), *path_style, folder.trim())
-                        .map_err(|m| invalid(&m, "endpoint"))?,
+                        .map_err(|m| invalid(m, "endpoint"))?,
                 )
             }
         })
     }
 
-    fn view(&self) -> View {
+    pub(crate) fn view(&self) -> View {
         match self.clone() {
             Config::Webdav { url, user, folder, .. } => View::Webdav { url, user, folder },
-            Config::S3 { endpoint, bucket, folder, .. } => View::S3 { endpoint, bucket, folder },
+            Config::S3 { endpoint, region, bucket, access_key, path_style, folder, .. } => {
+                View::S3 { endpoint, region, bucket, access_key, path_style, folder }
+            }
         }
     }
 
+    /// As kept; one a newer version of the app kept is not read, and stays as it is.
     fn load(dir: &Path) -> anyhow::Result<Option<Config>> {
-        match std::fs::read(dir.join(CONFIG)) {
-            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
+        let bytes = match std::fs::read(dir.join(CONFIG)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if serde_json::from_slice::<Format>(&bytes)?.format > CONFIG_FORMAT {
+            return Err(crate::db::Newer.into());
         }
+        Ok(Some(serde_json::from_slice::<Kept>(&bytes)?.drive))
     }
 
     /// Keeps it in `dir`, readable by the user alone, in place of what was there in one step.
@@ -137,7 +169,8 @@ impl Config {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut file = options.open(&part)?;
-        std::io::Write::write_all(&mut file, &serde_json::to_vec(self).expect("JSON"))?;
+        let kept = Kept { format: CONFIG_FORMAT, drive: self.clone() };
+        std::io::Write::write_all(&mut file, &serde_json::to_vec(&kept).expect("JSON"))?;
         file.sync_all()?;
         std::fs::rename(&part, dir.join(CONFIG))
     }
@@ -157,9 +190,23 @@ pub struct Shown {
 pub async fn get(State(st): State<AppState>, auth: Auth) -> Result<Json<Shown>, ApiError> {
     auth.require_device()?;
     let dir = data_dir(&st)?;
+    Ok(Json(shown(&st, &dir).await?))
+}
+
+/// Syncs now, and says how it goes once it has, or is held up, or after `WAIT` (docs/local/drive.md#立即同步).
+pub async fn sync_now(State(st): State<AppState>, auth: Auth) -> Result<Json<Shown>, ApiError> {
+    auth.require_device()?;
+    let dir = data_dir(&st)?;
+    if let Some(drive) = st.drive.current().await {
+        drive.sync(WAIT).await;
+    }
+    Ok(Json(shown(&st, &dir).await?))
+}
+
+async fn shown(st: &AppState, dir: &Path) -> Result<Shown, ApiError> {
     let status = st.drive.current().await.map(|d| d.status());
-    let drive = if status.is_some() { load(&dir)?.map(|c| c.view()) } else { None };
-    Ok(Json(Shown { drive, status, stopped: st.drive.stopped() }))
+    let drive = if status.is_some() { load(dir)?.map(|c| c.view()) } else { None };
+    Ok(Shown { drive, status, stopped: st.drive.stopped() })
 }
 
 #[derive(Deserialize, TS)]
@@ -187,10 +234,10 @@ pub async fn put(State(st): State<AppState>, auth: Auth, Json(on): Json<TurnOn>)
 pub(super) async fn turn_on(st: &AppState, dir: &Path, config: Config, remote: Arc<dyn Remote>, replace: bool) -> Result<(), ApiError> {
     let _setting = st.drive.setting.lock().await;
     if st.drive.current().await.is_some() {
-        return Err(ApiError::conflict("借网盘同步已经开着，请先停止"));
+        return Err(ApiError::conflict(tr!("借网盘同步已开启，请先停止")));
     }
     let probed = remote.clone();
-    let pointer = tokio::task::spawn_blocking(move || probe(probed.as_ref())).await.expect("probing panicked")?;
+    let pointer = crate::spawn_blocking(move || probe(probed.as_ref())).await.expect("probing panicked")?;
     match pointer {
         None => {
             config.save(dir)?;
@@ -201,6 +248,57 @@ pub(super) async fn turn_on(st: &AppState, dir: &Path, config: Config, remote: A
     }
 }
 
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, rename = "DriveChange")]
+pub struct Change {
+    config: Config,
+}
+
+/// Syncs on through the same folder reached another way: with another password, key or address
+/// (docs/local/drive.md#修改账号).
+pub async fn patch(State(st): State<AppState>, auth: Auth, Json(Change { config }): Json<Change>) -> Result<StatusCode, ApiError> {
+    auth.require_device()?;
+    let dir = data_dir(&st)?;
+    let remote = config.remote()?;
+    change(&st, &dir, config, remote).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `patch`, with `remote` the drive `config` is.
+pub(super) async fn change(st: &AppState, dir: &Path, config: Config, remote: Arc<dyn Remote>) -> Result<(), ApiError> {
+    let _setting = st.drive.setting.lock().await;
+    let Some(drive) = st.drive.current().await else {
+        return Err(ApiError::conflict(tr!("借网盘同步未开启")));
+    };
+    // Its generation is in `sync_state` once it is made.
+    if drive.status().enabling {
+        return Err(ApiError::conflict(tr!("正在开启同步，请开启后再修改")));
+    }
+    let ours: String = st.db.call(|c| Ok(c.query_row("SELECT generation FROM sync_state", [], |r| r.get(0))?)).await?;
+    let probed = remote.clone();
+    // Read before the checks write anything: a folder mistyped is not made.
+    let same = crate::spawn_blocking(move || -> Result<bool, ApiError> {
+        let Some(bytes) = probed.get(POINTER).map_err(failed)? else { return Ok(false) };
+        if Pointer::read(&bytes).map_err(|t| ApiError::invalid(t.message(), None))?.id != ours {
+            return Ok(false);
+        }
+        probe(probed.as_ref()).map(|_| true)
+    })
+    .await
+    .expect("probing panicked")?;
+    if !same {
+        return Err(ApiError::invalid(tr!("该文件夹中不是正在同步的数据，请检查地址和文件夹"), Some("folder".into())));
+    }
+    // Stopped by itself meanwhile, its folder taken by another device's data say.
+    if !st.drive.current().await.is_some_and(|d| Arc::ptr_eq(&d, &drive)) {
+        return Err(ApiError::conflict(tr!("借网盘同步已停止")));
+    }
+    config.save(dir)?;
+    drive.reach(remote);
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct Stop {
     /// Stop even when files of attachments in use can't be downloaded now.
@@ -209,7 +307,7 @@ pub struct Stop {
 }
 
 /// Stops syncing: the data here stays, with the files of the attachments in use downloaded first,
-/// and the drive's as it is (docs/local.md#停止). Until the sync task has ended and the drive is
+/// and the drive's as it is (docs/local/drive.md#停止). Until the sync task has ended and the drive is
 /// forgotten, changes wait, so that none is made here as the task still writes, or kept here only
 /// while the next start syncs again.
 pub async fn delete(State(st): State<AppState>, auth: Auth, query: Result<Query<Stop>, QueryRejection>) -> Result<StatusCode, ApiError> {
@@ -230,9 +328,9 @@ pub async fn delete(State(st): State<AppState>, auth: Auth, query: Result<Query<
             // rounds begun once it syncs again.
             let ended = crate::ai::own_rounds(&st).await?;
             // Syncs on as before, through the same drive.
-            Drive::start(&st, dir.clone(), drive.remote.clone()).await.map_err(internal)?;
+            Drive::start(&st, dir.clone(), drive.remote()).await.map_err(internal)?;
             if let Some(drive) = st.drive.current().await {
-                crate::ai::cut_rounds(&st, &drive, ended, crate::ai::STOPPED);
+                crate::ai::cut_rounds(&st, &drive, ended, &crate::ai::stopped());
             }
             return Err(e);
         }
@@ -243,15 +341,13 @@ pub async fn delete(State(st): State<AppState>, auth: Auth, query: Result<Query<
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Brings here the files of the attachments in use that are only in the drive yet.
+/// Brings here the files still of use that are only in the drive yet: those of deleted attachments
+/// too, which undoing brings back.
 async fn download(st: &AppState) -> Result<(), ApiError> {
-    let used: Vec<AttachmentId> = st
-        .db
-        .call(|c| Ok(c.prepare("SELECT id FROM files WHERE unused_at IS NULL")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?))
-        .await?;
+    let kept = st.db.call(|c| Ok(store::kept_files(c)?)).await?;
     let files = st.files.clone();
     let fetched =
-        tokio::task::spawn_blocking(move || used.into_iter().try_for_each(|id| files.fetch(id))).await.expect("fetching panicked");
+        crate::spawn_blocking(move || kept.into_iter().try_for_each(|(id, size)| files.fetch(id, size))).await.expect("fetching panicked");
     fetched.map_err(|e| {
         tracing::warn!("downloading the files in use before syncing stops: {e}");
         ApiError::files_not_here()
@@ -260,6 +356,7 @@ async fn download(st: &AppState) -> Result<(), ApiError> {
 
 /// Syncs again as the app did when it last ran, if it did: before any request, so that every change
 /// goes through the drive.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) async fn resume(st: &AppState, dir: &Path) -> anyhow::Result<()> {
     let Some(config) = Config::load(dir)? else { return Ok(()) };
     let synced: bool = st.db.call(|c| Ok(c.query_row("SELECT EXISTS (SELECT 1 FROM sync_state)", [], |r| r.get(0))?)).await?;
@@ -274,7 +371,8 @@ pub(crate) async fn resume(st: &AppState, dir: &Path) -> anyhow::Result<()> {
 /// Forgets the drive: this device's place in its history, then its settings, which `resume` goes on
 /// with should it stop in between.
 pub(crate) async fn forget(db: &Db, dir: &Path) -> Result<(), ApiError> {
-    db.call(|c| Ok(c.execute_batch("DELETE FROM sync_state; DELETE FROM sync_runs;")?)).await?;
+    // The AI settings synced through it with them (docs/ai.md#保存位置和安全): the drive keeps them.
+    db.call(|c| Ok(c.execute_batch("DELETE FROM sync_state; DELETE FROM sync_runs; DELETE FROM ai_configs;")?)).await?;
     match std::fs::remove_file(dir.join(CONFIG)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
@@ -291,7 +389,7 @@ fn load(dir: &Path) -> Result<Option<Config>, ApiError> {
 }
 
 fn data_dir(st: &AppState) -> Result<PathBuf, ApiError> {
-    st.local.clone().ok_or_else(|| ApiError::not_found("接口不存在"))
+    st.local.clone().ok_or_else(|| ApiError::not_found(tr!("接口不存在")))
 }
 
 fn internal(e: anyhow::Error) -> ApiError {
@@ -303,9 +401,10 @@ fn failed(f: Failed) -> ApiError {
     ApiError::unavailable(f.message())
 }
 
-/// Checks that `remote` can be synced through, writing where nothing is only (docs/local.md#开启),
-/// and reads what `nexttodo.json` says, if it is there.
-fn probe(r: &dyn Remote) -> Result<Option<Pointer>, ApiError> {
+/// Checks that `remote` can be synced through, writing where nothing is only (docs/local/drive.md#开启),
+/// and reads what `nexttodo.json` says, if it is there. Without it, the folder is to be NextTodo's
+/// alone: what is cleared there later goes by name.
+pub(super) fn probe(r: &dyn Remote) -> Result<Option<Pointer>, ApiError> {
     r.mkdir("").map_err(failed)?;
     r.mkdir("tmp").map_err(failed)?;
     let path = format!("tmp/{}", Uuid::now_v7());
@@ -313,10 +412,16 @@ fn probe(r: &dyn Remote) -> Result<Option<Pointer>, ApiError> {
     // What is left is cleared with `tmp/`.
     let _ = r.delete(&path);
     if written != (Created::Written, Created::Exists) {
-        return Err(ApiError::invalid("这个网盘不能用来同步：同时写入时会互相覆盖", None));
+        return Err(ApiError::invalid(tr!("该网盘无法用于同步：同时写入时会互相覆盖"), None));
     }
-    let Some(bytes) = r.get(POINTER).map_err(failed)? else { return Ok(None) };
-    Pointer::read(&bytes).map(Some).map_err(|m| ApiError::invalid(m, None))
+    let Some(bytes) = r.get(POINTER).map_err(failed)? else {
+        // What NextTodo leaves in a folder of its own: `tmp/`, and generations made halfway.
+        if r.list("").map_err(failed)?.iter().any(|name| name != "tmp" && !worker::generation(name)) {
+            return Err(ApiError::invalid(tr!("该文件夹中有其他文件，请更换为空文件夹或新的文件夹名"), Some("folder".into())));
+        }
+        return Ok(None);
+    };
+    Pointer::read(&bytes).map(Some).map_err(|t| ApiError::invalid(t.message(), None))
 }
 
 /// Prepares the drive's data to replace this device's, as a restore does: its latest snapshot, with
@@ -325,8 +430,8 @@ fn probe(r: &dyn Remote) -> Result<Option<Pointer>, ApiError> {
 async fn join(dir: &Path, remote: Arc<dyn Remote>, pointer: Pointer, config: Config) -> Result<(), ApiError> {
     let generation = pointer.id;
     let g = generation.clone();
-    let (number, snapshot, commits) = tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
-        let incomplete = || ApiError::invalid("网盘里的数据不完整：没有快照", None);
+    let (number, snapshot, commits) = crate::spawn_blocking(move || -> Result<_, ApiError> {
+        let incomplete = || ApiError::invalid(tr!("网盘中的数据不完整：缺少快照"), None);
         let listed = remote.list(&format!("{g}/snapshots")).map_err(failed)?;
         let number = *snapshots(&listed).last().ok_or_else(incomplete)?;
         let snapshot = remote.get(&format!("{g}/snapshots/{number}.db.gz")).map_err(failed)?.ok_or_else(incomplete)?;
@@ -339,7 +444,7 @@ async fn join(dir: &Path, remote: Arc<dyn Remote>, pointer: Pointer, config: Con
     .await
     .expect("downloading panicked")?;
     let (to, read) = (dir.to_owned(), commits.len());
-    tokio::task::spawn_blocking(move || {
+    crate::spawn_blocking(move || {
         backup::prepared(&to, |part| {
             let copy = part.join(backup::DB_FILE);
             snapshot::unpack(&snapshot, &copy)?;
@@ -355,7 +460,7 @@ async fn join(dir: &Path, remote: Arc<dyn Remote>, pointer: Pointer, config: Con
             )?;
             c.execute("INSERT INTO sync_state (id, generation, applied) VALUES (1, ?1, ?2)", params![generation, number])?;
             for (n, body) in (number + 1..).zip(&commits) {
-                let commit = super::parse(body).map_err(|t| anyhow::anyhow!(t.message()))?;
+                let commit = worker::parse(body).map_err(|t| Said::new(t.message()))?;
                 read_in(&mut c, &user, commit, n, &HashMap::new(), &HashMap::new())?;
             }
             Ok(())
@@ -365,7 +470,7 @@ async fn join(dir: &Path, remote: Arc<dyn Remote>, pointer: Pointer, config: Con
     })
     .await
     .expect("joining panicked")
-    .map_err(|e| ApiError::invalid(crate::error::for_user("加入同步", e.as_ref()), None))?;
+    .map_err(|e| ApiError::invalid(crate::error::for_user(&tr!("加入同步"), e.as_ref()), None))?;
     tracing::info!(snapshot = number, commits = read, "joined a drive");
     Ok(())
 }

@@ -1,0 +1,2 @@
+-- The default reminders that go with the account may go by the start too (docs/design/dates.md#提醒).
+-- The tables stay as they are, but older versions must turn down snapshots and backups with them.

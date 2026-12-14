@@ -236,12 +236,15 @@ export function AiChat({ folder }: { folder: FolderId | null }) {
       if (!res.ok) {
         const body = await res.text();
         let told = `发送失败（${res.status}）`;
-        try {
-          const e = JSON.parse(body) as { message?: string };
-          if (e.message) told = e.message;
-        } catch {
-          // A proxy's page says nothing the user can use.
-        }
+        // The server's own error, should it have one; a proxy's page, not JSON, leaves the default.
+        const parsed = (() => {
+          try {
+            return JSON.parse(body) as { message?: unknown };
+          } catch {
+            return {};
+          }
+        })();
+        if (typeof parsed.message === "string") told = parsed.message;
         setError(told);
         return;
       }
@@ -356,7 +359,7 @@ export function AiChat({ folder }: { folder: FolderId | null }) {
         <div className="chat-session-list">
           {chats === null ? (
             <p className="chat-session-empty">
-              <LoaderCircle className="spin" size={14} /> 读取中…
+              <span className="spin"><LoaderCircle size={14} /></span> 读取中…
             </p>
           ) : chats.length === 0 ? (
             <p className="chat-session-empty">还没有对话</p>
@@ -390,7 +393,7 @@ export function AiChat({ folder }: { folder: FolderId | null }) {
         <div className="chat-log">
           {messages === null ? (
             <p className="empty">
-              <LoaderCircle className="spin" size={16} /> 正在读取对话…
+              <span className="spin"><LoaderCircle size={16} /></span> 正在读取对话…
             </p>
           ) : (
             <>
@@ -405,7 +408,7 @@ export function AiChat({ folder }: { folder: FolderId | null }) {
                     <div className={`chat-msg ${m.role}`}>
                       {m.role === "assistant" ? (
                         <Suspense fallback={<p className="chat-text">{m.content}</p>}>
-                          <Markdown source={m.content} attachments={[]} onChange={() => {}} onAttachment={() => {}} />
+                          <Markdown source={m.content} attachments={[]} onChange={() => {}} onAttachment={() => {}} onPath={() => {}} />
                         </Suspense>
                       ) : (
                         <>
@@ -424,13 +427,13 @@ export function AiChat({ folder }: { folder: FolderId | null }) {
               {answering && (
                 <div className="chat-msg assistant writing">
                   <Suspense fallback={<p className="chat-text">{answering}</p>}>
-                    <Markdown source={answering} attachments={[]} onChange={() => {}} onAttachment={() => {}} />
+                    <Markdown source={answering} attachments={[]} onChange={() => {}} onAttachment={() => {}} onPath={() => {}} />
                   </Suspense>
                 </div>
               )}
               {busy && !answering && (
                 <p className="chat-hint">
-                  <LoaderCircle className="spin" size={15} /> 正在想…
+                  <span className="spin"><LoaderCircle size={15} /></span> 正在想…
                 </p>
               )}
               {error && (
@@ -467,7 +470,7 @@ export function AiChat({ folder }: { folder: FolderId | null }) {
               }}
             />
             <button type="submit" className="filled-btn" disabled={!draft.trim() || busy}>
-              {busy ? <LoaderCircle className="spin" size={16} /> : "发送"}
+              {busy ? <span className="spin"><LoaderCircle size={16} /></span> : "发送"}
             </button>
           </form>
         </div>
@@ -522,7 +525,7 @@ function ChatPicture({ a }: { a: AiMessageAttachment }) {
   useEffect(() => {
     let live = true;
     let url: string | undefined;
-    files.blob({ id, type }).then(
+    files.blob({ file: id, type }).then(
       (b) => {
         if (!live) return;
         url = URL.createObjectURL(b);
@@ -559,7 +562,7 @@ function MessageAttachments({ list }: { list: AiMessageAttachment[] }) {
   const { files } = useSession();
   const { snack } = useFeedback();
   const save = (a: AiMessageAttachment) => {
-    files.blob(a).then(
+    files.blob({ file: a.id, type: a.type }).then(
       (b) => download(a.name, b),
       (e) => snack(forUser("下载附件", e)),
     );

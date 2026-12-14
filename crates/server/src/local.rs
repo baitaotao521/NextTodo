@@ -1,28 +1,26 @@
 //! Local mode: the server inside the app, for this device alone, with one user who never signs in.
 //! See docs/local.md.
 
-use std::fs::{File, OpenOptions, TryLockError};
-use std::net::Ipv4Addr;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::path::Path;
 
-use anyhow::Context;
-use nexttodo_core::model::AttachmentId;
 use rusqlite::{Connection, params};
 
-use crate::ai::{Ai, llm::Https};
 use crate::auth::{self, TokenKind};
-use crate::backup::{self, DB_DIR, DB_FILE};
 use crate::error::ApiError;
-use crate::{AppState, app, db, start};
+use crate::{AppState, db};
+use nexttodo_core::tr;
+
+#[cfg(target_family = "wasm")]
+pub mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod native;
+#[cfg(not(target_family = "wasm"))]
+pub use native::Local;
 
 const USERNAME: &str = "local";
-/// The local user's display name, and the name of the app's session.
-const NAME: &str = "本机";
-
-/// How long starting waits for an earlier process of the app to let go of the data directory.
-const LOCK_WAIT: Duration = Duration::from_secs(10);
+/// The app's session's name: to the devices that connect to it, the one they connect to. Kept as it
+/// is, to find it by; `device` says it in the language spoken.
+pub(crate) const SESSION: &str = "主机";
 
 #[derive(Debug)]
 pub enum StartError {
@@ -34,7 +32,7 @@ pub enum StartError {
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StartError::Locked => f.write_str("NextTodo 的另一个进程还在运行"),
+            StartError::Locked => f.write_str(&tr!("NextTodo 的另一个进程仍在运行")),
             StartError::Failed(e) => write!(f, "{e:#}"),
         }
     }
@@ -42,10 +40,11 @@ impl std::fmt::Display for StartError {
 
 impl StartError {
     /// What to tell the user (`error::for_user`).
+    #[track_caller]
     pub fn for_user(&self) -> String {
         match self {
-            StartError::Locked => format!("启动本机模式失败：{self}"),
-            StartError::Failed(e) => crate::error::for_user("启动本机模式", e.as_ref()),
+            StartError::Locked => tr!("{{what}}失败：{{why}}", what = tr!("启动本机模式"), why = self),
+            StartError::Failed(e) => crate::error::for_user(&tr!("启动本机模式"), e.as_ref()),
         }
     }
 }
@@ -62,113 +61,50 @@ impl From<std::io::Error> for StartError {
     }
 }
 
-/// The server running for this process, until it ends.
-pub struct Local {
-    /// Where the page reaches it: `http://127.0.0.1:<port>`.
-    pub url: String,
-    /// The local user's id.
-    pub user: String,
-    /// The database's epoch: see the `epoch` migration.
-    pub epoch: String,
-    state: AppState,
-    /// The data directory.
-    dir: PathBuf,
-    /// Held while the process runs; the system lets go of it when the process ends.
-    _lock: File,
+/// What starting does to the database: makes it the local user's, and drops the AI settings when
+/// `syncing` through no drive, as after a restore of a whole database, no settings are synced through
+/// one (docs/ai.md#保存位置和安全): none to be changed here, nor left organizing. The user's id and the
+/// database's epoch.
+fn prepare(syncing: bool, now: i64) -> impl FnOnce(&mut Connection) -> Result<(String, String), ApiError> + Send + 'static {
+    move |c| {
+        let user = local_user(c, now)?;
+        if !syncing {
+            c.execute("DELETE FROM ai_configs", [])?;
+        }
+        Ok((user, db::epoch(c)?))
+    }
 }
 
-impl Local {
-    /// Starts the server on the data directory `dir`, listening on 127.0.0.1 at a port the system
-    /// picks.
-    pub async fn start(dir: &Path) -> Result<Local, StartError> {
-        private_dir(dir)?;
-        let lock = lock(&dir.join("lock"), LOCK_WAIT).await?;
-        backup::finish(dir).context("无法完成恢复")?;
-        std::fs::create_dir_all(dir.join(DB_DIR))?;
-        let db = dir.join(DB_DIR).join(DB_FILE);
-        let now = crate::Clock::system().now();
-        let (started, (user, epoch)) = start::start(
-            &db,
-            dir.join("snapshots"),
-            (Ipv4Addr::LOCALHOST, 0).into(),
-            Ai::new(None, Arc::new(Https { public_only: false })),
-            Some(dir.to_owned()),
-            move |c| Ok((local_user(c, now)?, db::epoch(c)?)),
-        )
-        .await?;
-        let url = format!("http://{}", started.listener.local_addr()?);
-        #[cfg(feature = "agent-port")]
-        let agent_port = crate::agent_port::listen(dir).await?;
-        let (state, router) = (started.state.clone(), app(started.state.clone()));
-        // On Android the page is at another origin (docs/local.md#页面直连).
-        #[cfg(target_os = "android")]
-        let router = router.layer(crate::page_cors());
-        #[cfg(feature = "agent-port")]
-        agent_port.serve(router.clone());
-        let serving = started.serve(router);
-        tokio::spawn(async move {
-            if let Err(e) = serving.await {
-                tracing::error!("local server stopped: {e}");
-            }
-        });
-        Ok(Local { url, user, epoch, state, dir: dir.to_owned(), _lock: lock })
-    }
-
-    /// Writes a backup of the data to `to`, replacing the file there; not in the data directory, where
-    /// it could take the database's place.
-    pub async fn backup(&self, to: PathBuf) -> anyhow::Result<()> {
-        let (dir, files) = (self.dir.clone(), self.state.files.clone());
-        let used: Vec<AttachmentId> = self
-            .state
-            .db
-            .call(|c| {
-                Ok(c.prepare("SELECT id FROM files WHERE unused_at IS NULL")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
-            })
-            .await?;
-        tokio::task::spawn_blocking(move || {
-            if to.parent().context("备份文件的路径无效")?.canonicalize()?.starts_with(dir.canonicalize()?) {
-                anyhow::bail!("备份不能放在 NextTodo 的数据目录里");
-            }
-            // Syncing through a drive, those of other devices' attachments may not be here yet: a
-            // backup has every file in use (docs/local.md#停止).
-            for id in used {
-                files.fetch(id).context("有附件的文件还没有从网盘下载下来，请稍后重试")?;
-            }
-            backup::write(&dir, &to)
+/// Signs this device's page in as `user`: a new session, its earlier ones revoked with it, by the name
+/// the user gave them and with the devices registered through them; those of the devices that connect
+/// to it stay (docs/local/lan.md#已连接的设备).
+async fn sign_in(st: &AppState, user: String) -> Result<String, ApiError> {
+    let (now, hub) = (st.clock.now(), st.hub.clone());
+    st.db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            let secret = auth::create_session(&tx, &user, SESSION, now)?;
+            let new: String = tx.query_row("SELECT id FROM tokens WHERE secret_hash = ?1", [auth::secret_hash(&secret)], |r| r.get(0))?;
+            let earlier = "SELECT id FROM tokens WHERE user_id = ?1 AND kind = ?2 AND name = ?3 AND id != ?4";
+            let ours = params![user, TokenKind::Session, SESSION, new];
+            tx.execute(
+                &format!("UPDATE tokens SET renamed = (SELECT max(renamed) FROM tokens WHERE id IN ({earlier})) WHERE id = ?4"),
+                ours,
+            )?;
+            tx.execute(&format!("UPDATE devices SET session_id = ?4 WHERE session_id IN ({earlier})"), ours)?;
+            tx.execute(&format!("DELETE FROM tokens WHERE id IN ({earlier})"), ours)?;
+            tx.commit()?;
+            // Sync connections of the earlier sessions check their token again, and close.
+            hub.changed(&user);
+            Ok(secret)
         })
-        .await?
-    }
+        .await
+}
 
-    /// Looks at the drive now, when syncing through one, waiting up to `wait` for what is new there to
-    /// be read in (docs/local.md#运行): as the app comes to the front, and before the widget lists the
-    /// tasks.
-    pub async fn pull(&self, wait: Duration) {
-        if let Some(drive) = self.state.drive.current().await {
-            drive.caught_up(wait).await;
-        }
-    }
-
-    /// Whether it syncs through a drive: what the app's own part sends then needs the network.
-    pub async fn syncing(&self) -> bool {
-        self.state.drive.current().await.is_some()
-    }
-
-    /// Signs the app in: a new session for this device, the earlier ones revoked with it.
-    pub async fn session(&self) -> Result<String, ApiError> {
-        let (user, now, hub) = (self.user.clone(), self.state.clock.now(), self.state.hub.clone());
-        self.state
-            .db
-            .call(move |c| {
-                let tx = c.transaction()?;
-                tx.execute("DELETE FROM tokens WHERE user_id = ?1 AND kind = ?2", params![user, TokenKind::Session])?;
-                let secret = auth::create_session(&tx, &user, NAME, now)?;
-                tx.commit()?;
-                // Sync connections of the earlier sessions check their token again, and close.
-                hub.changed(&user);
-                Ok(secret)
-            })
-            .await
-    }
+/// A device session's name as said: in local mode, the app's in the language spoken. A server's
+/// sessions are named by their devices, 主机 too.
+pub(crate) fn device(local_mode: bool, name: String) -> String {
+    if local_mode && name == SESSION { tr!("主机") } else { name }
 }
 
 /// Makes `dir` and the directories above it that are missing, writable by the user alone: the
@@ -181,57 +117,29 @@ pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
-/// Takes the lock on the data directory, waiting up to `wait` for another process to let go of it.
-async fn lock(path: &Path, wait: Duration) -> Result<File, StartError> {
-    let file = OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
-    let since = Instant::now();
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(TryLockError::WouldBlock) if since.elapsed() < wait => tokio::time::sleep(Duration::from_millis(20)).await,
-            Err(TryLockError::WouldBlock) => return Err(StartError::Locked),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
-        }
-    }
-}
-
 /// Makes the database the local user's (docs/local.md#本机用户), and returns their id.
 pub(crate) fn local_user(c: &mut Connection, now: i64) -> Result<String, ApiError> {
     let tx = c.transaction()?;
-    let users: Vec<String> = tx.prepare("SELECT id FROM users")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let users: Vec<(String, bool)> =
+        tx.prepare("SELECT id, password_hash = '' FROM users")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     let id = match users.as_slice() {
-        [] => auth::create_user(&tx, USERNAME, NAME, "", false, now)?,
-        [id] => id.clone(),
-        _ => return Err(ApiError::conflict("数据库里有多个用户，不能在本机使用")),
+        [] => auth::create_user(&tx, USERNAME, &tr!("我"), "", false, now)?,
+        [(id, true)] => id.clone(),
+        [(id, false)] => {
+            // A server's: its devices signed in there. Here only the app does, and the devices it pairs.
+            tx.execute("DELETE FROM tokens WHERE user_id = ?1 AND kind = ?2", params![id, TokenKind::Session])?;
+            id.clone()
+        }
+        _ => return Err(ApiError::conflict(tr!("数据库中有多个用户，无法在本机使用"))),
     };
     // No password verifies against an empty hash: no one signs in, and nothing needs a password.
     tx.execute(
         "UPDATE users SET username = ?1, display_name = ?2, password_hash = '', is_admin = 0 WHERE id = ?3",
-        params![USERNAME, NAME, id],
+        params![USERNAME, tr!("我"), id],
     )?;
     tx.execute("DELETE FROM invites", [])?;
     // Sealed with a server's key, which the app doesn't have.
-    tx.execute("DELETE FROM ai_settings", [])?;
+    tx.execute("DELETE FROM ai_configs WHERE sealed", [])?;
     tx.commit()?;
     Ok(id)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn the_lock_waits_for_the_process_holding_it() {
-        let path = std::env::temp_dir().join(format!("nexttodo-lock-{}", uuid::Uuid::now_v7()));
-        let held = lock(&path, Duration::ZERO).await.unwrap();
-        assert!(matches!(lock(&path, Duration::from_millis(50)).await, Err(StartError::Locked)));
-        let waiting = tokio::spawn({
-            let path = path.clone();
-            async move { lock(&path, Duration::from_secs(10)).await }
-        });
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        drop(held);
-        assert!(waiting.await.unwrap().is_ok());
-        std::fs::remove_file(path).unwrap();
-    }
 }

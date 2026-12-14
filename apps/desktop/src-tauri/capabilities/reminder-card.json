@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "reminder-card",
+  "description": "What the reminder card's page may use: hearing that what is on it changed.",
+  "windows": ["reminders"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

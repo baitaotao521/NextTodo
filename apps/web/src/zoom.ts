@@ -1,0 +1,55 @@
+// How large the desktop app's windows draw, each its own: the main window, the panel and the desktop
+// widget, zoomed as a browser zooms a page (docs/desktop.md#界面大小); the widget's is its text size
+// (docs/desktop.md#桌面小组件).
+
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useSyncExternalStore } from "react";
+import { inPanel, inWidget } from "./desktop";
+import { keep, onKept } from "./kept";
+
+export type Zoom = "small" | "standard" | "large";
+export type Zoomed = "main" | "panel" | "widget";
+
+/** By default the panel and the widget draw smaller than the main window: at the phone's sizes, they
+ * look large in their 360 × 480 and 340 × 440. */
+const PANEL = { small: 0.8125, standard: 0.875, large: 1 };
+const SCALES: Record<Zoomed, Record<Zoom, number>> = {
+  main: { small: 0.875, standard: 1, large: 1.125 },
+  panel: PANEL,
+  widget: PANEL,
+};
+
+const key = (w: Zoomed) => `nexttodo.zoom.${w}`;
+const here: Zoomed = inWidget ? "widget" : inPanel ? "panel" : "main";
+
+/** As chosen; one this version doesn't know, written by a later one, is the standard. */
+function zoom(w: Zoomed): Zoom {
+  const z = localStorage.getItem(key(w));
+  return z === "small" || z === "large" ? z : "standard";
+}
+
+async function zoomTo(scale: number) {
+  await getCurrentWebview().setZoom(scale);
+  // For what lines up with the macOS window's buttons, which don't zoom (styles/desktop.css).
+  document.documentElement.style.setProperty("--zoom", String(scale));
+}
+
+/** How much this window is zoomed, as chosen for it. */
+export const scale = () => SCALES[here][zoom(here)];
+
+const applyZoom = () => zoomTo(scale());
+
+/** Zooms this window as chosen for it, and again when chosen in another window, which tells it by the
+ * storage event. */
+export function followZoom() {
+  addEventListener("storage", (e) => e.key === key(here) && void applyZoom());
+  return applyZoom();
+}
+
+/** Chooses for `w`, once this window has zoomed should it be `w`. */
+export async function setZoom(w: Zoomed, z: Zoom) {
+  if (w === here) await zoomTo(SCALES[w][z]);
+  keep(key(w), z);
+}
+
+export const useZoom = (w: Zoomed) => useSyncExternalStore(onKept, () => zoom(w));

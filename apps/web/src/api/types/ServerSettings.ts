@@ -5,6 +5,19 @@
  */
 export type ServerSettings = { 
 /**
- * Whether photos are made smaller before they are uploaded (docs/design.md#附件).
+ * Whether photos are made smaller before they are uploaded (docs/design/attachments.md).
  */
-compress_images: boolean, };
+compress_images: boolean, 
+/**
+ * Whether AI may reach the network the server runs in, a model there such as Ollama (docs/ai.md).
+ */
+private_network: boolean, 
+/**
+ * Whether the server sends email reminders: its mailbox is set (docs/design/push.md#发信邮箱).
+ */
+mail: boolean, 
+/**
+ * Whether the server sends reminders other ways than to the devices, as a server's program does and
+ * an app's own server doesn't (docs/design/push.md#提醒页的入口).
+ */
+channels: boolean, };

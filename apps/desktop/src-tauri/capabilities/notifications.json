@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notifications",
+  "description": "What the notification plugin's script, put in every page, asks as it loads: whether notifications are allowed. Not on Windows, where the app sends them without the plugin.",
+  "platforms": ["macOS", "linux"],
+  "windows": ["*"],
+  "permissions": ["notification:allow-is-permission-granted"]
+}

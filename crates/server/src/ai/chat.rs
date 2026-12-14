@@ -511,7 +511,12 @@ pub fn prompt(
             let media_type = a.media_type.as_str();
             let image = vision && PICTURE_TYPES.contains(&media_type) && a.size.get() <= PICTURE_SIZE && pictures.len() < PICTURES;
             if image {
-                pictures.push(PictureFile::new(format!("第 {r} 个附件：{}", a.name.as_str()), a.id, media_type.to_owned()));
+                pictures.push(PictureFile::new(
+                    format!("第 {r} 个附件：{}", a.name.as_str()),
+                    a.id.first_file(),
+                    a.size,
+                    media_type.to_owned(),
+                ));
             }
             listed.push(json!({ "ref": r, "name": a.name.as_str(), "type": media_type, "image": image }));
         }

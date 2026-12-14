@@ -17,7 +17,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Writes the open tasks with a deadline into a calendar of the system's, one event each:
- * docs/android.md#写进系统日历. Calls come one at a time. */
+ * docs/android.md#写入系统日历. Calls come one at a time. */
 object DeviceCalendar {
     /** Where the events go: the app's own calendar, or one of the device's that it may write to. */
     sealed interface Target {

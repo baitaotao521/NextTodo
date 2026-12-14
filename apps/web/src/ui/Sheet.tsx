@@ -2,12 +2,32 @@
 // anywhere. In the content a drag starts once the content is scrolled to the top, or upward from
 // half open; a quick flick down goes from full to half, and from half to closed.
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, createContext, useCallback, useEffect, useRef, useState } from "react";
 import { useBack } from "./back";
 import { useLeave } from "./leave";
 
-export function Sheet({ label, onClose, children }: { label: string; onClose(): void; children: ReactNode }) {
-  const [full, setFull] = useState(false);
+/** Opens the panel fully, where there is one: half open, its lower part is off screen, and what is
+ * written there would go out of sight. */
+export const OpenFully = createContext(() => {});
+
+/** How many full sheets cover each element: inert while any does, though the one that covered it first
+ * closes before the others. */
+const covers = new Map<HTMLElement, number>();
+function cover(els: HTMLElement[], by: 1 | -1) {
+  for (const el of els) {
+    const n = (covers.get(el) ?? 0) + by;
+    if (n) covers.set(el, n);
+    else covers.delete(el);
+    el.inert = n > 0;
+  }
+}
+
+/** `full`, opened only fully, where half of the window is too little: the desktop panel's. There nothing
+ * under it is to be used meanwhile: it takes the focus, given back as it closes, and what it covers, the
+ * page and the sheets before it, takes no keys or clicks. What is over it still does: a dialog already
+ * open, as the snackbar's 查看 leaves it with what is written in it, and the snackbar. */
+export function Sheet({ label, full: opensFull = false, onClose, children }: { label: string; full?: boolean; onClose(): void; children: ReactNode }) {
+  const [full, setFull] = useState(opensFull);
   const scrim = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -17,6 +37,24 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
   useEffect(() => {
     state.current = { full, onClose };
   });
+  useEffect(() => {
+    if (!opensFull) return;
+    const layer = (el: Element) => Number(getComputedStyle(el).zIndex) || 0;
+    const own = layer(sheet.current!);
+    const covered: HTMLElement[] = [];
+    // Not what is leaving, inert already.
+    for (let el = scrim.current!.previousElementSibling; el; el = el.previousElementSibling) {
+      if (el instanceof HTMLElement && (!el.inert || covers.has(el)) && layer(el) <= own) covered.push(el);
+    }
+    cover(covered, 1);
+    const was = document.activeElement;
+    // Still below, sliding in: scrolled to, what is under it would be scrolled away until it is in.
+    sheet.current!.focus({ preventScroll: true });
+    return () => {
+      cover(covered, -1);
+      if (was instanceof HTMLElement) was.focus();
+    };
+  }, [opensFull]);
 
   useEffect(() => {
     const el = sheet.current!;
@@ -43,12 +81,14 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
       el.classList.remove("dragging");
       if (top === null) return;
       const { full, onClose } = state.current;
-      // Closed, it goes on down from where it was let go.
-      if (v > 0.6 ? !full : v >= -0.6 && top > innerHeight * 0.72) return onClose();
+      // Closed, it goes on down from where it was let go. Opened only fully, it stops nowhere between.
+      if (opensFull ? v > 0.6 || (v >= -0.6 && top > innerHeight / 2) : v > 0.6 ? !full : v >= -0.6 && top > innerHeight * 0.72) return onClose();
       el.style.transform = "";
-      if (v > 0.6) setFull(false);
-      else if (v < -0.6) setFull(true);
-      else setFull(top < innerHeight * 0.3);
+      const toFull = opensFull || v < -0.6 || (v <= 0.6 && top < innerHeight * 0.3);
+      // Half open, what is written would go out of sight: writing stops, and opens it fully again.
+      const focused = document.activeElement;
+      if (!toFull && focused instanceof HTMLElement && el.contains(focused)) focused.blur();
+      setFull(toFull);
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -97,18 +137,19 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
       el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("touchend", onTouchEnd);
     };
-  }, []);
+  }, [opensFull]);
 
   const mode = full ? "full" : "half";
+  const openFully = useCallback(() => setFull(true), []);
   return (
     <>
       <div ref={scrim} className={`scrim ${mode} enter`} onClick={onClose} />
-      <div ref={sheet} className={`sheet ${mode} enter`} role="dialog" aria-label={label}>
+      <div ref={sheet} className={`sheet ${mode} enter`} role="dialog" aria-label={label} aria-modal={opensFull || undefined} tabIndex={-1}>
         <div className="sheet-grab" data-drag>
           <span className="handle" />
         </div>
         <div ref={scroller} className="sheet-scroll">
-          {children}
+          <OpenFully value={openFully}>{children}</OpenFully>
         </div>
       </div>
     </>

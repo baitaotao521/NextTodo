@@ -1,29 +1,34 @@
-//! Text output: short Chinese lines meant for people and agents alike. See `docs/agent.md`.
+//! Text output: short lines meant for people and agents alike, in the account's language. See `docs/agent.md`.
 
-use std::collections::{BTreeMap, HashMap};
-
-use nexttodo_core::board::{Board, Snapshot, Status};
+use nexttodo_core::board::{Board, Status};
+use nexttodo_core::holidays::Region;
 use nexttodo_core::model::{
-    AiJob, Change, Date, Due, Effect, FolderId, Holder, JobState, Link, Period, Person, Repeat, RepeatFrom, Task, TaskId, Time, Weekdays,
+    AiJob, AiPictures, BuiltIn, Date, Device, Due, DueAfter, Enabled, EnabledKind, Language, Manifest, NewTasks, Period, Permission,
+    Plugin, Prefs, Remind, RemindBefore, RemindOn, Repeat, RepeatFrom, Site, SortBy, Tag, TagStyle, Task, Time, WeekStart, Weekdays,
 };
+use nexttodo_core::{i18n, lunar, tr};
+
+use super::args::{remind_text, start_remind_text};
 use serde_json::{Value, json};
 
 /// How much of a title is shown where a task is only mentioned, not listed.
-const SHORT: usize = 30;
+pub(super) const SHORT: usize = 30;
 
-/// `[可做]`, `[等 2 项]`, `[2026-11-14 09:30 开始]`, both `[等 2 项，2026-11-14 开始]`, or `[已完成]`.
+/// `[可做]`, `[等 2 项]`, `[2026-11-14 09:30 开始]`, both `[等 2 项，2026-11-14 开始]`, `[已暂停]`, `[已完成]` or `[已放弃]`.
 pub fn status_tag(b: &Board, t: &Task) -> String {
-    let start = || format!("{} 开始", start(t).expect("a start to wait for"));
-    match b.status(t) {
-        Status::Ready => "[可做]".into(),
-        Status::Waiting { on, not_started: false } => format!("[等 {on} 项]"),
-        Status::Waiting { on: 0, not_started: true } => format!("[{}]", start()),
-        Status::Waiting { on, not_started: true } => format!("[等 {on} 项，{}]", start()),
-        Status::Done => "[已完成]".into(),
-    }
+    let start = || start(t).expect("a start to wait for");
+    let tag = match b.status(t) {
+        Status::Ready => tr!("可做"),
+        Status::Waiting { on, not_started: false } => tr!("等 {{count}} 项", count = on),
+        Status::Waiting { on: 0, not_started: true } => tr!("{{when}} 开始", when = start()),
+        Status::Waiting { on, not_started: true } => tr!("等 {{count}} 项，{{when}} 开始", count = on, when = start()),
+        Status::Paused => tr!("已暂停"),
+        Status::Done => tr!("已完成"),
+        Status::Dropped => tr!("已放弃"),
+    };
+    format!("[{}]", i18n::upper_first(&tag))
 }
 
-/// `2026-11-20 18:00`, with how it repeats: `2026-11-20，每周`.
 /// When it starts, `2026-11-14` or `2026-11-14 09:30`, if it has a start.
 pub fn start(t: &Task) -> Option<String> {
     Some(moment(t.start.as_ref()?, t.start_time.as_ref()))
@@ -34,50 +39,319 @@ pub fn moment(date: &Date, time: Option<&Time>) -> String {
     time.map_or_else(|| date.as_str().to_owned(), |time| format!("{} {}", date.as_str(), time.as_str()))
 }
 
-pub fn due(d: &Due) -> String {
-    let mut s = d.date.as_str().to_owned();
-    if let Some(at) = &d.at {
-        s += &format!(" {}", at.time.as_str());
+/// A reminder by the due as the app writes it: `截止时`, `提前 90 分钟`, `提前 3 小时`, `提前 2 天`,
+/// `当天 09:00`, `前一天 20:00`, `提前 3 天 09:00`.
+pub fn remind(r: &Remind) -> String {
+    match r {
+        Remind::Before(RemindBefore { before: 0 }) => tr!("截止时"),
+        Remind::Before(RemindBefore { before }) => tr!("提前 {{amount}}", amount = amount(*before)),
+        Remind::On(RemindOn { days: 0, time }) => tr!("当天 {{time}}", time = time.as_str()),
+        Remind::On(RemindOn { days: 1, time }) => tr!("前一天 {{time}}", time = time.as_str()),
+        Remind::On(RemindOn { days, time }) => tr!("提前 {{count}} 天 {{time}}", count = *days, time = time.as_str()),
     }
-    if let Some(r) = d.repeat {
-        s += &format!("，{}", repeat(r));
+}
+
+/// One by the start: `开始时`, `开始前 90 分钟`, `开始当天 09:00`, `开始前一天 20:00`, `开始前 3 天 09:00`.
+pub fn start_remind(r: &Remind) -> String {
+    match r {
+        Remind::Before(RemindBefore { before: 0 }) => tr!("开始时"),
+        Remind::Before(RemindBefore { before }) => tr!("开始前 {{amount}}", amount = amount(*before)),
+        Remind::On(RemindOn { days: 0, time }) => tr!("开始当天 {{time}}", time = time.as_str()),
+        Remind::On(RemindOn { days: 1, time }) => tr!("开始前一天 {{time}}", time = time.as_str()),
+        Remind::On(RemindOn { days, time }) => tr!("开始前 {{count}} 天 {{time}}", count = *days, time = time.as_str()),
+    }
+}
+
+/// `90 分钟`, `3 小时`, `2 天`: `minutes` in the largest unit that holds it whole.
+fn amount(minutes: u32) -> String {
+    match minutes {
+        m if m % 1440 == 0 => tr!("{{count}} 天", count = m / 1440),
+        m if m % 60 == 0 => tr!("{{count}} 小时", count = m / 60),
+        m => tr!("{{count}} 分钟", count = m),
+    }
+}
+
+/// How a folder lists its tasks (docs/design.md#排序), as the button on its page says it.
+pub fn sort_by(by: Option<SortBy>) -> String {
+    match by {
+        None => tr!("自定义"),
+        Some(SortBy::Due) => tr!("截止"),
+        Some(SortBy::Start) => tr!("开始"),
+        Some(SortBy::Created) => tr!("创建时间"),
+    }
+}
+
+/// A device as the user knows it: `MacBook · 备注：办公室的电脑`.
+pub fn device(d: &Device) -> String {
+    let name = d.alias.as_ref().unwrap_or(&d.name).as_str().to_owned();
+    match &d.note {
+        Some(note) => tr!("{{name}} · 备注：{{note}}", name = name, note = note.as_str()),
+        None => name,
+    }
+}
+
+/// The settings that go with the account (docs/ui/settings.md#跟着账号的设置), a line each, and as the
+/// `set_prefs` tool takes them, with the defaults of those not set.
+/// Built-in plugin `b`, on where `on` says, of the user's `devices`: “农历（lunar）：所有设备”.
+/// Plugin `p` and where it is turned on: `农历（lunar）：所有设备`, `番茄钟 1.2.0（file/pomodoro）：所有手机`.
+pub fn plugin(p: &Plugin, devices: &[Device]) -> String {
+    let named = |id| {
+        devices.iter().find(|d| d.id == id).map_or_else(|| id.to_string(), |d| d.alias.as_ref().unwrap_or(&d.name).as_str().to_owned())
+    };
+    let said = match &p.on {
+        Enabled::Kind(EnabledKind::All) if p.id.built_in().is_some_and(BuiltIn::on_server) => tr!("已启用"),
+        Enabled::Kind(EnabledKind::All) => tr!("所有设备"),
+        Enabled::Kind(EnabledKind::Phones) => tr!("所有手机"),
+        Enabled::Kind(EnabledKind::Computers) => tr!("所有电脑"),
+        Enabled::Kind(EnabledKind::None) => tr!("未启用"),
+        Enabled::Devices(ids) => ids.iter().map(|&id| named(id)).collect::<Vec<_>>().join(&tr!("、")),
+    };
+    tr!("{{name}}（{{id}}）：{{on}}", name = plugin_name(p), id = p.id.as_str(), on = said)
+}
+
+/// What plugin `m` may do, as installing it says (docs/design/plugins.md#权限).
+pub fn permissions(m: &Manifest) -> String {
+    let said: Vec<String> = m
+        .permissions
+        .iter()
+        .map(|p| match p {
+            Permission::Read => tr!("读取事项、文件夹和共享"),
+            Permission::Write => tr!("修改事项和文件夹"),
+            Permission::Network if m.network.iter().any(|s| s.as_str() == "*") => tr!("连接任意网站"),
+            Permission::Network => {
+                tr!("连接 {{sites}}", sites = m.network.iter().map(Site::as_str).collect::<Vec<_>>().join(&tr!("、")))
+            }
+            Permission::Notify => tr!("发送通知"),
+        })
+        .collect();
+    if said.is_empty() { tr!("无需权限") } else { said.join(&tr!("；")) }
+}
+
+/// What plugin `p` is called, with the version installed of one not built in.
+pub fn plugin_name(p: &Plugin) -> String {
+    match &p.package {
+        Some(k) => tr!("{{name}} {{version}}", name = k.manifest.name.of(i18n::speaking()), version = k.manifest.version.as_str()),
+        None => p.id.built_in().map_or_else(|| p.id.as_str().to_owned(), BuiltIn::name),
+    }
+}
+
+pub fn prefs(p: &Prefs, b: &Board) -> (Vec<String>, Value) {
+    let defaults = p.reminders.clone();
+    let of = |timed: bool| defaults.as_ref().map_or_else(|| (Vec::new(), Vec::new()), |d| (d.for_due(timed), d.for_start(timed)));
+    let (timed, dated) = (of(true), of(false));
+    let listed = |(due, start): &(Vec<Remind>, Vec<Remind>)| {
+        let all: Vec<String> = due.iter().map(remind).chain(start.iter().map(start_remind)).collect();
+        if all.is_empty() { tr!("不提醒") } else { all.join(&tr!("、")) }
+    };
+    let typed = |(due, start): &(Vec<Remind>, Vec<Remind>)| {
+        due.iter().map(remind_text).chain(start.iter().map(|r| start_remind_text(r).into())).collect::<Vec<Value>>()
+    };
+    let words = |v: bool| if v { tr!("开") } else { tr!("关") };
+    let none_or = |list: Vec<String>, by: String| if list.is_empty() { tr!("无") } else { list.join(&by) };
+    let keep_done = p.keep_done.map_or(0, u8::from);
+    // A folder fixed and since deleted or no longer shared: there is no path to it.
+    let gone = p.add_to.as_ref().is_some_and(|a| a.folder.is_some_and(|id| b.folder(id).is_none()));
+    let add_to = p.add_to.as_ref().filter(|_| !gone).map(|a| b.path(a.folder));
+    let tidy = p.tidy_prompts();
+    // Those still there and shared with the user, deleted ones being nothing until they come back.
+    let hidden: Vec<String> =
+        p.hidden_from_next.iter().flatten().filter(|&&id| b.folder(id).is_some()).map(|&id| b.path(Some(id))).collect();
+    // Those still shared with the user; one they have left is no longer anything.
+    let only_mine: Vec<String> =
+        p.calendar_only_mine.iter().flatten().filter(|&&id| b.folder(id).is_some()).map(|&id| b.path(Some(id))).collect();
+    // As `set_prefs` takes them: folders by path, those gone left out (docs/design/tags.md#保存的筛选).
+    let filters: Vec<(&str, Vec<String>, &[Tag])> = p
+        .filters
+        .iter()
+        .flat_map(|f| f.get())
+        .map(|f| {
+            (f.name.as_str(), f.folders.iter().filter(|&&id| b.folder(id).is_some()).map(|&id| b.path(Some(id))).collect(), &f.tags[..])
+        })
+        .collect();
+    let styles = p.tag_styles.as_ref().map_or(&[][..], |s| s.get());
+    let style_text = |s: &TagStyle| {
+        let parts: Vec<String> = s
+            .group
+            .as_ref()
+            .map(|g| tr!("分组 {{group}}", group = g.as_str()))
+            .into_iter()
+            .chain(s.color.map(String::from))
+            .chain(s.mark.then(|| tr!("在月历上标出")))
+            .chain(s.countdown.then(|| tr!("倒数日")))
+            .collect();
+        tr!("{{v1}}（{{v2}}）", v1 = format!("#{}", s.name.as_str()), v2 = parts.join(&tr!("，")))
+    };
+    let filter_text = |(name, folders, tags): &(&str, Vec<String>, &[Tag])| {
+        let parts: Vec<String> = folders.iter().cloned().chain(tags.iter().map(|t| format!("#{}", t.as_str()))).collect();
+        tr!("{{v1}}（{{v2}}）", v1 = name, v2 = parts.join(&tr!("、")))
+    };
+    let language = match p.language {
+        None => tr!("跟随系统"),
+        // Each in its own name, as the settings write them.
+        Some(Language::Zh) => "简体中文".to_owned(),
+        Some(Language::En) => "English".to_owned(),
+    };
+    let adding = match (gone, &add_to) {
+        (true, _) => tr!("固定的文件夹已不在，改用默认位置"),
+        (false, Some(path)) => path.clone(),
+        (false, None) => tr!("上次选的文件夹"),
+    };
+    let lines = vec![
+        tr!("语言：{{language}}", language = language),
+        tr!("有具体时间的事项默认提醒：{{reminders}}", reminders = listed(&timed)),
+        tr!("仅有日期的事项默认提醒：{{reminders}}", reminders = listed(&dated)),
+        tr!("一周的第一天：{{day}}", day = if p.week_start == Some(WeekStart::Sunday) { tr!("周日") } else { tr!("周一") }),
+        tr!("节假日的地区：{{region}}", region = p.region().name()),
+        tr!("所有事项显示倒数日：{{on}}", on = words(p.countdown_all == Some(true))),
+        tr!("保留最近完成的事项：{{count}} 项", count = keep_done),
+        tr!("一串结束前保留在原处：{{on}}", on = words(p.keep_chains == Some(true))),
+        tr!("快速添加到：{{folder}}", folder = adding),
+        tr!(
+            "新事项位置：{{at}}",
+            at = match p.new_tasks.unwrap_or_default() {
+                NewTasks::Top => tr!("最前"),
+                NewTasks::Bottom => tr!("最后"),
+            }
+        ),
+        tr!("根目录的排序方式：{{by}}", by = sort_by(p.root_sort_by)),
+        tr!("不在“接下来”中显示的文件夹：{{folders}}", folders = none_or(hidden.clone(), tr!("、"))),
+        tr!("日历中仅列出我的事项的共享文件夹：{{folders}}", folders = none_or(only_mine.clone(), tr!("、"))),
+        tr!("AI 整理的快捷指令：{{prompts}}", prompts = none_or(tidy.iter().map(|t| t.name.as_str().to_owned()).collect(), tr!("、"))),
+        tr!("保存的筛选：{{filters}}", filters = none_or(filters.iter().map(filter_text).collect(), tr!("；"))),
+        tr!("标签的颜色和标记：{{styles}}", styles = none_or(styles.iter().map(style_text).collect(), tr!("、"))),
+        tr!(
+            "AI 整理识别过的图片：{{kept}}",
+            kept = match p.ai_pictures.unwrap_or_default() {
+                AiPictures::Keep => tr!("保留"),
+                AiPictures::Drop => tr!("不保留"),
+                AiPictures::Auto => tr!("AI 判断"),
+            }
+        ),
+    ];
+    let mut data = json!({
+        "language": p.language,
+        "remind_timed": typed(&timed),
+        "remind_dated": typed(&dated),
+        "week_start": p.week_start.unwrap_or(WeekStart::Monday),
+        "holiday_region": p.region(),
+        "countdown_all": p.countdown_all == Some(true),
+        "keep_done": keep_done,
+        "keep_chains": p.keep_chains == Some(true),
+        "add_to": add_to,
+        "new_tasks": p.new_tasks.unwrap_or_default(),
+        "root_sort_by": p.root_sort_by,
+        "hidden_from_next": hidden,
+        "calendar_only_mine": only_mine,
+        "tidy_prompts": tidy,
+        "filters": filters.iter().map(|(name, folders, tags)| json!({ "name": name, "folders": folders, "tags": tags })).collect::<Vec<_>>(),
+        "tag_styles": styles,
+        "ai_pictures": p.ai_pictures.unwrap_or_default(),
+    });
+    if gone {
+        data["add_to_gone"] = true.into();
+    }
+    (lines, data)
+}
+
+/// All its reminders, as the app writes them: by the due, by the start, then at times of their own
+/// (`2026-12-15 10:00`).
+pub fn reminders(t: &Task) -> Vec<String> {
+    let at = t.remind_at.iter().map(|r| moment(&r.date, Some(&r.time)));
+    t.reminders().iter().map(remind).chain(t.start_reminders.iter().map(start_remind)).chain(at).collect()
+}
+
+/// `2026-11-20 18:00`, with how it repeats: `2026-11-20，每周`, `2026-11-20，每天，到 2026-12-19`,
+/// `2026-12-18，每月（仅修改本次，原为 2026-12-15）`; by the lunar calendar with the lunar date too,
+/// `2027-09-15（农历八月十五），每年农历八月十五`.
+pub fn due(d: &Due) -> String {
+    let mut s = moment(&d.date, d.at.as_ref().map(|at| &at.time));
+    if let Some(r) = &d.repeat {
+        if matches!(r.period, Period::LunarMonth(_)) {
+            s = tr!("{{v1}}（{{v2}}）", v1 = s, v2 = lunar_date(&d.date));
+        }
+        s = tr!("{{due}}，{{repeat}}", due = s, repeat = repeat(r, d.usual()));
+        if let Some(from) = &r.moved_from {
+            s = tr!("{{v1}}（{{v2}}）", v1 = s, v2 = tr!("仅修改本次，原为 {{date}}", date = from.as_str()));
+        }
     }
     s
 }
 
-/// `每天`, `每 2 周`, `每个工作日`, `每 2 周的周二、四`, `每月 1、15 号`, `每年`, `每 3 个月，从完成那天算`;
-/// the web app's `repeatLabel` has them so too.
-pub fn repeat(r: Repeat) -> String {
-    let every = match (r.every.get(), r.period) {
-        (1, Period::Week(Some(Weekdays::WORKDAYS))) => "每个工作日".to_owned(),
-        (n, Period::Week(Some(days))) => {
-            let names: Vec<&str> =
-                (0..7).filter(|&i| days.has(i)).map(|i| ["一", "二", "三", "四", "五", "六", "日"][i as usize]).collect();
-            let names = names.join("、");
-            if n == 1 { format!("每周{names}") } else { format!("每 {n} 周的周{names}") }
-        }
-        (n, Period::Month(Some(days))) => {
-            let days: Vec<String> = Vec::from(days).iter().map(u8::to_string).collect();
-            let days = days.join("、");
-            if n == 1 { format!("每月 {days} 号") } else { format!("每 {n} 个月的 {days} 号") }
-        }
-        (12, Period::Month(None)) => "每年".to_owned(),
-        (n, Period::Month(None)) if n % 12 == 0 => format!("每 {} 年", n / 12),
-        (1, Period::Day) => "每天".to_owned(),
-        (1, Period::Week(None)) => "每周".to_owned(),
-        (1, Period::Month(None)) => "每月".to_owned(),
-        (n, Period::Day) => format!("每 {n} 天"),
-        (n, Period::Week(None)) => format!("每 {n} 周"),
-        (n, Period::Month(None)) => format!("每 {n} 个月"),
-    };
-    match r.from {
-        RepeatFrom::Due => every,
-        RepeatFrom::Done => format!("{every}，从完成那天算"),
+/// `农历八月十五`: the lunar date, whose names are written in Chinese in every language
+/// (docs/design/languages.md#翻译哪些).
+fn lunar_date(date: &Date) -> String {
+    tr!("农历{{v1}}", v1 = date.lunar().expect("a lunar repeat's due date is in the table"))
+}
+
+/// `前置完成后 3 天内`, `前置完成当天 18:00`.
+pub fn due_after(a: &DueAfter) -> String {
+    let days = if a.days == 0 { tr!("前置完成当天") } else { tr!("前置完成后 {{count}} 天内", count = a.days) };
+    a.at.as_ref().map_or(days.clone(), |at| format!("{days} {}", at.time.as_str()))
+}
+
+/// When a task is due: `2026-11-20 18:00`, as `due` writes it, `2026-12-24（前置完成后 30 天内）` once its
+/// prerequisites gave it the date, `前置完成后 30 天内` before.
+pub fn deadline(t: &Task) -> Option<String> {
+    match (&t.due, &t.due_after) {
+        (Some(d), Some(a)) => Some(tr!("{{v1}}（{{v2}}）", v1 = due(d), v2 = due_after(a))),
+        (Some(d), None) => Some(due(d)),
+        (None, Some(a)) => Some(due_after(a)),
+        (None, None) => None,
     }
 }
 
-/// `#12 [可做] 出设计稿 · /工作 · 负责 bob · 截止 2026-11-20 18:00 · 第 1/3 步 · 解锁 1 项`, with the
-/// step where it is given.
+/// `每天`, `每 2 周`, `每个工作日`, `每个法定工作日`, `每 2 周的周二、四`, `每月 1、15 号`, `每年`, `每 3 个月，从完成那天算`,
+/// `每天，到 2026-12-19`; by the lunar calendar, `农历每月初一、十五`, `每年农历八月十五`, its month that of
+/// the task `due`. The web app's `repeatLabel` has them so too, but for the last day.
+pub fn repeat(r: &Repeat, due: &Date) -> String {
+    let every = match (r.every.get(), r.period) {
+        (n, Period::LunarMonth(days)) => {
+            let days: Vec<String> = Vec::from(days).into_iter().map(|d| lunar::day_name(d.into())).collect();
+            let days = days.join(&tr!("、"));
+            let month = || lunar::month_name(due.lunar().expect("a lunar repeat's due date is in the table").month);
+            match n {
+                1 => tr!("农历每月{{days}}", days = days),
+                12 => tr!("每年农历{{month}}{{days}}", month = month(), days = days),
+                n if n % 12 == 0 => tr!("每 {{count}} 年的农历{{month}}{{days}}", count = n / 12, month = month(), days = days),
+                n => tr!("农历每 {{count}} 个月的{{days}}", count = n, days = days),
+            }
+        }
+        (1, Period::Week(Some(Weekdays::WORKDAYS))) => tr!("每个工作日"),
+        (_, Period::LegalWorkdays(Region::CHINA)) => tr!("每个法定工作日"),
+        (_, Period::LegalWorkdays(region)) => tr!("每个法定工作日（{{region}}）", region = region.name()),
+        (n, Period::Week(Some(days))) => {
+            let names = (0..7).filter(|&i| days.has(i)).map(i18n::weekday).collect::<Vec<_>>().join(&tr!("、"));
+            if n == 1 { tr!("每周{{names}}", names = names) } else { tr!("每 {{count}} 周的周{{names}}", count = n, names = names) }
+        }
+        (n, Period::Month(Some(days))) => {
+            let days = Vec::from(days).iter().map(u8::to_string).collect::<Vec<_>>().join(&tr!("、"));
+            if n == 1 {
+                tr!("每月 {{days}} 号", days = days)
+            } else {
+                tr!("每 {{count}} 个月的 {{days}} 号", count = n, days = days)
+            }
+        }
+        (12, Period::Month(None)) => tr!("每年"),
+        (n, Period::Month(None)) if n % 12 == 0 => tr!("每 {{count}} 年", count = n / 12),
+        (1, Period::Day) => tr!("每天"),
+        (1, Period::Week(None)) => tr!("每周"),
+        (1, Period::Month(None)) => tr!("每月"),
+        (n, Period::Day) => tr!("每 {{count}} 天", count = n),
+        (n, Period::Week(None)) => tr!("每 {{count}} 周", count = n),
+        (n, Period::Month(None)) => tr!("每 {{count}} 个月", count = n),
+    };
+    let every = match r.from {
+        RepeatFrom::Due => every,
+        RepeatFrom::Done => tr!("{{repeat}}，从完成那天算", repeat = every),
+    };
+    match &r.until {
+        Some(until) => tr!("{{repeat}}，到 {{until}}", repeat = every, until = until.as_str()),
+        None => every,
+    }
+}
+
+/// `#12 [可做] 出设计稿 · /工作 · 负责 bob · 截止 2026-11-20 18:00 · 第 1/3 步 · 解锁 1 项 · 标签 早上、电话`,
+/// with the step where it is given.
 pub fn task_line(b: &Board, t: &Task, folder: bool, status: bool, step: Option<(usize, usize)>) -> String {
     let mut line = b.label(t);
     if status {
@@ -88,19 +362,53 @@ pub fn task_line(b: &Board, t: &Task, folder: bool, status: bool, step: Option<(
         line += &format!(" · {}", b.path(t.folder_id));
     }
     if !t.assignees.is_empty() {
-        line += &format!(" · 负责 {}", usernames(b, &t.assignees).join("、"));
+        line += &format!(" · {}", tr!("负责 {{names}}", names = usernames(b, &t.assignees).join(&tr!("、"))));
     }
-    if let Some(d) = &t.due {
-        line += &format!(" · 截止 {}", due(d));
+    if let Some(d) = deadline(t) {
+        line += &format!(" · {}", tr!("截止 {{when}}", when = d));
     }
     if let Some((n, of)) = step {
-        line += &format!(" · 第 {n}/{of} 步");
+        line += &format!(" · {}", tr!("第 {{n}}/{{of}} 步", n = n, of = of));
     }
     match b.unlocks(t).len() {
         0 => {}
-        n => line += &format!(" · 解锁 {n} 项"),
+        n => line += &format!(" · {}", tr!("解锁 {{count}} 项", count = n)),
+    }
+    if !t.tags.is_empty() {
+        line += &format!(" · {}", tr!("标签 {{tags}}", tags = tag_names(&t.tags)));
     }
     line
+}
+
+/// `早上、电话`.
+pub fn tag_names(tags: &[Tag]) -> String {
+    tags.iter().map(Tag::as_str).collect::<Vec<_>>().join(&tr!("、"))
+}
+
+/// ` · 后续 #12 写报告 2026-11-30 18:00 截止`, or ` · 截止晚于后续 #12 写报告（2026-11-30 18:00）`: the
+/// deadline `d` of `by`, after `t`, that `t` is to make (docs/design/dates.md#后续的截止).
+pub fn due_by(b: &Board, t: &Task, (by, d): (&Task, &Due)) -> String {
+    let when = moment(&d.date, d.at.as_ref().map(|at| &at.time));
+    let what = format!("{} {}", b.label(by), excerpt(by.title.as_str(), SHORT));
+    let said = if t.due.is_some() {
+        tr!("截止晚于后续 {{what}}（{{when}}）", what = what, when = when)
+    } else {
+        tr!("后续 {{what}} {{when}} 截止", what = what, when = when)
+    };
+    format!(" · {said}")
+}
+
+/// The data of the deadline `d` of `by`, which the task before it is to make; with `by`'s tags, by which
+/// the widgets write it as the days left or not (docs/ui.md#事项行).
+pub fn due_by_view((by, d): (&Task, &Due)) -> Value {
+    let mut v = json!({ "date": d.date, "number": by.number, "title": by.title });
+    if let Some(at) = &d.at {
+        v["time"] = json!(at.time);
+    }
+    if !by.tags.is_empty() {
+        v["tags"] = json!(by.tags);
+    }
+    v
 }
 
 /// The usernames of people by user id.
@@ -117,18 +425,41 @@ pub fn mention(b: &Board, t: &Task, folder: bool) -> String {
     line
 }
 
+fn status_value(s: &Status) -> &'static str {
+    match s {
+        Status::Ready => "ready",
+        Status::Waiting { .. } => "waiting",
+        Status::Paused => "paused",
+        Status::Done => "done",
+        Status::Dropped => "dropped",
+    }
+}
+
+/// A task as what something else is of, an attachment say: its number, title and status, and whose it is
+/// in a folder someone else shares.
+pub fn task_brief(b: &Board, t: &Task) -> Value {
+    let mut v = json!({ "number": t.number, "title": t.title, "status": status_value(&b.status(t)) });
+    if let Some(owner) = foreign(b, t) {
+        v["owner"] = owner.into();
+    }
+    v
+}
+
 /// The data for a task in lists, without the fields that have nothing to say.
 pub fn task_view(b: &Board, t: &Task) -> Value {
     let status = b.status(t);
     let mut v = json!({
         "id": t.id, "number": t.number, "title": t.title, "folder": b.path(t.folder_id),
-        "status": match status { Status::Ready => "ready", Status::Waiting { .. } => "waiting", Status::Done => "done" },
+        "status": status_value(&status),
     });
     if let Some(owner) = foreign(b, t) {
         v["owner"] = owner.into();
     }
     if !t.assignees.is_empty() {
         v["assignees"] = usernames(b, &t.assignees).into();
+    }
+    if !t.tags.is_empty() {
+        v["tags"] = json!(t.tags);
     }
     if let Status::Waiting { on, .. } = status
         && on > 0
@@ -147,6 +478,15 @@ pub fn task_view(b: &Board, t: &Task) -> Value {
     }
     if let Some(d) = &t.due {
         v["due"] = json!(d);
+    }
+    if let Some(a) = &t.due_after {
+        v["due_after"] = json!(a);
+    }
+    if !t.start_reminders.is_empty() {
+        v["start_reminders"] = json!(t.start_reminders);
+    }
+    if !t.remind_at.is_empty() {
+        v["remind_at"] = json!(t.remind_at);
     }
     if let Some(at) = t.done_at {
         v["done_at"] = at.into();
@@ -171,260 +511,57 @@ pub fn excerpt(s: &str, max: usize) -> String {
     if short.len() < s.len() { format!("{short}…") } else { short }
 }
 
+/// A count of tokens, as the web app's `AiUsage` writes it: in Chinese in 万 and 亿 once that large,
+/// elsewhere in thousands, millions and billions, `31.2K`; to one decimal place.
+pub fn count(n: i64) -> String {
+    let units: &[(f64, &str)] = match i18n::speaking() {
+        Language::Zh => &[(1e8, " 亿"), (1e4, " 万")],
+        Language::En => &[(1e9, "B"), (1e6, "M"), (1e3, "K")],
+    };
+    let Some(&(unit, of)) = units.iter().find(|(unit, _)| n as f64 >= *unit) else { return n.to_string() };
+    let x = format!("{:.1}", n as f64 / unit);
+    format!("{}{of}", x.strip_suffix(".0").unwrap_or(&x))
+}
+
+/// Someone the user's data no longer knows: no longer sharing a folder with them, or deleted
+/// (docs/design.md#账号).
+pub fn left() -> String {
+    tr!("已离开的成员")
+}
+
 /// How long ago, without needing the reader's time zone.
 pub fn ago(now: i64, then: i64) -> String {
     match (now - then).max(0) / 1000 {
-        s if s < 60 => "刚刚".into(),
-        s if s < 3600 => format!("{} 分钟前", s / 60),
-        s if s < 86_400 => format!("{} 小时前", s / 3600),
-        s => format!("{} 天前", s / 86_400),
+        s if s < 60 => tr!("刚刚"),
+        s if s < 3600 => tr!("{{count}} 分钟前", count = s / 60),
+        s if s < 86_400 => tr!("{{count}} 小时前", count = s / 3600),
+        s => tr!("{{count}} 天前", count = s / 86_400),
     }
 }
 
-/// Folder paths, task numbers and people as they were at one point in the change log, for the user
-/// `me`.
-pub struct Names {
-    me: String,
-    people: HashMap<String, Person>,
-    folders: HashMap<FolderId, (Option<FolderId>, String)>,
-    /// The shared folders, by whose they are.
-    shares: HashMap<FolderId, String>,
-    /// A task's number changes only as it moves into or out of a folder someone else shares, so
-    /// this keeps every task it has seen, by its latest number and whose it was then.
-    tasks: HashMap<TaskId, (i64, Option<String>)>,
+/// How long `t` took from being created to being done (docs/design.md#完成时间); none for one given up
+/// or repeated.
+pub fn took(t: &Task) -> Option<String> {
+    if t.dropped || t.completions.is_some() {
+        return None;
+    }
+    duration(t.done_at? - t.created_at)
 }
 
-impl Names {
-    /// The names now, in `snap`, also of the `others` the changes to read mention whom it doesn't
-    /// know (`strangers`).
-    pub fn new(snap: &Snapshot, me: &str, others: Vec<Person>) -> Self {
-        let mut names = Names {
-            me: me.to_owned(),
-            people: snap.people.iter().cloned().chain(others).map(|p| (p.id.clone(), p)).collect(),
-            folders: snap.folders.iter().map(|f| (f.id, (f.parent_id, f.name.as_str().to_owned()))).collect(),
-            shares: snap.shares.iter().map(|sh| (sh.folder_id, sh.owner.clone())).collect(),
-            tasks: HashMap::new(),
-        };
-        for t in &snap.tasks {
-            names.seen(t);
-        }
-        names
+/// `45 分钟`, `3 小时 20 分钟`, `2 天 4 小时`, as `fixtures/duration.json` has them; none under a minute.
+fn duration(ms: i64) -> Option<String> {
+    let m = ms.div_euclid(60_000);
+    if m < 1 {
+        return None;
     }
-
-    fn seen(&mut self, t: &Task) {
-        let owner = self.foreign(t.folder_id);
-        self.tasks.insert(t.id, (t.number, owner));
-    }
-
-    /// The username of whose what is in folder `f` is, when that is someone else.
-    fn foreign(&self, f: Option<FolderId>) -> Option<String> {
-        let mut cur = f;
-        while let Some(id) = cur {
-            if let Some(owner) = self.shares.get(&id) {
-                return (*owner != self.me).then(|| self.username(owner));
-            }
-            cur = self.folders.get(&id).and_then(|(parent, _)| *parent);
-        }
-        None
-    }
-
-    pub fn username(&self, id: &str) -> String {
-        self.people.get(id).map_or_else(|| id.to_owned(), |p| p.username.clone())
-    }
-
-    /// Someone's display name.
-    pub fn person(&self, id: &str) -> String {
-        self.people.get(id).map_or_else(|| id.to_owned(), |p| p.display_name.clone())
-    }
-
-    /// A task's number in data, with whose it is when it is someone else's.
-    fn task(&self, t: &Task) -> Value {
-        match self.foreign(t.folder_id) {
-            Some(owner) => json!({ "task": t.number, "owner": owner }),
-            None => json!({ "task": t.number }),
-        }
-    }
-
-    /// `#12 出设计稿`, or `@alice#12 出设计稿`.
-    fn item(&self, t: &Task) -> String {
-        let label = match self.foreign(t.folder_id) {
-            Some(owner) => format!("@{owner}#{}", t.number),
-            None => format!("#{}", t.number),
-        };
-        format!("{label} {}", excerpt(t.title.as_str(), SHORT))
-    }
-
-    /// Steps back over one change, to the names from before it. Sharing is stepped over a change at a
-    /// time, by `changes`.
-    fn undo(&mut self, e: &Effect) {
-        match e {
-            Effect::Folder(Change::Created(f)) => {
-                self.folders.remove(&f.id);
-            }
-            Effect::Folder(Change::Updated { before: f, .. } | Change::Deleted(f)) => {
-                self.folders.insert(f.id, (f.parent_id, f.name.as_str().to_owned()));
-            }
-            Effect::Task(Change::Created(t) | Change::Deleted(t)) | Effect::Task(Change::Updated { before: t, .. }) => self.seen(t),
-            Effect::Dependency(_) | Effect::Attachment(_) | Effect::AiJob(_) | Effect::Share(_) | Effect::Person(_) => {}
-        }
-    }
-
-    fn path(&self, f: Option<FolderId>) -> String {
-        match f.and_then(|id| self.folders.get(&id)) {
-            Some((parent, name)) => self.path_of(f.expect("a folder"), *parent, name),
-            None => "/".into(),
-        }
-    }
-
-    /// The path folder `id` had under `parent` with `name`: `/工作/网站改版`, or `@alice/装修/水电`.
-    fn path_of(&self, id: FolderId, parent: Option<FolderId>, name: &str) -> String {
-        let mut parts = vec![name];
-        let mut cur = parent;
-        while let Some((up, name)) = cur.and_then(|id| self.folders.get(&id)) {
-            parts.push(name.as_str());
-            cur = *up;
-        }
-        parts.reverse();
-        let owner = if self.shares.contains_key(&id) { self.foreign(Some(id)) } else { self.foreign(parent) };
-        match owner {
-            Some(owner) => format!("@{owner}/{}", parts.join("/")),
-            None => format!("/{}", parts.join("/")),
-        }
-    }
-
-    /// What an attachment belongs to: `#12`, or the AI job it came with.
-    fn holder(&self, h: Holder) -> (String, Value) {
-        match h {
-            Holder::Task(t) => (self.number(t), self.tasks.get(&t).map_or(Value::Null, |(n, _)| (*n).into())),
-            Holder::Job(_) => ("AI 整理请求".into(), Value::Null),
-        }
-    }
-
-    fn number(&self, id: TaskId) -> String {
-        match self.tasks.get(&id) {
-            None => "已删除的事项".into(),
-            Some((n, None)) => format!("#{n}"),
-            Some((n, Some(owner))) => format!("@{owner}#{n}"),
-        }
-    }
-}
-
-/// The people `effects` mention whom `snap` doesn't know, as when they no longer share a folder
-/// with the user: `Names` needs them too.
-pub fn strangers<'a>(snap: &Snapshot, effects: impl IntoIterator<Item = &'a Effect>) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for e in effects {
-        let shares = match e {
-            Effect::Share(Change::Created(sh) | Change::Deleted(sh)) => vec![sh],
-            Effect::Share(Change::Updated { before, after }) => vec![before, after],
-            _ => continue,
-        };
-        for id in shares.into_iter().flat_map(|sh| std::iter::once(&sh.owner).chain(&sh.members)) {
-            if !snap.people.iter().any(|p| p.id == *id) && !found.contains(id) {
-                found.push(id.clone());
-            }
-        }
-    }
-    found
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
-    FolderCreated,
-    FolderRenamed,
-    FolderMoved,
-    FolderSorted,
-    FolderDeleted,
-    TaskCreated,
-    TaskDone,
-    TaskReopened,
-    TaskRepeated,
-    TaskMoved,
-    TaskEdited,
-    TaskDeleted,
-    DepAdded,
-    DepRemoved,
-    AttachmentAdded,
-    AttachmentRenamed,
-    AttachmentMoved,
-    AttachmentDeleted,
-    JobCreated,
-    JobStarted,
-    JobFailed,
-    JobReady,
-    JobRetried,
-    JobDeleted,
-    MemberAdded,
-    MemberRemoved,
-    PersonRenamed,
-}
-
-impl Kind {
-    /// How one change reads, how several read, and what they are counted in.
-    fn words(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Kind::FolderCreated => ("新建文件夹", "新建", "个文件夹"),
-            Kind::FolderRenamed => ("文件夹改名", "改名", "个文件夹"),
-            Kind::FolderMoved => ("移动文件夹", "移动", "个文件夹"),
-            Kind::FolderSorted => ("调整文件夹顺序", "调整顺序", "个文件夹"),
-            Kind::FolderDeleted => ("删除文件夹", "删除", "个文件夹"),
-            Kind::TaskCreated => ("添加", "添加", "项"),
-            Kind::TaskDone => ("完成", "完成", "项"),
-            Kind::TaskReopened => ("重新打开", "重新打开", "项"),
-            Kind::TaskRepeated => ("顺延", "顺延", "项"),
-            Kind::TaskMoved => ("移动", "移动", "项"),
-            Kind::TaskEdited => ("修改", "修改", "项"),
-            Kind::TaskDeleted => ("删除", "删除", "项"),
-            Kind::DepAdded => ("添加依赖", "添加", "条依赖"),
-            Kind::DepRemoved => ("删除依赖", "删除", "条依赖"),
-            Kind::AttachmentAdded => ("添加附件", "添加", "个附件"),
-            Kind::AttachmentRenamed => ("附件改名", "改名", "个附件"),
-            Kind::AttachmentMoved => ("移动附件", "移动", "个附件"),
-            Kind::AttachmentDeleted => ("删除附件", "删除", "个附件"),
-            Kind::JobCreated => ("提交 AI 整理", "提交 AI 整理", "条"),
-            Kind::JobStarted => ("开始 AI 整理", "开始 AI 整理", "条"),
-            Kind::JobFailed => ("AI 整理失败", "AI 整理失败", "条"),
-            Kind::JobReady => ("AI 整理建议就绪", "AI 整理建议就绪", "条"),
-            Kind::JobRetried => ("重试 AI 整理", "重试 AI 整理", "条"),
-            Kind::JobDeleted => ("移除 AI 整理请求", "移除 AI 整理请求", "条"),
-            Kind::MemberAdded => ("添加成员", "添加成员", "人"),
-            Kind::MemberRemoved => ("移除成员", "移除成员", "人"),
-            Kind::PersonRenamed => ("用户改名", "改名", "人"),
-        }
-    }
-
-    /// Its name in data.
-    fn code(self) -> &'static str {
-        match self {
-            Kind::FolderCreated => "folder_created",
-            Kind::FolderRenamed => "folder_renamed",
-            Kind::FolderMoved => "folder_moved",
-            Kind::FolderSorted => "folder_sorted",
-            Kind::FolderDeleted => "folder_deleted",
-            Kind::TaskCreated => "task_created",
-            Kind::TaskDone => "task_done",
-            Kind::TaskReopened => "task_reopened",
-            Kind::TaskRepeated => "task_repeated",
-            Kind::TaskMoved => "task_moved",
-            Kind::TaskEdited => "task_edited",
-            Kind::TaskDeleted => "task_deleted",
-            Kind::DepAdded => "dep_added",
-            Kind::DepRemoved => "dep_removed",
-            Kind::AttachmentAdded => "attachment_added",
-            Kind::AttachmentRenamed => "attachment_renamed",
-            Kind::AttachmentMoved => "attachment_moved",
-            Kind::AttachmentDeleted => "attachment_deleted",
-            Kind::JobCreated => "job_created",
-            Kind::JobStarted => "job_started",
-            Kind::JobFailed => "job_failed",
-            Kind::JobReady => "job_ready",
-            Kind::JobRetried => "job_retried",
-            Kind::JobDeleted => "job_deleted",
-            Kind::MemberAdded => "member_added",
-            Kind::MemberRemoved => "member_removed",
-            Kind::PersonRenamed => "person_renamed",
-        }
-    }
+    let and = |first: String, then: Option<String>| then.map_or(first.clone(), |then| format!("{first} {then}"));
+    let minutes = |n: i64| tr!("{{count}} 分钟", count = n);
+    let hours = |n: i64| tr!("{{count}} 小时", count = n);
+    Some(match m {
+        ..60 => minutes(m),
+        60..1440 => and(hours(m / 60), (m % 60 > 0).then(|| minutes(m % 60))),
+        _ => and(tr!("{{count}} 天", count = m / 1440), (m / 60 % 24 > 0).then(|| hours(m / 60 % 24))),
+    })
 }
 
 /// A file's size as people read it: `820 B`, `320 KB`, `1.2 MB`.
@@ -448,215 +585,19 @@ pub fn job_item(j: &AiJob) -> String {
     format!("“{}”", excerpt(j.text.as_str(), 20))
 }
 
-/// The due date a repeating task moved on to, done: only its date changed, and to a later one.
-fn moved_on<'a>(before: &Task, after: &'a Task) -> Option<&'a Date> {
-    match (&before.due, &after.due) {
-        (Some(b), Some(a)) if b.repeat.is_some() && a.repeat == b.repeat && a.at == b.at && a.date > b.date => Some(&a.date),
-        _ => None,
+#[cfg(test)]
+mod tests {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        ms: i64,
+        text: Option<String>,
     }
-}
 
-/// What changed in a task besides whether it is done, which folder it is in, and a repeating one's
-/// due date moving on; its place in a folder only within the same folder, as a move puts it
-/// somewhere in the new one anyway.
-fn edited(before: &Task, after: &Task) -> Vec<&'static str> {
-    [
-        ("title", before.title != after.title),
-        ("description", before.description != after.description),
-        ("due", before.due != after.due && moved_on(before, after).is_none()),
-        ("assignees", before.assignees != after.assignees),
-        ("order", before.sort_key != after.sort_key && before.folder_id == after.folder_id),
-    ]
-    .into_iter()
-    .filter_map(|(field, changed)| changed.then_some(field))
-    .collect()
-}
-
-/// Each kind of change one change amounts to, as it reads and as data, given the names right after
-/// it: renaming and moving a folder at once is two, and so is completing a task while retitling it.
-/// A change touches one entity, so its old and new places both read in that tree.
-fn describe(e: &Effect, n: &Names) -> Vec<(Kind, String, Value)> {
-    match e {
-        Effect::Folder(Change::Created(f)) => {
-            let path = n.path_of(f.id, f.parent_id, f.name.as_str());
-            vec![(Kind::FolderCreated, path.clone(), json!({ "folder": path }))]
-        }
-        Effect::Folder(Change::Updated { before, after }) => {
-            let old = n.path_of(before.id, before.parent_id, before.name.as_str());
-            let mut found = Vec::new();
-            if before.name != after.name {
-                found.push((Kind::FolderRenamed, format!("{old} → {}", after.name.as_str()), json!({ "folder": old, "name": after.name })));
-            }
-            if before.parent_id != after.parent_id {
-                let to = n.path_of(after.id, after.parent_id, after.name.as_str());
-                found.push((Kind::FolderMoved, format!("{old} → {to}"), json!({ "folder": old, "to": to })));
-            }
-            // Its place among the same folders; a move puts it somewhere in the new one anyway.
-            if before.parent_id == after.parent_id && before.sort_key != after.sort_key {
-                found.push((Kind::FolderSorted, old.clone(), json!({ "folder": old })));
-            }
-            found
-        }
-        Effect::Folder(Change::Deleted(f)) => {
-            let path = n.path_of(f.id, f.parent_id, f.name.as_str());
-            vec![(Kind::FolderDeleted, path.clone(), json!({ "folder": path }))]
-        }
-        Effect::Task(Change::Created(t)) => vec![(Kind::TaskCreated, n.item(t), n.task(t))],
-        Effect::Task(Change::Updated { before, after: t }) => {
-            let mut found = Vec::new();
-            let with = |mut v: Value, key: &str, value: Value| {
-                v[key] = value;
-                v
-            };
-            match (before.done_at, t.done_at) {
-                (None, Some(_)) => found.push((Kind::TaskDone, n.item(t), n.task(t))),
-                (Some(_), None) => found.push((Kind::TaskReopened, n.item(t), n.task(t))),
-                _ => {}
-            }
-            if let Some(date) = moved_on(before, t) {
-                found.push((Kind::TaskRepeated, format!("{} → {}", n.item(t), date.as_str()), with(n.task(t), "due", json!(date))));
-            }
-            if before.folder_id != t.folder_id {
-                let to = n.path(t.folder_id);
-                let mut v = with(n.task(before), "to", json!(to));
-                if t.number != before.number {
-                    v["number"] = t.number.into();
-                }
-                found.push((Kind::TaskMoved, format!("{} → {to}", n.item(before)), v));
-            }
-            let fields = edited(before, t);
-            if !fields.is_empty() {
-                found.push((Kind::TaskEdited, n.item(t), with(n.task(t), "fields", json!(fields))));
-            }
-            found
-        }
-        Effect::Task(Change::Deleted(t)) => vec![(Kind::TaskDeleted, n.item(t), n.task(t))],
-        Effect::Dependency(link @ (Link::Added(d) | Link::Removed(d))) => {
-            let kind = if matches!(link, Link::Added(_)) { Kind::DepAdded } else { Kind::DepRemoved };
-            let text = format!("{} → {}", n.number(d.before), n.number(d.after));
-            let number = |id| n.tasks.get(&id).map(|(number, _)| *number);
-            let mut v = json!({ "before": number(d.before), "after": number(d.after) });
-            if let Some((_, Some(owner))) = n.tasks.get(&d.before) {
-                v["owner"] = owner.as_str().into();
-            }
-            vec![(kind, text, v)]
-        }
-        Effect::Attachment(Change::Created(a) | Change::Deleted(a)) => {
-            let kind = if matches!(e, Effect::Attachment(Change::Created(_))) { Kind::AttachmentAdded } else { Kind::AttachmentDeleted };
-            let (of, task) = n.holder(a.holder);
-            vec![(kind, format!("{}（{of}）", a.name.as_str()), json!({ "attachment": a.id, "name": a.name, "task": task }))]
-        }
-        Effect::Attachment(Change::Updated { before, after }) => {
-            let mut found = Vec::new();
-            if before.name != after.name {
-                let text = format!("{} → {}", before.name.as_str(), after.name.as_str());
-                found.push((Kind::AttachmentRenamed, text, json!({ "attachment": after.id, "name": after.name })));
-            }
-            if before.holder != after.holder {
-                let (to, task) = n.holder(after.holder);
-                found.push((
-                    Kind::AttachmentMoved,
-                    format!("{} → {to}", after.name.as_str()),
-                    json!({ "attachment": after.id, "task": task }),
-                ));
-            }
-            found
-        }
-        Effect::Share(change) => {
-            let (folder, before, after) = match change {
-                Change::Created(a) => (a.folder_id, &[][..], &a.members[..]),
-                Change::Updated { before, after } => (before.folder_id, &before.members[..], &after.members[..]),
-                Change::Deleted(b) => (b.folder_id, &b.members[..], &[][..]),
-            };
-            let path = n.path(Some(folder));
-            let mut found = Vec::new();
-            for (kind, people, other) in [(Kind::MemberAdded, after, before), (Kind::MemberRemoved, before, after)] {
-                for u in people.iter().filter(|u| !other.contains(u)) {
-                    found.push((kind, format!("{}（{path}）", n.person(u)), json!({ "folder": path, "user": n.username(u) })));
-                }
-            }
-            found
-        }
-        Effect::Person(Change::Updated { before, after }) => vec![(
-            Kind::PersonRenamed,
-            format!("{} → {}", before.display_name, after.display_name),
-            json!({ "user": after.username, "name": after.display_name }),
-        )],
-        // Someone met in a folder shared since: what is new is the sharing.
-        Effect::Person(_) => Vec::new(),
-        Effect::AiJob(Change::Created(j)) => vec![(Kind::JobCreated, job_item(j), json!({ "job": j.id }))],
-        Effect::AiJob(Change::Updated { after: j, .. }) => vec![match j.state {
-            JobState::Running => (Kind::JobStarted, job_item(j), json!({ "job": j.id })),
-            JobState::Failed => {
-                let error = j.error.as_deref().unwrap_or_default();
-                (Kind::JobFailed, format!("{}（{error}）", job_item(j)), json!({ "job": j.id, "error": error }))
-            }
-            JobState::Waiting => (Kind::JobRetried, job_item(j), json!({ "job": j.id })),
-            JobState::Ready => (Kind::JobReady, job_item(j), json!({ "job": j.id })),
-        }],
-        Effect::AiJob(Change::Deleted(j)) => vec![(Kind::JobDeleted, job_item(j), json!({ "job": j.id }))],
-    }
-}
-
-/// The task to list a change by.
-fn number(e: &Effect, n: &Names) -> Option<i64> {
-    match e {
-        Effect::Folder(_) | Effect::AiJob(_) | Effect::Share(_) | Effect::Person(_) => None,
-        Effect::Task(Change::Created(t) | Change::Updated { after: t, .. } | Change::Deleted(t)) => Some(t.number),
-        Effect::Dependency(Link::Added(d) | Link::Removed(d)) => n.tasks.get(&d.before).map(|(number, _)| *number),
-        Effect::Attachment(Change::Created(a) | Change::Updated { after: a, .. } | Change::Deleted(a)) => match a.holder {
-            Holder::Task(t) => n.tasks.get(&t).map(|(number, _)| *number),
-            Holder::Job(_) => None,
-        },
-    }
-}
-
-/// What a batch changed: one line per kind of change, listing at most `limit` items per line, and
-/// each change as data, in order. `names` are those from after the batch; this steps them back over
-/// it, one change at a time, so that every change reads with the folders as they were right after
-/// it, also in the middle of a batch and going through the log newest first.
-pub fn changes(effects: &[Effect], names: &mut Names, limit: usize) -> (Vec<String>, Vec<Value>) {
-    // Sharing changes nothing of whose what is: what a change that stops sharing a folder did in it
-    // is its owner's, as before it.
-    for e in effects {
-        if let Effect::Share(Change::Created(sh) | Change::Deleted(sh) | Change::Updated { before: sh, .. }) = e {
-            names.shares.insert(sh.folder_id, sh.owner.clone());
+    #[test]
+    fn durations_read_as_the_fixture_has_them() {
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../../../../fixtures/duration.json")).unwrap();
+        for c in cases {
+            assert_eq!(super::duration(c.ms), c.text, "{}", c.ms);
         }
     }
-    let mut described = Vec::with_capacity(effects.len());
-    for e in effects.iter().rev() {
-        described.push((number(e, names), describe(e, names)));
-        names.undo(e);
-    }
-    for e in effects {
-        if let Effect::Share(Change::Created(sh)) = e {
-            names.shares.remove(&sh.folder_id);
-        }
-    }
-    described.reverse();
-    let mut groups: BTreeMap<Kind, Vec<(Option<i64>, String)>> = BTreeMap::new();
-    let mut data = Vec::with_capacity(described.len());
-    for (number, found) in described {
-        for (kind, item, mut d) in found {
-            groups.entry(kind).or_default().push((number, item));
-            d["kind"] = kind.code().into();
-            data.push(d);
-        }
-    }
-    let lines = groups
-        .into_iter()
-        .map(|(kind, mut items)| {
-            items.sort_by_key(|(number, _)| *number);
-            let items: Vec<String> = items.into_iter().map(|(_, item)| item).collect();
-            let (one, many, unit) = kind.words();
-            match items.as_slice() {
-                [only] => format!("{one} {only}"),
-                _ => {
-                    let more = if items.len() > limit { " 等" } else { "" };
-                    format!("{many} {} {unit}：{}{more}", items.len(), items[..items.len().min(limit)].join("、"))
-                }
-            }
-        })
-        .collect();
-    (lines, data)
 }

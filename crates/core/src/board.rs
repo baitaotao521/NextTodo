@@ -8,16 +8,23 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{AiJob, Attachment, Date, Dependency, Folder, FolderId, Holder, Person, Share, SortKey, Task, TaskId, Time};
+use crate::model::{
+    AiJob, Attachment, BuiltIn, Completion, Date, Dependency, Device, Due, Enabled, Folder, FolderId, Holder, Person, Plugin, PluginBadge,
+    PluginData, Prefs, ReminderHandle, Share, SortBy, SortKey, Task, TaskId, Time,
+};
+use crate::tr;
 
 /// All a user can see: their own data and the folders shared with them, where a folder someone else
-/// shares has no parent (docs/design.md#共享).
+/// shares has no parent (docs/design/sharing.md).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Snapshot {
     pub folders: Vec<Folder>,
     pub tasks: Vec<Task>,
     pub dependencies: Vec<Dependency>,
+    /// Of the repeating tasks, by task and the day due.
+    #[serde(default)]
+    pub completions: Vec<Completion>,
     /// Of the tasks and of the user's AI jobs, by id.
     #[serde(default)]
     pub attachments: Vec<Attachment>,
@@ -26,6 +33,25 @@ pub struct Snapshot {
     pub shares: Vec<Share>,
     /// The user, everyone in those folders, and whoever made or last changed a task the user sees.
     pub people: Vec<Person>,
+    /// The user's settings that go with the account.
+    #[serde(default)]
+    pub prefs: Prefs,
+    /// The user's apps and browsers: to turn plugins on for, and the web and desktop apps to lock and unlock.
+    #[serde(default)]
+    pub devices: Vec<Device>,
+    /// The user's plugins whose being on is set: a built-in one not here is where it is by default.
+    #[serde(default)]
+    pub plugins: Vec<Plugin>,
+    /// What the user's plugins keep, installed or removed with it kept.
+    #[serde(default)]
+    pub plugin_data: Vec<PluginData>,
+    /// The user's plugins' badges on the tasks the user sees.
+    #[serde(default)]
+    pub plugin_badges: Vec<PluginBadge>,
+    /// How the user last handled each task's reminders, of the tasks the user sees; none from a server
+    /// before it kept them.
+    #[serde(default)]
+    pub reminder_handles: Vec<ReminderHandle>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,11 +63,15 @@ pub enum Status {
         on: usize,
         not_started: bool,
     },
+    /// A repeating task left alone for a while (docs/design/repeat.md#暂停).
+    Paused,
     Done,
+    /// Given up (docs/design.md#放弃): ended as done is.
+    Dropped,
 }
 
 /// When a board is as of: the user's today, and the time of day there when known. Without the time,
-/// all of today has come: start times that day count as come (docs/design.md#开始时间).
+/// all of today has come: start times that day count as come (docs/design/dates.md#开始时间).
 #[derive(Clone, Debug)]
 pub struct Now {
     pub today: Date,
@@ -67,6 +97,33 @@ impl Now {
     }
 }
 
+/// When `t` is due, to sort by: a date without a time counts as the end of that day.
+fn deadline(t: &Task) -> Option<(&str, &str)> {
+    t.due.as_ref().map(|d| (d.date.as_str(), d.at.as_ref().map_or("24:00", |at| at.time.as_str())))
+}
+
+/// When a repeating task done before holds up the tasks after it again: as its current occurrence
+/// begins, at its start or else on its due date (docs/design/repeat.md#重复).
+fn again(t: &Task) -> Option<(&Date, Option<&Time>)> {
+    let due = t.due.as_ref().filter(|d| d.repeat.is_some() && t.done_at.is_none() && t.completions.is_some())?;
+    Some(match &t.start {
+        Some(start) => (start, t.start_time.as_ref()),
+        None => (&due.date, None),
+    })
+}
+
+/// Whether `t` repeats and has been done before: when it holds up the tasks after it, it is that its
+/// time has come round again, which takes back no due date it gave them (docs/design/dates.md#前置完成后的截止).
+pub fn comes_round(t: &Task) -> bool {
+    again(t).is_some()
+}
+
+/// Whether the tasks after `t` wait for it as of `now`: it is not done nor paused, and if it repeats, it
+/// has not been done yet or its current occurrence has begun (docs/design/repeat.md#重复).
+pub fn holds_up(t: &Task, now: &Now) -> bool {
+    t.done_at.is_none() && !t.paused && again(t).is_none_or(|(date, time)| !now.before(date, time))
+}
+
 /// A snapshot indexed for lookups, as of `now`, for the user `me`. `None` as a folder means the root,
 /// the user's own.
 pub struct Board<'a> {
@@ -90,6 +147,12 @@ pub struct Board<'a> {
     contents: HashMap<Option<FolderId>, Vec<&'a Task>>,
     /// Position of each folder when the tree is listed top to bottom, root first.
     rank: HashMap<Option<FolderId>, usize>,
+    completions: &'a [Completion],
+    /// The shared folders whose others' tasks the user keeps off their calendars.
+    prefs: &'a Prefs,
+    plugins: &'a [Plugin],
+    only_mine: &'a [FolderId],
+    handles: HashMap<TaskId, &'a ReminderHandle>,
 }
 
 impl<'a> Board<'a> {
@@ -159,11 +222,45 @@ impl<'a> Board<'a> {
             children,
             contents,
             rank,
+            completions: &s.completions,
+            prefs: &s.prefs,
+            plugins: &s.plugins,
+            only_mine: s.prefs.calendar_only_mine.as_deref().unwrap_or_default(),
+            handles: s.reminder_handles.iter().map(|h| (h.task, h)).collect(),
         }
+    }
+
+    /// How the user last handled the reminder of `task` at `at`, elsewhere too.
+    pub fn handle(&self, task: TaskId, at: i64) -> Option<&'a ReminderHandle> {
+        self.handles.get(&task).copied().filter(|h| h.at == at)
+    }
+
+    /// The times repeating tasks were done.
+    pub fn completions(&self) -> &'a [Completion] {
+        self.completions
+    }
+
+    /// The user's settings that go with the account.
+    pub fn prefs(&self) -> &'a Prefs {
+        self.prefs
+    }
+
+    /// Where built-in plugin `b` is turned on.
+    pub fn built_in(&self, b: BuiltIn) -> Enabled {
+        b.on(self.plugins)
+    }
+
+    pub fn now(&self) -> &Now {
+        &self.now
     }
 
     pub fn task(&self, id: TaskId) -> Option<&'a Task> {
         self.tasks.get(&id).copied()
+    }
+
+    /// Every task the user sees, in no particular order.
+    pub fn tasks(&self) -> impl Iterator<Item = &'a Task> + '_ {
+        self.tasks.values().copied()
     }
 
     /// A task's attachments, in the order they were added.
@@ -213,9 +310,16 @@ impl<'a> Board<'a> {
         }
     }
 
-    /// Whether the user is to do it: in a shared folder, if it is assigned to them or to nobody.
+    /// Whether the user is to do it: in a shared folder they can change, if it is assigned to them or to
+    /// nobody.
     pub fn mine(&self, t: &Task) -> bool {
-        self.share(t.folder_id).is_none() || t.assignees.is_empty() || t.assignees.iter().any(|a| a == self.me)
+        self.share(t.folder_id).is_none_or(|s| s.edits(self.me) && (t.assignees.is_empty() || t.assignees.iter().any(|a| a == self.me)))
+    }
+
+    /// Whether it is on the user's calendars: theirs to do, or in a shared folder whose others' tasks
+    /// they have not taken off them (docs/design/sharing.md).
+    pub fn on_calendar(&self, t: &Task) -> bool {
+        self.mine(t) || self.share(t.folder_id).is_some_and(|s| !self.only_mine.contains(&s.folder_id))
     }
 
     /// The folders others share with the user.
@@ -245,16 +349,55 @@ impl<'a> Board<'a> {
 
     pub fn status(&self, t: &Task) -> Status {
         if t.done_at.is_some() {
-            return Status::Done;
+            return if t.dropped { Status::Dropped } else { Status::Done };
         }
-        let on = self.before.get(&t.id).into_iter().flatten().filter(|id| self.tasks[*id].done_at.is_none()).count();
+        if t.paused {
+            return Status::Paused;
+        }
+        let on = self.waiting_on(t, &self.now);
         let not_started = t.start.as_ref().is_some_and(|s| self.now.before(s, t.start_time.as_ref()));
         if on == 0 && !not_started { Status::Ready } else { Status::Waiting { on, not_started } }
     }
 
+    pub fn holds_up(&self, t: &Task) -> bool {
+        holds_up(t, &self.now)
+    }
+
+    /// How many prerequisites `t` waits for as of `at`.
+    pub fn waiting_on(&self, t: &Task, at: &Now) -> usize {
+        self.before.get(&t.id).into_iter().flatten().filter(|id| holds_up(self.tasks[*id], at)).count()
+    }
+
+    /// Whether a repeating task done now would still hold up the tasks after it: its next time has
+    /// begun by now too, as one caught up on is due today again.
+    fn held_again(&self, t: &Task) -> bool {
+        let Some(due @ Due { date, repeat: Some(r), .. }) = &t.due else { return false };
+        let Some(next) = r.next(date, &self.now.today) else { return false };
+        match &t.start {
+            Some(start) => !self.now.before(&due.next_start(start, t.start_time.as_ref(), &next), t.start_time.as_ref()),
+            None => !self.now.before(&next, None),
+        }
+    }
+
     /// Tasks that become ready once this one is done.
+    /// The tasks after `t` still open and theirs, not past one ended: those giving it up can give up
+    /// with it (docs/design.md#放弃).
+    pub fn open_after(&self, t: &Task) -> Vec<&'a Task> {
+        let mut found = Vec::new();
+        let mut seen = HashSet::from([t.id]);
+        let mut todo = self.after(t);
+        while let Some(a) = todo.pop() {
+            if a.done_at.is_none() && seen.insert(a.id) {
+                found.push(a);
+                todo.extend(self.after(a));
+            }
+        }
+        self.sort(&mut found);
+        found
+    }
+
     pub fn unlocks(&self, t: &Task) -> Vec<&'a Task> {
-        if t.done_at.is_some() {
+        if !self.holds_up(t) || self.held_again(t) {
             return Vec::new();
         }
         self.after(t).into_iter().filter(|a| self.status(a) == Status::Waiting { on: 1, not_started: false }).collect()
@@ -263,7 +406,23 @@ impl<'a> Board<'a> {
     /// For each task linked to others, which step it is along its dependencies and how many there are
     /// on the longest chain through it (docs/design.md#关联进度). Done tasks are steps too.
     pub fn steps(&self) -> HashMap<TaskId, (usize, usize)> {
-        // Kahn's algorithm: each task after its prerequisites.
+        let order = self.in_order();
+        let longest = |edges: &HashMap<TaskId, Vec<TaskId>>, counted: &HashMap<TaskId, usize>, id| {
+            1 + edges.get(id).into_iter().flatten().map(|other| counted[other]).max().unwrap_or(0)
+        };
+        let mut depth = HashMap::new();
+        for id in &order {
+            depth.insert(*id, longest(&self.before, &depth, id));
+        }
+        let mut height = HashMap::new();
+        for id in order.iter().rev() {
+            height.insert(*id, longest(&self.after, &height, id));
+        }
+        order.iter().map(|id| (*id, (depth[id], depth[id] + height[id] - 1))).collect()
+    }
+
+    /// The tasks linked to others, each after its prerequisites (Kahn's algorithm).
+    fn in_order(&self) -> Vec<TaskId> {
         let mut waiting: HashMap<TaskId, usize> = self.before.iter().map(|(id, b)| (*id, b.len())).collect();
         let mut order: Vec<TaskId> = self.after.keys().filter(|id| !waiting.contains_key(id)).copied().collect();
         let mut i = 0;
@@ -277,18 +436,7 @@ impl<'a> Board<'a> {
             }
             i += 1;
         }
-        let longest = |edges: &HashMap<TaskId, Vec<TaskId>>, counted: &HashMap<TaskId, usize>, id| {
-            1 + edges.get(id).into_iter().flatten().map(|other| counted[other]).max().unwrap_or(0)
-        };
-        let mut depth = HashMap::new();
-        for id in &order {
-            depth.insert(*id, longest(&self.before, &depth, id));
-        }
-        let mut height = HashMap::new();
-        for id in order.iter().rev() {
-            height.insert(*id, longest(&self.after, &height, id));
-        }
-        order.iter().map(|id| (*id, (depth[id], depth[id] + height[id] - 1))).collect()
+        order
     }
 
     pub fn subfolders(&self, f: Option<FolderId>) -> &[&'a Folder] {
@@ -315,8 +463,46 @@ impl<'a> Board<'a> {
         }
     }
 
+    /// Whether task `t` is in “接下来” picked from folder `from`: inside it, with no folder hidden from
+    /// “接下来” on the way, `from` itself aside (docs/design.md#接下来).
+    pub fn in_next(&self, t: &Task, from: Option<FolderId>) -> bool {
+        let hidden = self.prefs.hidden_from_next.as_deref().unwrap_or_default();
+        let mut f = t.folder_id;
+        loop {
+            if f == from {
+                return true;
+            }
+            match f {
+                Some(id) if !hidden.contains(&id) => f = self.folders[&id].parent_id,
+                _ => return false,
+            }
+        }
+    }
+
     /// `/` for the root, otherwise `/工作/网站改版`; `@alice/装修/水电` in a folder Alice shares.
     pub fn path(&self, f: Option<FolderId>) -> String {
+        let names = self.names(f);
+        match self.share(f).filter(|sh| sh.owner != self.me) {
+            Some(sh) => format!("@{}/{}", self.person(&sh.owner).map_or(sh.owner.as_str(), |p| p.username.as_str()), names.join("/")),
+            None => format!("/{}", names.join("/")),
+        }
+    }
+
+    /// Where a folder is, as people read it: `学习 / 毕业论文`, or `Alice 的装修 / 水电` in a folder Alice
+    /// shares, as the web app has it (`place` in apps/web/src/domain/board.ts).
+    pub fn place(&self, f: FolderId) -> String {
+        let names = self.names(Some(f)).join(" / ");
+        match self.share(Some(f)).filter(|sh| sh.owner != self.me) {
+            Some(sh) => {
+                let owner = self.person(&sh.owner).map_or(sh.owner.as_str(), |p| p.display_name.as_str());
+                format!("{}{names}", tr!("{{v1}} 的", v1 = owner))
+            }
+            None => names,
+        }
+    }
+
+    /// The names of the folders down to `f`, from the top.
+    fn names(&self, f: Option<FolderId>) -> Vec<&'a str> {
         let mut names = Vec::new();
         let mut cur = f;
         while let Some(id) = cur {
@@ -325,10 +511,7 @@ impl<'a> Board<'a> {
             cur = folder.parent_id;
         }
         names.reverse();
-        match self.share(f).filter(|sh| sh.owner != self.me) {
-            Some(sh) => format!("@{}/{}", self.person(&sh.owner).map_or(sh.owner.as_str(), |p| p.username.as_str()), names.join("/")),
-            None => format!("/{}", names.join("/")),
-        }
+        names
     }
 
     /// The folder at a path such as `/工作/网站改版` (the leading `/` is optional) or `@alice/装修`.
@@ -352,34 +535,72 @@ impl<'a> Board<'a> {
     /// recently finished first.
     pub fn tasks_in(&self, f: Option<FolderId>) -> Vec<&'a Task> {
         let (mut done, pending): (Vec<&Task>, Vec<&Task>) = self.contents(f).iter().partition(|t| t.done_at.is_some());
-        let mut list = self.order(pending, |t| t.done_at.is_none());
+        let mut list = self.order(pending, |t| t.done_at.is_none(), self.sort_by(f));
         done.sort_by_key(|t| (Reverse(t.done_at), t.id));
         list.extend(done);
         list
     }
 
-    /// The user's ready tasks: those with a due date first, earliest first (a date without a time
-    /// counts as the end of that day), then the rest in folder order and manual order.
+    /// The user's ready tasks, as `by_due` sorts them, but by the deadline each is to make: that of
+    /// a task after it, should it be due first (`due_by`).
     pub fn next(&self) -> Vec<&'a Task> {
-        let mut list: Vec<&Task> = self.tasks.values().copied().filter(|t| self.mine(t) && self.status(t) == Status::Ready).collect();
-        list.sort_by_key(|&t| {
-            let due = t.due.as_ref().map(|d| (d.date.as_str(), d.at.as_ref().map_or("24:00", |at| at.time.as_str())));
-            (due.is_none(), due, self.key(t))
-        });
+        let mut list: Vec<&Task> = self.tasks().filter(|t| self.mine(t) && self.status(t) == Status::Ready).collect();
+        let by = self.due_by();
+        self.sort_by_deadline(&mut list, |t| by.get(&t.id).map_or(t, |&(s, _)| s));
         list
     }
 
-    /// When the first of the user's open tasks still to start does: the date, and the time if it has
-    /// one. Shown with what is ready, so that what shows it can be fetched again then.
+    /// Sorts tasks with a due date first, earliest first (a date without a time counts as the end of
+    /// that day), then the rest in folder order and manual order.
+    pub fn by_due(&self, list: &mut [&'a Task]) {
+        self.sort_by_deadline(list, |t| t);
+    }
+
+    /// As `by_due`, each by the deadline of the task `of` gives for it.
+    fn sort_by_deadline(&self, list: &mut [&'a Task], of: impl Fn(&'a Task) -> &'a Task) {
+        list.sort_by_key(|&t| {
+            let due = deadline(of(t));
+            (due.is_none(), due, self.key(t))
+        });
+    }
+
+    /// For each task holding up open tasks after it, directly or through others holding them up, the
+    /// one of them due first, where it is due before the task itself, or the task has no deadline; of
+    /// those due at once, the first by ID (docs/design/dates.md#后续的截止).
+    pub fn due_by(&self) -> HashMap<TaskId, (&'a Task, &'a Due)> {
+        let mut first: HashMap<TaskId, (&'a Task, &'a Due)> = HashMap::new();
+        // Those after a task before it.
+        for id in self.in_order().iter().rev().filter(|id| self.holds_up(self.tasks[*id])) {
+            let after = self.after.get(id).into_iter().flatten().map(|a| self.tasks[a]).filter(|a| a.done_at.is_none() && !a.paused);
+            let soonest = after
+                .flat_map(|a| [a.due.as_ref().map(|d| (a, d)), first.get(&a.id).copied()])
+                .flatten()
+                .min_by_key(|&(a, _)| (deadline(a), a.id));
+            if let Some(s) = soonest {
+                first.insert(*id, s);
+            }
+        }
+        first.retain(|id, (s, _)| deadline(self.tasks[id]).is_none_or(|own| deadline(s) < Some(own)));
+        first
+    }
+
+    /// When the first open task on the user's calendars still to start does, or a repeating task holds up the
+    /// open tasks after it again, which may change what is ready and the deadlines those before it
+    /// are to make (`due_by`): the date, and the time if it has one. Shown with what is ready, so that
+    /// what shows it can be fetched again then.
     pub fn next_start(&self) -> Option<(&'a Date, Option<&'a Time>)> {
-        self.tasks
+        let starts = self
+            .tasks
             .values()
-            .filter(|t| t.done_at.is_none() && self.mine(t))
-            .filter_map(|t| {
-                let start = t.start.as_ref()?;
-                self.now.before(start, t.start_time.as_ref()).then_some((start, t.start_time.as_ref()))
-            })
-            .min()
+            .copied()
+            .filter(|t| t.done_at.is_none() && !t.paused && self.on_calendar(t))
+            .filter_map(|t| Some((t.start.as_ref()?, t.start_time.as_ref())));
+        let again = self
+            .after
+            .iter()
+            .filter(|(id, after)| !self.tasks[*id].paused && after.iter().any(|a| self.tasks[a].done_at.is_none() && !self.tasks[a].paused))
+            .filter_map(|(id, _)| again(self.tasks[id]));
+        starts.chain(again).filter(|(date, time)| self.now.before(date, *time)).min()
     }
 
     /// Sorts tasks in folder order and manual order, ignoring dependencies.
@@ -387,39 +608,35 @@ impl<'a> Board<'a> {
         list.sort_by_key(|&t| self.key(t));
     }
 
+    /// How folder `f` lists its tasks: by its own `sort_by`, the root's by the user's settings.
+    pub fn sort_by(&self, f: Option<FolderId>) -> Option<SortBy> {
+        match f {
+            Some(id) => self.folders[&id].sort_by,
+            None => self.prefs.root_sort_by,
+        }
+    }
+
     /// Orders tasks so that every task comes after the tasks it depends on, directly or through
-    /// other tasks for which `through` holds; otherwise in folder order and manual order. Among the
-    /// tasks that can go next, the one earliest in manual order goes first.
-    pub fn order(&self, tasks: Vec<&'a Task>, through: impl Fn(&Task) -> bool) -> Vec<&'a Task> {
-        let members: HashSet<TaskId> = tasks.iter().map(|t| t.id).collect();
+    /// other tasks for which `through` holds, right after the last of them, with its own after it in
+    /// turn (docs/design.md#排序); otherwise in folder order and manual order. Among the tasks freed by
+    /// the same one, the one first `by` goes first, then the one earliest in manual order.
+    pub fn order(&self, tasks: Vec<&'a Task>, through: impl Fn(&Task) -> bool, by: Option<SortBy>) -> Vec<&'a Task> {
+        let members: HashMap<TaskId, &'a Task> = tasks.iter().map(|t| (t.id, *t)).collect();
         // The members and the tasks through which they depend on each other.
         let mut relevant = HashSet::new();
-        let mut stack: Vec<TaskId> = members.iter().copied().collect();
+        let mut stack: Vec<TaskId> = members.keys().copied().collect();
         while let Some(id) = stack.pop() {
             if relevant.insert(id) {
-                stack.extend(self.before.get(&id).into_iter().flatten().filter(|p| members.contains(p) || through(self.tasks[*p])));
+                stack.extend(self.before.get(&id).into_iter().flatten().filter(|p| members.contains_key(p) || through(self.tasks[*p])));
             }
         }
-        // Kahn's algorithm. The other tasks go as soon as nothing holds them back; members wait
-        // in the heap for their turn in manual order.
+        // Kahn's algorithm. The other tasks go as soon as nothing holds them back; members wait in
+        // heaps for their turn in manual order, those freed by the member listed last in a heap of
+        // their own, which goes before the ones below it.
         let mut waiting: HashMap<TaskId, usize> =
             relevant.iter().map(|id| (*id, self.before.get(id).into_iter().flatten().filter(|p| relevant.contains(*p)).count())).collect();
         let mut free: Vec<TaskId> = waiting.iter().filter(|(_, n)| **n == 0).map(|(id, _)| *id).collect();
-        let mut heap = BinaryHeap::new();
-        let mut list = Vec::with_capacity(tasks.len());
-        loop {
-            let id = if let Some(id) = free.pop() {
-                if members.contains(&id) {
-                    heap.push(Reverse(self.key(self.tasks[&id])));
-                    continue;
-                }
-                id
-            } else if let Some(Reverse((_, _, id))) = heap.pop() {
-                list.push(self.tasks[&id]);
-                id
-            } else {
-                break;
-            };
+        let mut release = |id: TaskId, free: &mut Vec<TaskId>| {
             for next in self.after.get(&id).into_iter().flatten() {
                 if let Some(n) = waiting.get_mut(next) {
                     *n -= 1;
@@ -428,6 +645,39 @@ impl<'a> Board<'a> {
                     }
                 }
             }
+        };
+        let due_by = if by == Some(SortBy::Due) { self.due_by() } else { HashMap::new() };
+        // What it goes by before its manual order: the deadline it is to make, its start, or when it was
+        // made, latest first; one without a deadline or start after those with one.
+        let lead = |t: &'a Task| match by {
+            None => (false, None, Reverse(0)),
+            Some(SortBy::Due) => {
+                let due = deadline(due_by.get(&t.id).map_or(t, |&(s, _)| s));
+                (due.is_none(), due, Reverse(0))
+            }
+            Some(SortBy::Start) => {
+                let start = t.start.as_ref().map(|d| (d.as_str(), t.start_time.as_ref().map_or("", Time::as_str)));
+                (start.is_none(), start, Reverse(0))
+            }
+            Some(SortBy::Created) => (false, None, Reverse(t.created_at)),
+        };
+        let mut heaps = vec![BinaryHeap::new()];
+        let mut list = Vec::with_capacity(tasks.len());
+        loop {
+            while let Some(id) = free.pop() {
+                if let Some(t) = members.get(&id) {
+                    heaps.last_mut().expect("one at least").push(Reverse((lead(t), self.key(t))));
+                } else {
+                    release(id, &mut free);
+                }
+            }
+            while heaps.len() > 1 && heaps.last().is_some_and(BinaryHeap::is_empty) {
+                heaps.pop();
+            }
+            let Some(Reverse((_, (_, _, id)))) = heaps.last_mut().and_then(BinaryHeap::pop) else { break };
+            list.push(members[&id]);
+            heaps.push(BinaryHeap::new());
+            release(id, &mut free);
         }
         list
     }

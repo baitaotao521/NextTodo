@@ -1,0 +1,785 @@
+[
+  {
+    "name": "私人的事项和共享的文件夹里的事项不能相连",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["量尺寸", "装修"], ["日记", null]],
+    "ops": [{ "op": "dep.add", "before": "日记", "after": "量尺寸" }],
+    "error": { "code": "invalid", "message": "只能连接同一处的事项：私人事项之间，或同一个共享文件夹中的事项之间" }
+  },
+  {
+    "name": "两个共享的文件夹里的事项不能相连",
+    "folders": [["装修", null], ["旅行", null]],
+    "shares": [["装修", "alice", ["bob"]], ["旅行", "alice", ["bob"]]],
+    "tasks": [["量尺寸", "装修"], ["订票", "旅行"]],
+    "ops": [{ "op": "dep.add", "before": "量尺寸", "after": "订票" }],
+    "error": { "code": "invalid", "message": "只能连接同一处的事项：私人事项之间，或同一个共享文件夹中的事项之间" }
+  },
+  {
+    "name": "成员可以连共享的文件夹里的事项",
+    "me": "bob",
+    "folders": [["装修", null], ["水电", "装修"]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["量尺寸", "装修"], ["布线", "水电"]],
+    "ops": [{ "op": "dep.add", "before": "量尺寸", "after": "布线" }],
+    "expect": { "deps": [["量尺寸", "布线"]] }
+  },
+  {
+    "name": "事项不能依赖自己",
+    "tasks": [["日记", null]],
+    "ops": [{ "op": "dep.add", "before": "日记", "after": "日记" }],
+    "error": { "code": "invalid", "message": "事项不能依赖自己" }
+  },
+  {
+    "name": "依赖不能成环",
+    "tasks": [["一", null], ["二", null], ["三", null]],
+    "deps": [["一", "二"], ["二", "三"]],
+    "ops": [{ "op": "dep.add", "before": "三", "after": "一" }],
+    "error": { "code": "cycle", "message": "添加该依赖将形成循环：“三” → “一” → “二” → “三”" }
+  },
+  {
+    "name": "已有的依赖不能再加",
+    "tasks": [["一", null], ["二", null]],
+    "deps": [["一", "二"]],
+    "ops": [{ "op": "dep.add", "before": "一", "after": "二" }],
+    "error": { "code": "conflict", "message": "该依赖已存在" }
+  },
+  {
+    "name": "私人文件夹里的事项不能设负责人",
+    "folders": [["私人", null]],
+    "tasks": [["日记", "私人"]],
+    "ops": [{ "op": "task.update", "id": "日记", "assign": ["alice"] }],
+    "error": { "code": "invalid", "message": "仅共享文件夹中的事项可设负责人" }
+  },
+  {
+    "name": "负责人须是共享人或可编辑的成员",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["量尺寸", "装修"]],
+    "ops": [{ "op": "task.update", "id": "量尺寸", "assign": ["carol"] }],
+    "error": { "code": "invalid", "message": "负责人须是该文件夹的共享人或可编辑的成员" }
+  },
+  {
+    "name": "只读成员不能当负责人",
+    "me": "alice",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob", "carol"], ["carol"]]],
+    "tasks": [["量尺寸", "装修"]],
+    "ops": [{ "op": "task.update", "id": "量尺寸", "assign": ["carol"] }],
+    "error": { "code": "invalid", "message": "负责人须是该文件夹的共享人或可编辑的成员" }
+  },
+  {
+    "name": "只读成员改不了共享的文件夹里的事项",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"], ["bob"]]],
+    "tasks": [["量尺寸", "装修"]],
+    "ops": [{ "op": "task.update", "id": "量尺寸", "title": "量门窗" }],
+    "error": { "code": "forbidden", "message": "只能查看该共享文件夹，不能修改" }
+  },
+  {
+    "name": "只读成员不能在共享的文件夹里添加事项",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"], ["bob"]]],
+    "ops": [{ "op": "task.create", "id": "买灯", "title": "买灯", "folder_id": "装修" }],
+    "error": { "code": "forbidden", "message": "只能查看该共享文件夹，不能修改" }
+  },
+  {
+    "name": "只读成员不能把自己的事项移进共享的文件夹",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"], ["bob"]]],
+    "tasks": [["日记", null]],
+    "ops": [{ "op": "task.update", "id": "日记", "folder_id": "装修" }],
+    "error": { "code": "forbidden", "message": "只能查看该共享文件夹，不能修改" }
+  },
+  {
+    "name": "只读成员不能去掉共享的文件夹里的依赖",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"], ["bob"]]],
+    "tasks": [["量尺寸", "装修"], ["买瓷砖", "装修"]],
+    "deps": [["量尺寸", "买瓷砖"]],
+    "ops": [{ "op": "dep.remove", "before": "量尺寸", "after": "买瓷砖" }],
+    "error": { "code": "forbidden", "message": "只能查看该共享文件夹，不能修改" }
+  },
+  {
+    "name": "只读成员不能给共享的文件夹里的附件改名",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"], ["bob"]]],
+    "tasks": [["量尺寸", "装修"], ["买瓷砖", "装修"]],
+    "attachments": [["图", "量尺寸"]],
+    "ops": [{ "op": "attachment.update", "id": "图", "name": "户型图" }],
+    "error": { "code": "forbidden", "message": "只能查看该共享文件夹，不能修改" }
+  },
+  {
+    "name": "只读成员不能删除共享的文件夹里的附件",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"], ["bob"]]],
+    "tasks": [["量尺寸", "装修"], ["买瓷砖", "装修"]],
+    "attachments": [["图", "量尺寸"]],
+    "ops": [{ "op": "attachment.delete", "id": "图" }],
+    "error": { "code": "forbidden", "message": "只能查看该共享文件夹，不能修改" }
+  },
+  {
+    "name": "可编辑的成员照常能改",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob", "carol"], ["carol"]]],
+    "tasks": [["量尺寸", "装修"]],
+    "ops": [{ "op": "task.update", "id": "量尺寸", "assign": ["bob"] }],
+    "expect": { "assignees": { "量尺寸": ["bob"] } }
+  },
+  {
+    "name": "共享的文件夹里的事项可以交给共享人和成员",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["量尺寸", "装修"]],
+    "ops": [{ "op": "task.update", "id": "量尺寸", "assign": ["bob", "alice"] }],
+    "expect": { "assignees": { "量尺寸": ["alice", "bob"] } }
+  },
+  {
+    "name": "事项移出共享的文件夹，和那里的事项的依赖剪掉，负责人清空",
+    "folders": [["装修", null], ["私人", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["量尺寸", "装修", ["bob"]], ["买材料", "装修"]],
+    "deps": [["量尺寸", "买材料"]],
+    "ops": [{ "op": "task.update", "id": "量尺寸", "folder_id": "私人" }],
+    "expect": { "tasks": { "量尺寸": "私人", "买材料": "装修" }, "deps": [], "assignees": {} }
+  },
+  {
+    "name": "事项在共享的文件夹里换个子文件夹，依赖和负责人都留着",
+    "folders": [["装修", null], ["水电", "装修"]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["量尺寸", "装修", ["bob"]], ["买材料", "装修"]],
+    "deps": [["量尺寸", "买材料"]],
+    "ops": [{ "op": "task.update", "id": "量尺寸", "folder_id": "水电" }],
+    "expect": { "tasks": { "量尺寸": "水电", "买材料": "装修" }, "deps": [["量尺寸", "买材料"]], "assignees": { "量尺寸": ["bob"] } }
+  },
+  {
+    "name": "文件夹移进共享的文件夹，里面的事项之间的依赖留着，和外面的剪掉",
+    "folders": [["装修", null], ["私人", null], ["家具", "私人"]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["量客厅", "家具"], ["买沙发", "家具"], ["日记", "私人"]],
+    "deps": [["量客厅", "买沙发"], ["日记", "量客厅"]],
+    "ops": [{ "op": "folder.update", "id": "家具", "parent_id": "装修" }],
+    "expect": { "folders": { "装修": null, "私人": null, "家具": "装修" }, "deps": [["量客厅", "买沙发"]] }
+  },
+  {
+    "name": "文件夹移出共享的文件夹，里面的事项的负责人清空",
+    "folders": [["装修", null], ["水电", "装修"]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["布线", "水电", ["alice", "bob"]], ["量尺寸", "装修", ["bob"]]],
+    "ops": [{ "op": "folder.update", "id": "水电", "parent_id": null }],
+    "expect": { "folders": { "装修": null, "水电": null }, "assignees": { "量尺寸": ["bob"] } }
+  },
+  {
+    "name": "成员把共享的文件夹里的子文件夹移到自己那里",
+    "me": "bob",
+    "folders": [["装修", null], ["水电", "装修"]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["布线", "水电", ["bob"]], ["量尺寸", "装修"]],
+    "deps": [["量尺寸", "布线"]],
+    "ops": [{ "op": "folder.update", "id": "水电", "parent_id": null }],
+    "expect": { "folders": { "装修": null, "水电": null }, "tasks": { "布线": "水电", "量尺寸": "装修" }, "deps": [], "assignees": {} }
+  },
+  {
+    "name": "共享的文件夹不能移入另一个共享的文件夹",
+    "folders": [["装修", null], ["旅行", null]],
+    "shares": [["装修", "alice", ["bob"]], ["旅行", "alice", ["carol"]]],
+    "ops": [{ "op": "folder.update", "id": "旅行", "parent_id": "装修" }],
+    "error": { "code": "invalid", "message": "共享的文件夹不能移入另一个共享的文件夹" }
+  },
+  {
+    "name": "装着共享的文件夹的文件夹也不能放进共享的文件夹",
+    "folders": [["装修", null], ["生活", null], ["旅行", "生活"]],
+    "shares": [["装修", "alice", ["bob"]], ["旅行", "alice", ["carol"]]],
+    "ops": [{ "op": "folder.update", "id": "生活", "parent_id": "装修" }],
+    "error": { "code": "invalid", "message": "共享的文件夹不能移入另一个共享的文件夹" }
+  },
+  {
+    "name": "成员不能给共享的文件夹改名",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "ops": [{ "op": "folder.update", "id": "装修", "name": "新家" }],
+    "error": { "code": "forbidden", "message": "仅共享人可改名、移动或删除共享的文件夹" }
+  },
+  {
+    "name": "能编辑的成员能改共享的文件夹的描述",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "ops": [{ "op": "folder.update", "id": "装修", "description": "老房翻新" }],
+    "expect": { "descriptions": { "装修": "老房翻新" } }
+  },
+  {
+    "name": "成员改描述时连带改名仍然不行",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "ops": [{ "op": "folder.update", "id": "装修", "name": "新家", "description": "老房翻新" }],
+    "error": { "code": "forbidden", "message": "仅共享人可改名、移动或删除共享的文件夹" }
+  },
+  {
+    "name": "只读成员不能改共享的文件夹的描述",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"], ["bob"]]],
+    "ops": [{ "op": "folder.update", "id": "装修", "description": "老房翻新" }],
+    "error": { "code": "forbidden", "message": "只能查看该共享文件夹，不能修改" }
+  },
+  {
+    "name": "撤销改描述和清除描述，描述回到原来的",
+    "me": "bob",
+    "folders": [["装修", null], ["厨房", "装修"]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "prior": [
+      { "id": "写上", "ops": [{ "op": "folder.update", "id": "装修", "description": "老房翻新" }, { "op": "folder.update", "id": "厨房", "description": "橱柜和台面" }] },
+      { "id": "改了", "ops": [{ "op": "folder.update", "id": "装修", "description": "旧房改造" }, { "op": "folder.update", "id": "厨房", "description": "", "name": "厨房和餐厅" }] }
+    ],
+    "ops": [{ "op": "undo", "mutation": "改了" }],
+    "expect": { "descriptions": { "装修": "老房翻新", "厨房": "橱柜和台面" } }
+  },
+  {
+    "name": "成员不能删除共享的文件夹",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "ops": [{ "op": "folder.delete", "id": "装修" }],
+    "error": { "code": "forbidden", "message": "仅共享人可改名、移动或删除共享的文件夹" }
+  },
+  {
+    "name": "同一层级不能有同名的文件夹",
+    "folders": [["装修", null]],
+    "ops": [{ "op": "folder.create", "id": "又一个", "name": "装修" }],
+    "error": { "code": "conflict", "message": "同一层级已有名为“装修”的文件夹" }
+  },
+  {
+    "name": "不能改名成同一层级已有的名字",
+    "folders": [["生活", null], ["杂事", "生活"], ["琐碎", "生活"]],
+    "ops": [{ "op": "folder.update", "id": "琐碎", "name": "杂事" }],
+    "error": { "code": "conflict", "message": "同一层级已有名为“杂事”的文件夹" }
+  },
+  {
+    "name": "不能移到已有同名文件夹的那一层，一批里前面做的也不算数",
+    "folders": [["生活", null], ["工作", null], ["杂事", "生活"]],
+    "ops": [
+      { "op": "folder.create", "id": "新", "name": "杂事", "parent_id": "工作" },
+      { "op": "folder.update", "id": "新", "parent_id": "生活" }
+    ],
+    "error": { "code": "conflict", "message": "同一层级已有名为“杂事”的文件夹" }
+  },
+  {
+    "name": "先删了文件夹，后面的操作被拒，删掉的文件夹也回来",
+    "folders": [["工作", null], ["生活", null]],
+    "tasks": [["周报", "工作"]],
+    "ops": [
+      { "op": "folder.delete", "id": "工作" },
+      { "op": "folder.create", "id": "新", "name": "生活" }
+    ],
+    "error": { "code": "conflict", "message": "同一层级已有名为“生活”的文件夹" }
+  },
+  {
+    "name": "不同层级可以同名",
+    "folders": [["生活", null], ["工作", null], ["杂事", "生活"]],
+    "ops": [{ "op": "folder.create", "id": "新", "name": "杂事", "parent_id": "工作" }],
+    "expect": { "folders": { "生活": null, "工作": null, "杂事": "生活", "新": "工作" } }
+  },
+  {
+    "name": "别人共享给我的文件夹不和我顶层的文件夹算重名",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "ops": [{ "op": "folder.create", "id": "我的", "name": "装修" }],
+    "expect": { "folders": { "装修": null, "我的": null } }
+  },
+  {
+    "name": "文件夹不能移进自身",
+    "folders": [["生活", null]],
+    "ops": [{ "op": "folder.update", "id": "生活", "parent_id": "生活" }],
+    "error": { "code": "folder_cycle", "message": "文件夹不能移入自身或其子文件夹" }
+  },
+  {
+    "name": "文件夹不能移进自己的子文件夹",
+    "folders": [["生活", null], ["杂事", "生活"], ["琐碎", "杂事"]],
+    "ops": [{ "op": "folder.update", "id": "生活", "parent_id": "琐碎" }],
+    "error": { "code": "folder_cycle", "message": "文件夹不能移入自身或其子文件夹" }
+  },
+  {
+    "name": "删除事项连同它的附件",
+    "tasks": [["量尺寸", null]],
+    "attachments": [["图", "量尺寸"]],
+    "ops": [{ "op": "task.delete", "id": "量尺寸" }],
+    "expect": { "tasks": {}, "attachments": {} }
+  },
+  {
+    "name": "附件可以换到另一个事项",
+    "tasks": [["一", null], ["二", null]],
+    "attachments": [["图", "一"]],
+    "ops": [{ "op": "attachment.update", "id": "图", "task_id": "二" }],
+    "expect": { "attachments": { "图": "二" } }
+  },
+  {
+    "name": "事项移进共享的文件夹，附件仍属于它",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"]]],
+    "tasks": [["日记", null]],
+    "attachments": [["图", "日记"]],
+    "ops": [{ "op": "task.update", "id": "日记", "folder_id": "装修" }],
+    "expect": { "tasks": { "日记": "装修" }, "attachments": { "图": "日记" } }
+  },
+  {
+    "name": "删除文件夹连同里面的事项、附件和 AI 整理请求",
+    "folders": [["生活", null], ["杂事", "生活"]],
+    "tasks": [["日记", "杂事"], ["买菜", null]],
+    "attachments": [["图", "日记"]],
+    "jobs": [["请求", "杂事", "failed"]],
+    "ops": [{ "op": "folder.delete", "id": "生活" }],
+    "expect": { "folders": {}, "tasks": { "买菜": null }, "attachments": {}, "jobs": {} }
+  },
+  {
+    "name": "等待整理的请求不能重试",
+    "jobs": [["请求", null, "waiting"]],
+    "ops": [{ "op": "ai_job.retry", "id": "请求" }],
+    "error": { "code": "conflict", "message": "这条请求已在等待整理" }
+  },
+  {
+    "name": "正在整理的请求不能重试",
+    "jobs": [["请求", null, "running"]],
+    "ops": [{ "op": "ai_job.retry", "id": "请求" }],
+    "error": { "code": "conflict", "message": "正在整理，请稍后再修改" }
+  },
+  {
+    "name": "失败的请求重试后等待整理",
+    "jobs": [["请求", null, "failed"]],
+    "ops": [{ "op": "ai_job.retry", "id": "请求" }],
+    "expect": { "jobs": { "请求": "waiting" } }
+  },
+  {
+    "name": "删除请求连同它的附件",
+    "jobs": [["请求", null, "failed"]],
+    "attachments": [["图", "请求"]],
+    "ops": [{ "op": "ai_job.delete", "id": "请求" }],
+    "expect": { "jobs": {}, "attachments": {} }
+  },
+  {
+    "name": "电脑上改了的附件存回原处",
+    "tasks": [["量尺寸", null]],
+    "attachments": [["图", "量尺寸"]],
+    "ops": [{ "op": "attachment.save", "file": "新图", "was": "图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }],
+    "expect": { "attachments": { "图": "量尺寸" } }
+  },
+  {
+    "name": "附件打开后在别处换过内容，存回的另存为冲突副本",
+    "tasks": [["量尺寸", null]],
+    "attachments": [["图", "量尺寸"]],
+    "prior": [{ "id": "别处", "ops": [{ "op": "attachment.save", "file": "别处的", "was": "图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }] }],
+    "ops": [{ "op": "attachment.save", "file": "新图", "was": "图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }],
+    "expect": { "attachments": { "图": "量尺寸", "新图": "量尺寸" } }
+  },
+  {
+    "name": "再存回时存进上次另存的冲突副本",
+    "tasks": [["量尺寸", null]],
+    "attachments": [["图", "量尺寸"]],
+    "prior": [{ "id": "别处", "ops": [{ "op": "attachment.save", "file": "别处的", "was": "图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }] }, { "id": "冲突", "ops": [{ "op": "attachment.save", "file": "新图", "was": "图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }] }],
+    "ops": [{ "op": "attachment.save", "file": "再改的", "was": "新图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }],
+    "expect": { "attachments": { "图": "量尺寸", "新图": "量尺寸" } }
+  },
+  {
+    "name": "附件打开后删了，存回的另存为冲突副本",
+    "tasks": [["量尺寸", null]],
+    "attachments": [["图", "量尺寸"]],
+    "prior": [{ "id": "删除", "ops": [{ "op": "attachment.delete", "id": "图" }] }],
+    "ops": [{ "op": "attachment.save", "file": "新图", "was": "图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }],
+    "expect": { "attachments": { "新图": "量尺寸" } }
+  },
+  {
+    "name": "事项删了，存回的改动无处可放",
+    "tasks": [["量尺寸", null]],
+    "attachments": [["图", "量尺寸"]],
+    "prior": [{ "id": "删除", "ops": [{ "op": "task.delete", "id": "量尺寸" }] }],
+    "ops": [{ "op": "attachment.save", "file": "新图", "was": "图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }],
+    "error": { "code": "not_found", "message": "事项不存在" }
+  },
+  {
+    "name": "只读成员不能把改动存回共享的文件夹里的附件",
+    "me": "bob",
+    "folders": [["装修", null]],
+    "shares": [["装修", "alice", ["bob"], ["bob"]]],
+    "tasks": [["量尺寸", "装修"]],
+    "attachments": [["图", "量尺寸"]],
+    "ops": [{ "op": "attachment.save", "file": "新图", "was": "图", "type": "text/plain", "size": 1, "task_id": "量尺寸", "name": "图（冲突）.txt" }],
+    "error": { "code": "forbidden", "message": "只能查看该共享文件夹，不能修改" }
+  },
+  {
+    "name": "前置都完成时，前置完成后几天内的事项从那天起定下截止日期",
+    "tasks": [["发票", null]],
+    "ops": [
+      { "op": "task.create", "id": "报销", "title": "报销", "due_after": { "days": 30, "time": "18:00" } },
+      { "op": "dep.add", "before": "发票", "after": "报销" },
+      { "op": "task.update", "id": "发票", "done": true }
+    ],
+    "today": "2026-11-20",
+    "expect": { "due": { "报销": "2026-12-20" } }
+  },
+  {
+    "name": "前置没完成时，前置完成后几天内的事项没有截止日期",
+    "tasks": [["发票", null]],
+    "ops": [
+      { "op": "task.create", "id": "报销", "title": "报销", "due_after": { "days": 30 } },
+      { "op": "dep.add", "before": "发票", "after": "报销" }
+    ],
+    "today": "2026-11-20",
+    "expect": { "due": {} }
+  },
+  {
+    "name": "没有前置的，前置完成后几天内当场按今天定下；开始更晚的从开始那天算",
+    "ops": [
+      { "op": "task.create", "id": "归档", "title": "归档", "due_after": { "days": 7 } },
+      { "op": "task.create", "id": "复诊", "title": "复诊", "start": "2026-12-01", "due_after": { "days": 7 } }
+    ],
+    "today": "2026-11-20",
+    "expect": { "due": { "归档": "2026-11-27", "复诊": "2026-12-08" } }
+  },
+  {
+    "name": "删掉最后一个没完成的前置时定下截止日期",
+    "tasks": [["报告", null], ["挂号", null]],
+    "deps": [["报告", "挂号"]],
+    "ops": [
+      { "op": "task.create", "id": "复诊", "title": "复诊", "due_after": { "days": 3 } },
+      { "op": "dep.add", "before": "报告", "after": "复诊" },
+      { "op": "task.delete", "id": "报告" }
+    ],
+    "today": "2026-11-20",
+    "expect": { "due": { "复诊": "2026-11-23" } }
+  },
+  {
+    "name": "截止日期和前置完成后几天内只能给一个",
+    "ops": [{ "op": "task.create", "id": "付款", "title": "付款", "due": { "date": "2026-11-20" }, "due_after": { "days": 3 } }],
+    "error": { "code": "invalid", "message": "due 和 due_after 只能指定一个：截止日期，或前置完成后几天内" }
+  },
+  {
+    "name": "清除前置完成后几天内，只有日期的截止不受影响",
+    "ops": [
+      { "op": "task.create", "id": "交房租", "title": "交房租", "due": { "date": "2026-11-30" } },
+      { "op": "task.update", "id": "交房租", "due_after": null }
+    ],
+    "today": "2026-11-20",
+    "expect": { "due": { "交房租": "2026-11-30" } }
+  },
+  {
+    "name": "前置完成后几天内按公历算：公元 100 年以前的照算，9999 年以后的停在 9999-12-31",
+    "ops": [
+      { "op": "task.create", "id": "早", "title": "早", "due_after": { "days": 1 } },
+      { "op": "task.create", "id": "晚", "title": "晚", "start": "9999-12-30", "due_after": { "days": 7 } }
+    ],
+    "today": "0050-03-10",
+    "expect": { "due": { "早": "0050-03-11", "晚": "9999-12-31" } }
+  },
+  {
+    "name": "放弃事项：结束并标为放弃，不记完成；重复的整个结束，不再有下一次",
+    "tasks": [["日记", null]],
+    "ops": [
+      { "op": "task.create", "id": "打卡", "title": "打卡", "due": { "date": "2026-11-20", "repeat": { "every": 1, "unit": "day", "from": "due" } } },
+      { "op": "task.drop", "id": "打卡" },
+      { "op": "task.drop", "id": "日记" }
+    ],
+    "expect": { "ended": { "打卡": "dropped", "日记": "dropped" }, "repeating": [], "due": { "打卡": "2026-11-20" } }
+  },
+  {
+    "name": "放弃的前置不再挡着后续：前置完成后几天内的事项从那天起定下截止日期",
+    "tasks": [["发票", null]],
+    "ops": [
+      { "op": "task.create", "id": "报销", "title": "报销", "due_after": { "days": 30 } },
+      { "op": "dep.add", "before": "发票", "after": "报销" },
+      { "op": "task.drop", "id": "发票" }
+    ],
+    "today": "2026-11-20",
+    "expect": { "due": { "报销": "2026-12-20" }, "ended": { "发票": "dropped" } }
+  },
+  {
+    "name": "放弃了的标为完成就改成完成，重新打开就不再是放弃；完成了的放弃就改成放弃",
+    "tasks": [["订票", null], ["退票", null], ["买药", null]],
+    "ops": [
+      { "op": "task.drop", "id": "订票" },
+      { "op": "task.update", "id": "订票", "done": true },
+      { "op": "task.drop", "id": "退票" },
+      { "op": "task.update", "id": "退票", "done": false },
+      { "op": "task.update", "id": "买药", "done": true },
+      { "op": "task.drop", "id": "买药" }
+    ],
+    "expect": { "ended": { "订票": "done", "买药": "dropped" } }
+  },
+  {
+    "name": "放弃了的重复事项，旧列表上完成的那一次补发过来不生效，还是放弃",
+    "ops": [
+      { "op": "task.create", "id": "打卡", "title": "打卡", "due": { "date": "2026-11-20", "repeat": { "every": 1, "unit": "day", "from": "due" } } },
+      { "op": "task.drop", "id": "打卡" },
+      { "op": "task.update", "id": "打卡", "done": true, "today": "2026-11-20", "occurrence": { "due": "2026-11-20", "completions": 0 } }
+    ],
+    "expect": { "ended": { "打卡": "dropped" }, "repeating": [] }
+  },
+  {
+    "name": "按开始算的提醒按日子的在前、提前多久的在后，各自先到的在前，不重复；挪开始的几点不改它们，去掉几点时提前多久的一起去掉",
+    "ops": [
+      { "op": "task.create", "id": "抢票", "title": "抢票", "start": "2026-12-01", "start_time": "20:00", "start_reminders": [{ "before": 0 }, { "days": 0, "time": "09:00" }, { "before": 30 }, { "days": 1, "time": "20:00" }, { "before": 30 }] },
+      { "op": "task.update", "id": "抢票", "start_time": "08:00" },
+      { "op": "task.create", "id": "开会", "title": "开会", "start": "2026-12-01", "start_time": "10:00", "start_reminders": [{ "before": 15 }, { "days": 0, "time": "08:00" }] },
+      { "op": "task.update", "id": "开会", "start_time": null }
+    ],
+    "expect": { "start_reminders": { "抢票": [{ "days": 1, "time": "20:00" }, { "days": 0, "time": "09:00" }, { "before": 30 }, { "before": 0 }], "开会": [{ "days": 0, "time": "08:00" }] } }
+  },
+  {
+    "name": "create and finish at a given time, then edit the time without reopening",
+    "ops": [{"op": "task.create", "id": "a", "title": "a", "done": true, "done_at": 0}, {"op": "task.update", "id": "a", "done": true, "done_at": 1}, {"op": "task.update", "id": "a", "done_at": 2}, {"op": "task.create", "id": "b", "title": "b", "done": true, "done_at": 4}],
+    "expect": {"done_at": {"a": 2, "b": 4}, "ended": {"a": "done", "b": "done"}}
+  },
+  {
+    "name": "finishing and changing a dropped task use the chosen time",
+    "ops": [{"op": "task.create", "id": "a", "title": "a"}, {"op": "task.update", "id": "a", "done": true, "done_at": 4}, {"op": "task.create", "id": "b", "title": "b"}, {"op": "task.drop", "id": "b"}, {"op": "task.update", "id": "b", "done_at": 5}, {"op": "task.create", "id": "c", "title": "c"}, {"op": "task.drop", "id": "c"}, {"op": "task.update", "id": "c", "done": true, "done_at": 6}],
+    "expect": {"done_at": {"a": 4, "b": 5, "c": 6}, "ended": {"a": "done", "b": "dropped", "c": "done"}}
+  },
+  {
+    "name": "cannot create an open task with a completion time",
+    "ops": [{"op": "task.create", "id": "a", "title": "a", "done_at": 4}],
+    "error": {"code": "invalid", "message": "新建事项时，仅标为完成的事项可指定完成时间", "field": "done_at"}
+  },
+  {
+    "name": "create cannot set a future completion time",
+    "ops": [{"op": "task.create", "id": "a", "title": "a", "done": true, "done_at": 8000000000000}],
+    "error": {"code": "invalid", "message": "完成时间不能晚于当前时间", "field": "done_at"}
+  },
+  {
+    "name": "update cannot set a future completion time",
+    "ops": [{"op": "task.create", "id": "a", "title": "a"}, {"op": "task.update", "id": "a", "done": true, "done_at": 8000000000000}],
+    "error": {"code": "invalid", "message": "完成时间不能晚于当前时间", "field": "done_at"}
+  },
+  {
+    "name": "an open task cannot have an edit of its completion time",
+    "ops": [{"op": "task.create", "id": "a", "title": "a"}, {"op": "task.update", "id": "a", "done_at": 4}],
+    "error": {"code": "invalid", "message": "仅已结束或标为完成的事项可指定完成时间", "field": "done_at"}
+  },
+  {
+    "name": "a reopened task cannot have an edit of its completion time",
+    "ops": [{"op": "task.create", "id": "a", "title": "a", "done": true}, {"op": "task.update", "id": "a", "done": false, "done_at": 4}],
+    "error": {"code": "invalid", "message": "仅已结束或标为完成的事项可指定完成时间", "field": "done_at"}
+  },
+  {
+    "name": "a repeating task cannot be completed using a timestamp",
+    "ops": [{"op": "task.create", "id": "a", "title": "a", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "a", "done": true, "done_at": 4}],
+    "error": {"code": "invalid", "message": "重复的事项须修改完成记录中的日期", "field": "done_at"}
+  },
+  {
+    "name": "cannot edit a completion record that does not exist",
+    "ops": [{"op": "task.create", "id": "a", "title": "a", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "completion.update", "task_id": "a", "due": "2026-11-20", "again": 0, "done": "2026-11-19"}],
+    "error": {"code": "not_found", "message": "该完成记录不存在"}
+  },
+  {
+    "name": "completion dates cannot be later than the local day",
+    "ops": [{"op": "task.create", "id": "a", "title": "a", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "a", "done": true, "today": "2026-11-20"}, {"op": "completion.update", "task_id": "a", "due": "2026-11-20", "again": 0, "done": "2026-11-22"}],
+    "today": "2026-11-21",
+    "error": {"code": "invalid", "message": "完成日期不能晚于今天", "field": "done"}
+  },
+  {
+    "name": "an older record made later becomes the summary without moving the next due date",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-20", "again": 0, "done": "2026-11-23"}],
+    "expect": {"due": {"group": "2026-11-24"}, "start": {"group": "2026-11-23"}, "completions": {"group": {"count": 2, "last": "2026-11-23"}}, "records": [["group", "2026-11-20", 0, "2026-11-23"], ["group", "2026-11-22", 0, "2026-11-22"]], "ended": {}, "repeating": ["group"]}
+  },
+  {
+    "name": "moving the latest completion before another uses its new day for the due date and the largest recorded day for the summary",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-22", "again": 0, "done": "2026-11-19"}],
+    "expect": {"due": {"group": "2026-11-21"}, "start": {"group": "2026-11-20"}, "completions": {"group": {"count": 2, "last": "2026-11-20"}}, "records": [["group", "2026-11-20", 0, "2026-11-20"], ["group", "2026-11-22", 0, "2026-11-19"]], "ended": {}, "repeating": ["group"]}
+  },
+  {
+    "name": "changing the latest date past the last occurrence ends the repeat",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-22", "again": 0, "done": "2026-11-24"}],
+    "expect": {"due": {"group": "2026-11-22"}, "start": {"group": "2026-11-21"}, "completions": {"group": {"count": 2, "last": "2026-11-24"}}, "records": [["group", "2026-11-20", 0, "2026-11-20"], ["group", "2026-11-22", 0, "2026-11-24"]], "ended": {"group": "done"}, "repeating": []}
+  },
+  {
+    "name": "undoing a date change restores an older record even without a change to the task",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}, {"id": "change date", "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-20", "again": 0, "done": "2026-11-19"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "change date"}],
+    "expect": {"due": {"group": "2026-11-24"}, "start": {"group": "2026-11-23"}, "completions": {"group": {"count": 2, "last": "2026-11-22"}}, "records": [["group", "2026-11-20", 0, "2026-11-20"], ["group", "2026-11-22", 0, "2026-11-22"]], "ended": {}, "repeating": ["group"]}
+  },
+  {
+    "name": "undoing a date change that ended a repeat restores the record, deadline and start",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}, {"id": "change date", "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-22", "again": 0, "done": "2026-11-24"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "change date"}],
+    "expect": {"due": {"group": "2026-11-24"}, "start": {"group": "2026-11-23"}, "completions": {"group": {"count": 2, "last": "2026-11-22"}}, "records": [["group", "2026-11-20", 0, "2026-11-20"], ["group", "2026-11-22", 0, "2026-11-22"]], "done_at": {"group": null}, "ended": {}, "repeating": ["group"]}
+  },
+  {
+    "name": "undoing a completion date undo puts back the edited record and schedule",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}, {"id": "change date", "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-22", "again": 0, "done": "2026-11-19"}], "today": "2026-11-27"}, {"id": "undone", "ops": [{"op": "undo", "mutation": "change date"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "undone"}],
+    "expect": {"due": {"group": "2026-11-21"}, "start": {"group": "2026-11-20"}, "completions": {"group": {"count": 2, "last": "2026-11-20"}}, "records": [["group", "2026-11-20", 0, "2026-11-20"], ["group", "2026-11-22", 0, "2026-11-19"]], "ended": {}, "repeating": ["group"]}
+  },
+  {
+    "name": "an older completion edited a second time cannot be overwritten by undoing the first edit",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}, {"id": "change date", "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-20", "again": 0, "done": "2026-11-19"}], "today": "2026-11-27"}, {"id": "changed again", "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-20", "again": 0, "done": "2026-11-18"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "change date"}],
+    "error": {"code": "conflict", "message": "该完成记录此后又被修改，请先撤销之后的改动"}
+  },
+  {
+    "name": "after the due date was rolled back the latest record is the one with the latest completion day",
+    "prior": [{"id": "rolled", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-25", "due": {"date": "2026-11-26", "repeat": {"every": 1, "unit": "day", "from": "done"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-26"}, {"op": "completion.update", "task_id": "group", "due": "2026-11-26", "again": 0, "done": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-27"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-21", "again": 0, "done": "2026-11-25"}],
+    "expect": {"due": {"group": "2026-11-26"}, "start": {"group": "2026-11-25"}, "completions": {"group": {"count": 2, "last": "2026-11-25"}}, "records": [["group", "2026-11-21", 0, "2026-11-25"], ["group", "2026-11-26", 0, "2026-11-20"]], "ended": {}, "repeating": ["group"]}
+  },
+  {
+    "name": "using a completion date already recorded changes nothing",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-22", "again": 0, "done": "2026-11-22"}],
+    "expect": {"due": {"group": "2026-11-24"}, "start": {"group": "2026-11-23"}, "completions": {"group": {"count": 2, "last": "2026-11-22"}}, "records": [["group", "2026-11-20", 0, "2026-11-20"], ["group", "2026-11-22", 0, "2026-11-22"]], "ended": {}, "repeating": ["group"]},
+    "no_effects": true
+  },
+  {
+    "name": "undoing just a timestamp does not complete a task reopened since",
+    "prior": [{"id": "made", "ops": [{"op": "task.create", "id": "group", "title": "组会", "done": true, "done_at": 20}], "today": "2026-11-27"}, {"id": "time", "ops": [{"op": "task.update", "id": "group", "done_at": 50}], "today": "2026-11-27"}, {"id": "reopened", "ops": [{"op": "task.update", "id": "group", "done": false}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "time"}],
+    "expect": {"done_at": {"group": null}, "ended": {}},
+    "no_effects": true
+  },
+  {
+    "name": "undoing just a timestamp leaves a newer drop time alone",
+    "prior": [{"id": "dropped", "ops": [{"op": "task.create", "id": "group", "title": "组会"}, {"op": "task.drop", "id": "group"}], "today": "2026-11-27"}, {"id": "time", "ops": [{"op": "task.update", "id": "group", "done_at": 50}], "today": "2026-11-27"}, {"id": "later", "ops": [{"op": "task.update", "id": "group", "done_at": 70}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "time"}],
+    "expect": {"done_at": {"group": 70}, "ended": {"group": "dropped"}},
+    "no_effects": true
+  },
+  {
+    "name": "undoing a completion timestamp undo restores the edited time",
+    "prior": [{"id": "made", "ops": [{"op": "task.create", "id": "group", "title": "组会", "done": true, "done_at": 20}], "today": "2026-11-27"}, {"id": "time", "ops": [{"op": "task.update", "id": "group", "done_at": 50}], "today": "2026-11-27"}, {"id": "undone", "ops": [{"op": "undo", "mutation": "time"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "undone"}],
+    "expect": {"done_at": {"group": 50}, "ended": {"group": "done"}}
+  },
+  {
+    "name": "create rejects completion timestamps before the epoch",
+    "prior": [],
+    "today": "2026-11-27",
+    "ops": [{"op": "task.create", "id": "group", "title": "组会", "done": true, "done_at": -1}],
+    "error": {"code": "invalid", "message": "完成时间不能早于 1970-01-01", "field": "done_at"}
+  },
+  {
+    "name": "update rejects completion timestamps before the epoch",
+    "prior": [],
+    "today": "2026-11-27",
+    "ops": [{"op": "task.create", "id": "group", "title": "组会", "done": true, "done_at": 0}, {"op": "task.update", "id": "group", "done_at": -1}],
+    "error": {"code": "invalid", "message": "完成时间不能早于 1970-01-01", "field": "done_at"}
+  },
+  {
+    "name": "record editing rejects completion dates before the epoch",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-20", "again": 0, "done": "1969-12-31"}],
+    "error": {"code": "invalid", "message": "完成日期不能早于 1970-01-01", "field": "done"}
+  },
+  {
+    "name": "the epoch is a valid date for a completion record",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 2, "unit": "day", "from": "done", "until": "2026-11-25"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-22"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-20", "again": 0, "done": "1970-01-01"}],
+    "expect": {"due": {"group": "2026-11-24"}, "start": {"group": "2026-11-23"}, "completions": {"group": {"count": 2, "last": "2026-11-22"}}, "records": [["group", "2026-11-20", 0, "1970-01-01"], ["group", "2026-11-22", 0, "2026-11-22"]], "ended": {}, "repeating": ["group"]}
+  },
+  {
+    "name": "ties in completion day and due pick the last repeat of that occurrence",
+    "prior": [{"id": "same day", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "done"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}, {"op": "task.update", "id": "group", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "done"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-20"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-20", "again": 1, "done": "2026-11-18"}],
+    "expect": {"due": {"group": "2026-11-19"}, "start": {"group": "2026-11-19"}, "completions": {"group": {"count": 2, "last": "2026-11-20"}}, "records": [["group", "2026-11-20", 0, "2026-11-20"], ["group", "2026-11-20", 1, "2026-11-18"]], "ended": {}, "repeating": ["group"]}
+  },
+  {
+    "name": "完成日期修正只改了日程，也不能撤销在它之后完成的顺延",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "done"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-24"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-24"}], "today": "2026-11-27"}, {"id": "shifted", "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-25", "again": 0, "done": "2026-11-22"}], "today": "2026-11-27"}, {"id": "later", "ops": [{"op": "task.update", "id": "group", "done": true, "today": "2026-11-25"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "shifted"}],
+    "error": {"code": "conflict", "message": "“组会”此后又完成或撤销过，请先撤销之后的那次"}
+  },
+  {
+    "name": "撤销后来的完成后，可以撤销没有改摘要的日期修正",
+    "prior": [{"id": "started", "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "done"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-24"}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-24"}], "today": "2026-11-27"}, {"id": "shifted", "ops": [{"op": "completion.update", "task_id": "group", "due": "2026-11-25", "again": 0, "done": "2026-11-22"}], "today": "2026-11-27"}, {"id": "later", "ops": [{"op": "task.update", "id": "group", "done": true, "today": "2026-11-25"}], "today": "2026-11-27"}, {"id": "later undone", "ops": [{"op": "undo", "mutation": "later"}], "today": "2026-11-27"}],
+    "today": "2026-11-27",
+    "ops": [{"op": "undo", "mutation": "shifted"}],
+    "expect": {"due": {"group": "2026-11-25"}, "start": {"group": "2026-11-24"}, "completions": {"group": {"count": 2, "last": "2026-11-24"}}, "records": [["group", "2026-11-20", 0, "2026-11-24"], ["group", "2026-11-25", 0, "2026-11-24"]]}
+  },
+  {
+    "name": "改截止并完成当前这次，按新截止顺延并记录",
+    "prior": [],
+    "today": "2026-11-27",
+    "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "group", "due": {"date": "2026-11-26", "repeat": {"every": 1, "unit": "day", "from": "due"}}, "done": true, "today": "2026-11-25", "occurrence": {"due": "2026-11-20", "completions": 0}}],
+    "expect": {"due": {"group": "2026-11-27"}, "ended": {}, "records": [["group", "2026-11-26", 0, "2026-11-25"]]}
+  },
+  {
+    "name": "改截止并完成旧的那次，不会再记一条",
+    "prior": [],
+    "today": "2026-11-27",
+    "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "group", "done": true, "today": "2026-11-24"}, {"op": "task.update", "id": "group", "due": {"date": "2026-11-26", "repeat": {"every": 1, "unit": "day", "from": "due"}}, "done": true, "today": "2026-11-25", "occurrence": {"due": "2026-11-20", "completions": 0}}],
+    "expect": {"due": {"group": "2026-11-26"}, "ended": {}, "records": [["group", "2026-11-20", 0, "2026-11-24"]]}
+  },
+  {
+    "name": "同一操作去掉重复并完成，不记一条重复完成",
+    "prior": [],
+    "today": "2026-11-27",
+    "ops": [{"op": "task.create", "id": "group", "title": "组会", "start": "2026-11-19", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "group", "due": {"date": "2026-11-20"}, "done": true}],
+    "expect": {"due": {"group": "2026-11-20"}, "ended": {"group": "done"}, "records": [], "repeating": []}
+  },
+  {"name": "标签按加上的先后排，已有的不挪位置，去掉的拿掉", "ops": [{"op": "task.create", "id": "读书", "title": "读书", "tags": ["早上", "晚上"]}, {"op": "task.update", "id": "读书", "tag": ["运动", "早上"], "untag": ["晚上"]}], "expect": {"tags": {"读书": ["早上", "运动"]}}},
+  {"name": "一个事项最多 10 个标签", "ops": [{"op": "task.create", "id": "读书", "title": "读书", "tags": ["标签0", "标签1", "标签2", "标签3", "标签4", "标签5", "标签6", "标签7", "标签8", "标签9", "标签10"]}], "error": {"code": "invalid", "message": "“读书”的标签最多 10 个", "field": "tags"}},
+  {"name": "改名只改能编辑的事项，合并时排在前面的位置留下", "me": "bob", "folders": [["装修", null]], "shares": [["装修", "alice", ["bob"], ["bob"]]], "tasks": [["瓷砖", "装修", [], ["早上"]], ["跑步", null, [], ["早上", "运动", "晨练"]]], "ops": [{"op": "tag.rename", "from": "晨练", "to": "早上"}, {"op": "tag.rename", "from": "运动", "to": "锻炼"}], "expect": {"tags": {"瓷砖": ["早上"], "跑步": ["早上", "锻炼"]}}},
+  {"name": "删除标签只去掉能编辑的事项上的", "me": "bob", "folders": [["装修", null]], "shares": [["装修", "alice", ["bob"], ["bob"]]], "tasks": [["瓷砖", "装修", [], ["早上"]], ["跑步", null, [], ["早上"]]], "ops": [{"op": "tag.delete", "name": "早上"}], "expect": {"tags": {"瓷砖": ["早上"]}}},
+  {"name": "撤销删除标签，没再改过的照原来的顺序回来", "tasks": [["跑步", null, [], ["早上", "运动"]]], "prior": [{"id": "删除", "ops": [{"op": "tag.delete", "name": "早上"}]}], "ops": [{"op": "undo", "mutation": "删除"}], "expect": {"tags": {"跑步": ["早上", "运动"]}}},
+  {"name": "选了自带的主题，插件的主题就不用了", "prior": [{"id": "选插件的", "ops": [{"op": "prefs.set", "theme": "plain", "plugin_theme": {"plugin": "file/forest", "theme": "forest"}}]}], "ops": [{"op": "prefs.set", "theme": "paper"}], "expect": {"theme": {"theme": "paper", "plugin_theme": null}}},
+  {"name": "改别的设置、补进设备自己的主题时，插件的主题留着", "prior": [{"id": "选插件的", "ops": [{"op": "prefs.set", "theme": "plain", "plugin_theme": {"plugin": "file/forest", "theme": "forest"}}]}], "ops": [{"op": "prefs.set", "accent": "blue"}, {"op": "prefs.set", "theme": "paper", "if_unset": true}], "expect": {"theme": {"theme": "plain", "plugin_theme": {"plugin": "file/forest", "theme": "forest"}}}},
+  {"name": "撤销改标签名，颜色和保存的筛选里这次改的回来，之后另改的留着", "tasks": [["买菜", null, [], ["早上"]]], "prior": [{"id": "设颜色", "ops": [{"op": "prefs.set", "tag_styles": [{"name": "早上", "color": "red"}], "filters": [{"name": "早上做", "tags": ["早上"]}]}]}, {"id": "改名", "ops": [{"op": "tag.rename", "from": "早上", "to": "晨间"}]}, {"id": "又设", "ops": [{"op": "prefs.set", "tag_styles": [{"name": "晨间", "color": "red"}, {"name": "出门", "color": "blue"}], "filters": [{"name": "早上做", "tags": ["晨间"]}, {"name": "出门做", "tags": ["出门"]}]}]}], "ops": [{"op": "undo", "mutation": "改名"}], "expect": {"tags": {"买菜": ["早上"]}, "prefs": {"tag_styles": [{"name": "早上", "color": "red"}, {"name": "出门", "color": "blue"}], "filters": [{"name": "早上做", "tags": ["早上"]}, {"name": "出门做", "tags": ["出门"]}]}}},
+  {"name": "撤销删标签，它的样式回到原来的位置", "tasks": [["买菜", null, [], ["生日"]]], "prior": [{"id": "设", "ops": [{"op": "prefs.set", "tag_styles": [{"name": "甲", "color": "red"}, {"name": "生日", "group": "日子"}, {"name": "纪念日", "group": "日子"}]}]}, {"id": "删", "ops": [{"op": "tag.delete", "name": "生日"}]}], "ops": [{"op": "undo", "mutation": "删"}], "expect": {"tags": {"买菜": ["生日"]}, "prefs": {"tag_styles": [{"name": "甲", "color": "red"}, {"name": "生日", "group": "日子"}, {"name": "纪念日", "group": "日子"}], "filters": []}}},
+  {"name": "改名合并到新建时没设颜色的标签，颜色和标记跟过去，留在原来的位置；合并到有颜色的用它的", "tasks": [["买菜", null, [], ["早上", "出门"]]], "prior": [{"id": "设", "ops": [{"op": "prefs.set", "tag_styles": [{"name": "早上", "color": "red", "mark": true}, {"name": "晨间"}, {"name": "出门", "color": "blue"}, {"name": "外出", "color": "green"}]}]}], "ops": [{"op": "tag.rename", "from": "早上", "to": "晨间"}, {"op": "tag.rename", "from": "出门", "to": "外出"}], "expect": {"tags": {"买菜": ["晨间", "外出"]}, "prefs": {"tag_styles": [{"name": "晨间", "color": "red", "mark": true}, {"name": "外出", "color": "green"}], "filters": []}}},
+  {"name": "改名时标签的分组和颜色留在原来的位置；合并到有分组的用它的", "tasks": [["买菜", null, [], ["早上", "出门"]]], "prior": [{"id": "设", "ops": [{"op": "prefs.set", "tag_styles": [{"name": "甲", "color": "red"}, {"name": "早上", "group": "场景", "color": "blue"}, {"name": "出门", "mark": true}, {"name": "外出", "group": "场景"}]}]}], "ops": [{"op": "tag.rename", "from": "早上", "to": "晨间"}, {"op": "tag.rename", "from": "出门", "to": "外出"}], "expect": {"tags": {"买菜": ["晨间", "外出"]}, "prefs": {"tag_styles": [{"name": "甲", "color": "red"}, {"name": "晨间", "group": "场景", "color": "blue"}, {"name": "外出", "group": "场景"}], "filters": []}}},
+  {"name": "撤销删标签时颜色加回来超过上限，撤销不了", "tasks": [["买菜", null, [], ["标签0"]]], "prior": [{"id": "设颜色", "ops": [{"op": "prefs.set", "tag_styles": [{"name": "标签0", "color": "red"}, {"name": "标签1", "color": "red"}, {"name": "标签2", "color": "red"}, {"name": "标签3", "color": "red"}, {"name": "标签4", "color": "red"}, {"name": "标签5", "color": "red"}, {"name": "标签6", "color": "red"}, {"name": "标签7", "color": "red"}, {"name": "标签8", "color": "red"}, {"name": "标签9", "color": "red"}, {"name": "标签10", "color": "red"}, {"name": "标签11", "color": "red"}, {"name": "标签12", "color": "red"}, {"name": "标签13", "color": "red"}, {"name": "标签14", "color": "red"}, {"name": "标签15", "color": "red"}, {"name": "标签16", "color": "red"}, {"name": "标签17", "color": "red"}, {"name": "标签18", "color": "red"}, {"name": "标签19", "color": "red"}, {"name": "标签20", "color": "red"}, {"name": "标签21", "color": "red"}, {"name": "标签22", "color": "red"}, {"name": "标签23", "color": "red"}, {"name": "标签24", "color": "red"}, {"name": "标签25", "color": "red"}, {"name": "标签26", "color": "red"}, {"name": "标签27", "color": "red"}, {"name": "标签28", "color": "red"}, {"name": "标签29", "color": "red"}, {"name": "标签30", "color": "red"}, {"name": "标签31", "color": "red"}, {"name": "标签32", "color": "red"}, {"name": "标签33", "color": "red"}, {"name": "标签34", "color": "red"}, {"name": "标签35", "color": "red"}, {"name": "标签36", "color": "red"}, {"name": "标签37", "color": "red"}, {"name": "标签38", "color": "red"}, {"name": "标签39", "color": "red"}, {"name": "标签40", "color": "red"}, {"name": "标签41", "color": "red"}, {"name": "标签42", "color": "red"}, {"name": "标签43", "color": "red"}, {"name": "标签44", "color": "red"}, {"name": "标签45", "color": "red"}, {"name": "标签46", "color": "red"}, {"name": "标签47", "color": "red"}, {"name": "标签48", "color": "red"}, {"name": "标签49", "color": "red"}, {"name": "标签50", "color": "red"}, {"name": "标签51", "color": "red"}, {"name": "标签52", "color": "red"}, {"name": "标签53", "color": "red"}, {"name": "标签54", "color": "red"}, {"name": "标签55", "color": "red"}, {"name": "标签56", "color": "red"}, {"name": "标签57", "color": "red"}, {"name": "标签58", "color": "red"}, {"name": "标签59", "color": "red"}, {"name": "标签60", "color": "red"}, {"name": "标签61", "color": "red"}, {"name": "标签62", "color": "red"}, {"name": "标签63", "color": "red"}, {"name": "标签64", "color": "red"}, {"name": "标签65", "color": "red"}, {"name": "标签66", "color": "red"}, {"name": "标签67", "color": "red"}, {"name": "标签68", "color": "red"}, {"name": "标签69", "color": "red"}, {"name": "标签70", "color": "red"}, {"name": "标签71", "color": "red"}, {"name": "标签72", "color": "red"}, {"name": "标签73", "color": "red"}, {"name": "标签74", "color": "red"}, {"name": "标签75", "color": "red"}, {"name": "标签76", "color": "red"}, {"name": "标签77", "color": "red"}, {"name": "标签78", "color": "red"}, {"name": "标签79", "color": "red"}, {"name": "标签80", "color": "red"}, {"name": "标签81", "color": "red"}, {"name": "标签82", "color": "red"}, {"name": "标签83", "color": "red"}, {"name": "标签84", "color": "red"}, {"name": "标签85", "color": "red"}, {"name": "标签86", "color": "red"}, {"name": "标签87", "color": "red"}, {"name": "标签88", "color": "red"}, {"name": "标签89", "color": "red"}, {"name": "标签90", "color": "red"}, {"name": "标签91", "color": "red"}, {"name": "标签92", "color": "red"}, {"name": "标签93", "color": "red"}, {"name": "标签94", "color": "red"}, {"name": "标签95", "color": "red"}, {"name": "标签96", "color": "red"}, {"name": "标签97", "color": "red"}, {"name": "标签98", "color": "red"}, {"name": "标签99", "color": "red"}, {"name": "标签100", "color": "red"}, {"name": "标签101", "color": "red"}, {"name": "标签102", "color": "red"}, {"name": "标签103", "color": "red"}, {"name": "标签104", "color": "red"}, {"name": "标签105", "color": "red"}, {"name": "标签106", "color": "red"}, {"name": "标签107", "color": "red"}, {"name": "标签108", "color": "red"}, {"name": "标签109", "color": "red"}, {"name": "标签110", "color": "red"}, {"name": "标签111", "color": "red"}, {"name": "标签112", "color": "red"}, {"name": "标签113", "color": "red"}, {"name": "标签114", "color": "red"}, {"name": "标签115", "color": "red"}, {"name": "标签116", "color": "red"}, {"name": "标签117", "color": "red"}, {"name": "标签118", "color": "red"}, {"name": "标签119", "color": "red"}, {"name": "标签120", "color": "red"}, {"name": "标签121", "color": "red"}, {"name": "标签122", "color": "red"}, {"name": "标签123", "color": "red"}, {"name": "标签124", "color": "red"}, {"name": "标签125", "color": "red"}, {"name": "标签126", "color": "red"}, {"name": "标签127", "color": "red"}, {"name": "标签128", "color": "red"}, {"name": "标签129", "color": "red"}, {"name": "标签130", "color": "red"}, {"name": "标签131", "color": "red"}, {"name": "标签132", "color": "red"}, {"name": "标签133", "color": "red"}, {"name": "标签134", "color": "red"}, {"name": "标签135", "color": "red"}, {"name": "标签136", "color": "red"}, {"name": "标签137", "color": "red"}, {"name": "标签138", "color": "red"}, {"name": "标签139", "color": "red"}, {"name": "标签140", "color": "red"}, {"name": "标签141", "color": "red"}, {"name": "标签142", "color": "red"}, {"name": "标签143", "color": "red"}, {"name": "标签144", "color": "red"}, {"name": "标签145", "color": "red"}, {"name": "标签146", "color": "red"}, {"name": "标签147", "color": "red"}, {"name": "标签148", "color": "red"}, {"name": "标签149", "color": "red"}, {"name": "标签150", "color": "red"}, {"name": "标签151", "color": "red"}, {"name": "标签152", "color": "red"}, {"name": "标签153", "color": "red"}, {"name": "标签154", "color": "red"}, {"name": "标签155", "color": "red"}, {"name": "标签156", "color": "red"}, {"name": "标签157", "color": "red"}, {"name": "标签158", "color": "red"}, {"name": "标签159", "color": "red"}, {"name": "标签160", "color": "red"}, {"name": "标签161", "color": "red"}, {"name": "标签162", "color": "red"}, {"name": "标签163", "color": "red"}, {"name": "标签164", "color": "red"}, {"name": "标签165", "color": "red"}, {"name": "标签166", "color": "red"}, {"name": "标签167", "color": "red"}, {"name": "标签168", "color": "red"}, {"name": "标签169", "color": "red"}, {"name": "标签170", "color": "red"}, {"name": "标签171", "color": "red"}, {"name": "标签172", "color": "red"}, {"name": "标签173", "color": "red"}, {"name": "标签174", "color": "red"}, {"name": "标签175", "color": "red"}, {"name": "标签176", "color": "red"}, {"name": "标签177", "color": "red"}, {"name": "标签178", "color": "red"}, {"name": "标签179", "color": "red"}, {"name": "标签180", "color": "red"}, {"name": "标签181", "color": "red"}, {"name": "标签182", "color": "red"}, {"name": "标签183", "color": "red"}, {"name": "标签184", "color": "red"}, {"name": "标签185", "color": "red"}, {"name": "标签186", "color": "red"}, {"name": "标签187", "color": "red"}, {"name": "标签188", "color": "red"}, {"name": "标签189", "color": "red"}, {"name": "标签190", "color": "red"}, {"name": "标签191", "color": "red"}, {"name": "标签192", "color": "red"}, {"name": "标签193", "color": "red"}, {"name": "标签194", "color": "red"}, {"name": "标签195", "color": "red"}, {"name": "标签196", "color": "red"}, {"name": "标签197", "color": "red"}, {"name": "标签198", "color": "red"}, {"name": "标签199", "color": "red"}]}]}, {"id": "删", "ops": [{"op": "tag.delete", "name": "标签0"}]}, {"id": "又设", "ops": [{"op": "prefs.set", "tag_styles": [{"name": "标签1", "color": "red"}, {"name": "标签2", "color": "red"}, {"name": "标签3", "color": "red"}, {"name": "标签4", "color": "red"}, {"name": "标签5", "color": "red"}, {"name": "标签6", "color": "red"}, {"name": "标签7", "color": "red"}, {"name": "标签8", "color": "red"}, {"name": "标签9", "color": "red"}, {"name": "标签10", "color": "red"}, {"name": "标签11", "color": "red"}, {"name": "标签12", "color": "red"}, {"name": "标签13", "color": "red"}, {"name": "标签14", "color": "red"}, {"name": "标签15", "color": "red"}, {"name": "标签16", "color": "red"}, {"name": "标签17", "color": "red"}, {"name": "标签18", "color": "red"}, {"name": "标签19", "color": "red"}, {"name": "标签20", "color": "red"}, {"name": "标签21", "color": "red"}, {"name": "标签22", "color": "red"}, {"name": "标签23", "color": "red"}, {"name": "标签24", "color": "red"}, {"name": "标签25", "color": "red"}, {"name": "标签26", "color": "red"}, {"name": "标签27", "color": "red"}, {"name": "标签28", "color": "red"}, {"name": "标签29", "color": "red"}, {"name": "标签30", "color": "red"}, {"name": "标签31", "color": "red"}, {"name": "标签32", "color": "red"}, {"name": "标签33", "color": "red"}, {"name": "标签34", "color": "red"}, {"name": "标签35", "color": "red"}, {"name": "标签36", "color": "red"}, {"name": "标签37", "color": "red"}, {"name": "标签38", "color": "red"}, {"name": "标签39", "color": "red"}, {"name": "标签40", "color": "red"}, {"name": "标签41", "color": "red"}, {"name": "标签42", "color": "red"}, {"name": "标签43", "color": "red"}, {"name": "标签44", "color": "red"}, {"name": "标签45", "color": "red"}, {"name": "标签46", "color": "red"}, {"name": "标签47", "color": "red"}, {"name": "标签48", "color": "red"}, {"name": "标签49", "color": "red"}, {"name": "标签50", "color": "red"}, {"name": "标签51", "color": "red"}, {"name": "标签52", "color": "red"}, {"name": "标签53", "color": "red"}, {"name": "标签54", "color": "red"}, {"name": "标签55", "color": "red"}, {"name": "标签56", "color": "red"}, {"name": "标签57", "color": "red"}, {"name": "标签58", "color": "red"}, {"name": "标签59", "color": "red"}, {"name": "标签60", "color": "red"}, {"name": "标签61", "color": "red"}, {"name": "标签62", "color": "red"}, {"name": "标签63", "color": "red"}, {"name": "标签64", "color": "red"}, {"name": "标签65", "color": "red"}, {"name": "标签66", "color": "red"}, {"name": "标签67", "color": "red"}, {"name": "标签68", "color": "red"}, {"name": "标签69", "color": "red"}, {"name": "标签70", "color": "red"}, {"name": "标签71", "color": "red"}, {"name": "标签72", "color": "red"}, {"name": "标签73", "color": "red"}, {"name": "标签74", "color": "red"}, {"name": "标签75", "color": "red"}, {"name": "标签76", "color": "red"}, {"name": "标签77", "color": "red"}, {"name": "标签78", "color": "red"}, {"name": "标签79", "color": "red"}, {"name": "标签80", "color": "red"}, {"name": "标签81", "color": "red"}, {"name": "标签82", "color": "red"}, {"name": "标签83", "color": "red"}, {"name": "标签84", "color": "red"}, {"name": "标签85", "color": "red"}, {"name": "标签86", "color": "red"}, {"name": "标签87", "color": "red"}, {"name": "标签88", "color": "red"}, {"name": "标签89", "color": "red"}, {"name": "标签90", "color": "red"}, {"name": "标签91", "color": "red"}, {"name": "标签92", "color": "red"}, {"name": "标签93", "color": "red"}, {"name": "标签94", "color": "red"}, {"name": "标签95", "color": "red"}, {"name": "标签96", "color": "red"}, {"name": "标签97", "color": "red"}, {"name": "标签98", "color": "red"}, {"name": "标签99", "color": "red"}, {"name": "标签100", "color": "red"}, {"name": "标签101", "color": "red"}, {"name": "标签102", "color": "red"}, {"name": "标签103", "color": "red"}, {"name": "标签104", "color": "red"}, {"name": "标签105", "color": "red"}, {"name": "标签106", "color": "red"}, {"name": "标签107", "color": "red"}, {"name": "标签108", "color": "red"}, {"name": "标签109", "color": "red"}, {"name": "标签110", "color": "red"}, {"name": "标签111", "color": "red"}, {"name": "标签112", "color": "red"}, {"name": "标签113", "color": "red"}, {"name": "标签114", "color": "red"}, {"name": "标签115", "color": "red"}, {"name": "标签116", "color": "red"}, {"name": "标签117", "color": "red"}, {"name": "标签118", "color": "red"}, {"name": "标签119", "color": "red"}, {"name": "标签120", "color": "red"}, {"name": "标签121", "color": "red"}, {"name": "标签122", "color": "red"}, {"name": "标签123", "color": "red"}, {"name": "标签124", "color": "red"}, {"name": "标签125", "color": "red"}, {"name": "标签126", "color": "red"}, {"name": "标签127", "color": "red"}, {"name": "标签128", "color": "red"}, {"name": "标签129", "color": "red"}, {"name": "标签130", "color": "red"}, {"name": "标签131", "color": "red"}, {"name": "标签132", "color": "red"}, {"name": "标签133", "color": "red"}, {"name": "标签134", "color": "red"}, {"name": "标签135", "color": "red"}, {"name": "标签136", "color": "red"}, {"name": "标签137", "color": "red"}, {"name": "标签138", "color": "red"}, {"name": "标签139", "color": "red"}, {"name": "标签140", "color": "red"}, {"name": "标签141", "color": "red"}, {"name": "标签142", "color": "red"}, {"name": "标签143", "color": "red"}, {"name": "标签144", "color": "red"}, {"name": "标签145", "color": "red"}, {"name": "标签146", "color": "red"}, {"name": "标签147", "color": "red"}, {"name": "标签148", "color": "red"}, {"name": "标签149", "color": "red"}, {"name": "标签150", "color": "red"}, {"name": "标签151", "color": "red"}, {"name": "标签152", "color": "red"}, {"name": "标签153", "color": "red"}, {"name": "标签154", "color": "red"}, {"name": "标签155", "color": "red"}, {"name": "标签156", "color": "red"}, {"name": "标签157", "color": "red"}, {"name": "标签158", "color": "red"}, {"name": "标签159", "color": "red"}, {"name": "标签160", "color": "red"}, {"name": "标签161", "color": "red"}, {"name": "标签162", "color": "red"}, {"name": "标签163", "color": "red"}, {"name": "标签164", "color": "red"}, {"name": "标签165", "color": "red"}, {"name": "标签166", "color": "red"}, {"name": "标签167", "color": "red"}, {"name": "标签168", "color": "red"}, {"name": "标签169", "color": "red"}, {"name": "标签170", "color": "red"}, {"name": "标签171", "color": "red"}, {"name": "标签172", "color": "red"}, {"name": "标签173", "color": "red"}, {"name": "标签174", "color": "red"}, {"name": "标签175", "color": "red"}, {"name": "标签176", "color": "red"}, {"name": "标签177", "color": "red"}, {"name": "标签178", "color": "red"}, {"name": "标签179", "color": "red"}, {"name": "标签180", "color": "red"}, {"name": "标签181", "color": "red"}, {"name": "标签182", "color": "red"}, {"name": "标签183", "color": "red"}, {"name": "标签184", "color": "red"}, {"name": "标签185", "color": "red"}, {"name": "标签186", "color": "red"}, {"name": "标签187", "color": "red"}, {"name": "标签188", "color": "red"}, {"name": "标签189", "color": "red"}, {"name": "标签190", "color": "red"}, {"name": "标签191", "color": "red"}, {"name": "标签192", "color": "red"}, {"name": "标签193", "color": "red"}, {"name": "标签194", "color": "red"}, {"name": "标签195", "color": "red"}, {"name": "标签196", "color": "red"}, {"name": "标签197", "color": "red"}, {"name": "标签198", "color": "red"}, {"name": "标签199", "color": "red"}, {"name": "新标签", "color": "blue"}]}]}], "ops": [{"op": "undo", "mutation": "删"}], "error": {"code": "conflict", "message": "设置中的标签最多 200 个"}},
+  {"name": "撤销加标签只拿掉那次加的，之后加的留着", "tasks": [["读书", null, [], ["早上"]]], "prior": [{"id": "加", "ops": [{"op": "task.update", "id": "读书", "tag": ["运动"]}]}, {"id": "又加", "ops": [{"op": "task.update", "id": "读书", "tag": ["周末"]}]}], "ops": [{"op": "undo", "mutation": "加"}], "expect": {"tags": {"读书": ["早上", "周末"]}}},
+  {"name": "开了隐私锁的设备上了列表，锁上以后跟着改", "ops": [{"op": "device.set", "id": "笔记本", "name": "Chrome · macOS", "desktop": false, "locked": false}, {"op": "device.set", "id": "笔记本", "name": "Chrome · macOS", "desktop": false, "locked": true}], "expect": {"devices": {"笔记本": {"app": "browser", "kind": "computer", "locked": true, "request": null}}}},
+  {"name": "远程锁定一台设备，它锁上时回应了请求，请求就去掉", "prior": [{"id": "上列表", "ops": [{"op": "device.set", "id": "笔记本", "name": "Chrome · macOS", "desktop": false, "locked": false}]}, {"id": "锁它", "ops": [{"op": "device.request", "id": "笔记本", "lock": true, "by": "iPhone", "at": 1764900000000}]}], "ops": [{"op": "device.set", "id": "笔记本", "name": "Chrome · macOS", "desktop": false, "locked": true, "answered": 1764900000000}], "expect": {"devices": {"笔记本": {"app": "browser", "kind": "computer", "locked": true, "request": null}}}},
+  {"name": "回应的是更早的请求，后来的请求留着", "prior": [{"id": "上列表", "ops": [{"op": "device.set", "id": "笔记本", "name": "Chrome · macOS", "desktop": false, "locked": false}]}, {"id": "锁它", "ops": [{"op": "device.request", "id": "笔记本", "lock": true, "by": "iPhone", "at": 1764900000000}]}], "ops": [{"op": "device.set", "id": "笔记本", "name": "Chrome · macOS", "desktop": false, "locked": false, "answered": 1}], "expect": {"devices": {"笔记本": {"app": "browser", "kind": "computer", "locked": false, "request": {"lock": true, "by": "iPhone"}}}}},
+  {"name": "各端都上列表，说明是哪种 App、手机还是电脑", "ops": [{"op": "device.set", "id": "手机", "name": "NextTodo · Android", "app": "android", "kind": "phone", "pin": false, "locked": false}, {"op": "device.set", "id": "平板", "name": "Safari · iPadOS", "app": "browser", "kind": "phone", "locked": false}, {"op": "device.set", "id": "旧电脑", "name": "NextTodo · macOS", "desktop": true, "locked": false}], "expect": {"devices": {"手机": {"app": "android", "kind": "phone", "locked": false, "request": null}, "平板": {"app": "browser", "kind": "phone", "locked": false, "request": null}, "旧电脑": {"app": "desktop", "kind": "computer", "locked": false, "request": null}}}},
+  {"name": "手机有自己的锁屏，不能远程锁定", "prior": [{"id": "上列表", "ops": [{"op": "device.set", "id": "手机", "name": "NextTodo · Android", "app": "android", "kind": "phone", "pin": false, "locked": false}]}], "ops": [{"op": "device.request", "id": "手机", "lock": true, "by": "笔记本", "at": 1764900000000}], "error": {"code": "invalid", "message": "仅可远程锁定网页和桌面 App"}},
+  {"name": "不在列表里的设备不能锁定或解锁", "ops": [{"op": "device.request", "id": "笔记本", "lock": true, "by": "iPhone", "at": 1764900000000}], "error": {"code": "not_found", "message": "这台设备已不在列表中"}},
+  {"name": "从列表移除设备，已经不在的什么也不做", "prior": [{"id": "上列表", "ops": [{"op": "device.set", "id": "笔记本", "name": "Chrome · macOS", "desktop": false, "locked": false}]}, {"id": "移除", "ops": [{"op": "device.remove", "id": "笔记本"}]}], "ops": [{"op": "device.remove", "id": "笔记本"}], "no_effects": true, "expect": {"devices": {}}},
+  {"name": "插件按设备启用：所有手机，或选几台，同一台写两次只算一次", "prior": [{"id": "上列表", "ops": [{"op": "device.set", "id": "手机", "name": "NextTodo · Android", "app": "android", "kind": "phone", "pin": false, "locked": false}, {"op": "device.set", "id": "笔记本", "name": "Chrome · macOS", "app": "browser", "kind": "computer", "locked": false}]}], "ops": [{"op": "plugin.enable", "plugin": "ai", "on": "phones"}, {"op": "plugin.enable", "plugin": "daily_summary", "on": ["笔记本", "手机", "笔记本"]}], "expect": {"plugins": {"ai": "phones", "daily_summary": ["手机", "笔记本"]}}},
+  {"name": "服务端运行的插件只能在所有设备上启用或停用", "prior": [{"id": "上列表", "ops": [{"op": "device.set", "id": "手机", "name": "NextTodo · Android", "app": "android", "kind": "phone", "pin": false, "locked": false}]}], "ops": [{"op": "plugin.enable", "plugin": "ical", "on": ["手机"]}], "error": {"code": "invalid", "message": "该插件由服务端运行，仅可在所有设备上启用（all）或停用（none）"}},
+  {"name": "没安装的插件不能启用", "ops": [{"op": "plugin.enable", "plugin": "juniexd/pomodoro", "on": "all"}], "error": {"code": "not_found", "message": "未安装该插件"}},
+  {"name": "旧版本 App 的农历、节假日、倒数日开关换成这几个插件在所有设备上启用或停用", "ops": [{"op": "prefs.set", "lunar": false, "holidays": true, "countdown": true}], "expect": {"plugins": {"countdown": "all", "holidays": "all", "lunar": "none"}}},
+  {"name": "旧版本 App 只填还没设的：已经选了设备的插件不变", "prior": [{"id": "选了", "ops": [{"op": "plugin.enable", "plugin": "lunar", "on": "phones"}]}], "ops": [{"op": "prefs.set", "lunar": false, "if_unset": true}], "no_effects": true, "expect": {"plugins": {"lunar": "phones"}}},
+  {"name": "没给位置的新事项排在最前，一起新建的按新建的顺序", "tasks": [["旧一", null], ["旧二", null]], "ops": [{"op": "task.create", "id": "新一", "title": "新一"}, {"op": "task.create", "id": "新二", "title": "新二"}], "expect": {"order": ["新一", "新二", "旧一", "旧二"]}},
+  {"name": "新事项设为排在最后时，没给位置的排在最后", "tasks": [["旧一", null], ["旧二", null]], "ops": [{"op": "prefs.set", "new_tasks": "bottom"}, {"op": "task.create", "id": "新一", "title": "新一"}, {"op": "task.create", "id": "新二", "title": "新二"}], "expect": {"order": ["旧一", "旧二", "新一", "新二"]}},
+  {"name": "空的文件夹里一次新建几项，同网页端的顺序键，给了顺序键的照它排", "ops": [{"op": "task.create", "id": "一", "title": "一"}, {"op": "task.create", "id": "二", "title": "二"}, {"op": "task.create", "id": "三", "title": "三", "sort_key": "a0V"}], "expect": {"order": ["一", "三", "二"]}},
+  {"name": "暂停重复事项只改标记，截止不变；恢复时截止已过的从今天接着算，由客户端给出", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "paused": true}], "expect": {"paused": ["打卡"], "due": {"打卡": "2026-11-20"}, "repeating": ["打卡"]}},
+  {"name": "恢复：去掉暂停，同一个操作里给出的截止生效", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "paused": true}, {"op": "task.update", "id": "打卡", "paused": false, "due": {"date": "2026-11-25", "repeat": {"every": 1, "unit": "day", "from": "due"}}}], "expect": {"paused": [], "due": {"打卡": "2026-11-25"}}},
+  {"name": "不重复的事项不能暂停", "ops": [{"op": "task.create", "id": "写报告", "title": "写报告", "due": {"date": "2026-11-20"}}, {"op": "task.update", "id": "写报告", "paused": true}], "error": {"code": "invalid", "message": "只有待办的重复事项能暂停", "field": "paused"}},
+  {"name": "同一个操作里去掉重复又暂停，不行：先改截止，再看暂停", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "due": {"date": "2026-11-20"}, "paused": true}], "error": {"code": "invalid", "message": "只有待办的重复事项能暂停", "field": "paused"}},
+  {"name": "暂停的事项不能直接完成，要先恢复", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "paused": true}, {"op": "task.update", "id": "打卡", "done": true, "today": "2026-11-20"}], "error": {"code": "invalid", "message": "“打卡”已暂停，请先恢复", "field": "done"}},
+  {"name": "暂停的事项，旧列表上带着那一次的完成补发过来不生效", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "paused": true}, {"op": "task.update", "id": "打卡", "done": true, "today": "2026-11-20", "occurrence": {"due": "2026-11-20", "completions": 0}}], "expect": {"paused": ["打卡"], "due": {"打卡": "2026-11-20"}, "completions": {"打卡": null}, "records": []}},
+  {"name": "恢复和完成在同一个操作里：先恢复，再完成", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "paused": true}, {"op": "task.update", "id": "打卡", "paused": false, "done": true, "today": "2026-11-20"}], "expect": {"paused": [], "due": {"打卡": "2026-11-21"}, "records": [["打卡", "2026-11-20", 0, "2026-11-20"]]}},
+  {"name": "结束重复并完成：截止去掉重复，暂停一起去掉，事项完成", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "paused": true}, {"op": "task.update", "id": "打卡", "due": {"date": "2026-11-20"}, "done": true}], "expect": {"paused": [], "repeating": [], "ended": {"打卡": "done"}}},
+  {"name": "清除截止时间，暂停一起去掉", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "paused": true}, {"op": "task.update", "id": "打卡", "due": null}], "expect": {"paused": [], "repeating": []}},
+  {"name": "放弃暂停的事项：重复和暂停一起去掉", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "task.update", "id": "打卡", "paused": true}, {"op": "task.drop", "id": "打卡"}], "expect": {"paused": [], "repeating": [], "ended": {"打卡": "dropped"}}},
+  {"name": "按完成日算的暂停着，改了最近一次的完成日，重复因此结束：暂停一起去掉", "prior": [{"id": "made", "ops": [{"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-10", "repeat": {"every": 1, "unit": "day", "from": "done", "until": "2026-11-12"}}}, {"op": "task.update", "id": "打卡", "done": true, "today": "2026-11-10"}, {"op": "task.update", "id": "打卡", "paused": true}], "today": "2026-11-10"}], "today": "2026-11-13", "ops": [{"op": "completion.update", "task_id": "打卡", "due": "2026-11-10", "again": 0, "done": "2026-11-12"}], "expect": {"paused": [], "repeating": [], "ended": {"打卡": "done"}}},
+  {"name": "暂停着的改成前置完成后几天内截止，再撤销清除截止：截止仍由前置定，暂停一起去掉", "prior": [{"id": "made", "ops": [{"op": "task.create", "id": "报名", "title": "报名"}, {"op": "task.create", "id": "打卡", "title": "打卡", "due": {"date": "2026-11-20", "repeat": {"every": 1, "unit": "day", "from": "due"}}}, {"op": "dep.add", "before": "报名", "after": "打卡"}, {"op": "task.update", "id": "打卡", "paused": true}], "today": "2026-11-20"}, {"id": "cleared", "ops": [{"op": "task.update", "id": "打卡", "due": null}], "today": "2026-11-20"}, {"id": "relative", "ops": [{"op": "task.update", "id": "打卡", "due_after": {"days": 3}}], "today": "2026-11-20"}], "today": "2026-11-20", "ops": [{"op": "undo", "mutation": "cleared"}], "expect": {"paused": [], "repeating": []}}
+]
