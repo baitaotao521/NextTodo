@@ -21,6 +21,15 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install LLVM and wasm-bindgen
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang-18
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Build the browser worker (wasm)
+        run: LLVM=/usr/lib/llvm-18 apps/web/scripts/wasm.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @nexttodo/web check
       - run: pnpm --filter @nexttodo/web build
@@ -61,8 +70,14 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown
+      - name: Install LLVM and wasm-bindgen
+        run: |
+          brew install llvm
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: pnpm install --frozen-lockfile
+      - name: Build the browser worker (wasm)
+        run: LLVM="$(brew --prefix llvm)" apps/web/scripts/wasm.sh
       # The updater's signature is not available here: the app is ad-hoc signed, like the local
       # builds, so that it can still be made and installed by hand. The server image does not carry
       # /app/desktop.json anyway, so it would not self-update.
