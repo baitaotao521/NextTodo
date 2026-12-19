@@ -13,7 +13,7 @@ use crate::common::{Reply, TestApp};
 
 /// A Webhook on this computer, answering the requests in turn with `statuses`: its address, and the
 /// bodies it was sent.
-fn webhook(statuses: Vec<u16>) -> (String, mpsc::Receiver<Value>) {
+pub(crate) fn webhook(statuses: Vec<u16>) -> (String, mpsc::Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/hook", listener.local_addr().unwrap());
     let (sent, bodies) = mpsc::channel();

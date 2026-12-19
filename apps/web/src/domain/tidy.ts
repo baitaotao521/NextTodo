@@ -16,9 +16,9 @@ import type { Suggestion } from "../api/types/Suggestion";
 import type { Tag } from "../api/types/Tag";
 import type { Task } from "../api/types/Task";
 import type { TaskId } from "../api/types/TaskId";
-import { dueAfter, newKeys, type TaskFields } from "./apply";
+import { dueAfter, newKeys, same, type TaskFields } from "./apply";
 import { Board } from "./board";
-import { dueAfterLabel, formatDue, formatMoment, isoDate, remindAtLabel, remindLabel, startRemindLabel } from "./dates";
+import { dueAfterLabel, formatDue, formatMoment, formatSpan, fromRemindLabel, isoDate, remindAtLabel, remindLabel, startRemindLabel } from "./dates";
 import { arrange, sortOp } from "./reorder";
 import { daysBefore, lastTime, occurrence, repeatText, usual } from "./repeat";
 import { tr } from "../i18n";
@@ -63,6 +63,7 @@ export type Group = { key: string; heading: string; place?: string; reason: stri
 const sameDue = (a: Due | null, b: Due | null) =>
   a?.date === b?.date &&
   a?.time === b?.time &&
+  same(a?.from, b?.from) &&
   JSON.stringify(a?.reminders) === JSON.stringify(b?.reminders) &&
   a?.repeat?.every === b?.repeat?.every &&
   a?.repeat?.unit === b?.repeat?.unit &&
@@ -86,20 +87,21 @@ const sameStart = (a: Starting, b: Starting) => (a.start ?? null) === (b.start ?
 const sameAfter = (a: DueAfter | undefined, b: DueAfter | undefined) =>
   a?.days === b?.days && a?.time === b?.time && JSON.stringify(a?.reminders) === JSON.stringify(b?.reminders);
 
-/** A task's due date, its reminders of all three kinds and its repeat, as a part shows them: `11月20日 18:00 ·
- * 前一天 20:00、开始前 30 分钟 · 每周`; a due date its prerequisites give with them, `前置完成后 3 天内`,
- * once they are done `11月20日 18:00（前置完成后 3 天内 18:00）`; `无` for none of it. With `start`, the
- * start date first (`starting`), and which is which: `开始 11月13日 · 截止 11月20日 18:00`. */
+/** A task's due date, from the start of its span if it has one, its reminders of all four kinds and its repeat, as a part shows them: `11月20日 18:00 ·
+ * 前一天 20:00、可做前 30 分钟 · 每周`; a due date its prerequisites give with them, `前置完成后 3 天内`,
+ * once they are done `11月20日 18:00（前置完成后 3 天内 18:00）`; `无` for none of it. With `start`, when it
+ * can be done from first (`starting`), and which is which: `可做 11月13日 · 截止 11月20日 18:00`. */
 type Timing = { starting?: { date: string | null; time?: string | null }; due: Due | null; due_after?: DueAfter; start_reminders?: Remind[]; remind_at?: RemindAt[] };
 function timingText({ starting, due, due_after: after, start_reminders, remind_at }: Timing, now: Date): string {
-  const when = !after ? due && formatDue(due, now) : due ? tr("{{v1}}（{{v2}}）", { v1: formatDue(due, now), v2: dueAfterLabel(after) }) : dueAfterLabel(after);
+  const when = !after ? due && formatSpan(due, now) : due ? tr("{{v1}}（{{v2}}）", { v1: formatDue(due, now), v2: dueAfterLabel(after) }) : dueAfterLabel(after);
   const reminders = [
     ...((after ?? due)?.reminders ?? []).map(remindLabel),
+    ...(due?.from?.reminders ?? []).map(fromRemindLabel),
     ...(start_reminders ?? []).map(startRemindLabel),
     ...(remind_at ?? []).map((r) => remindAtLabel(r, now)),
   ];
   const dates = starting
-    ? [tr("开始 {{v1}}", { v1: starting.date ? formatDue({ date: starting.date, time: starting.time ?? undefined }, now) : tr("无") }), when && tr("截止 {{when}}", { when })]
+    ? [tr("可做 {{v1}}", { v1: starting.date ? formatDue({ date: starting.date, time: starting.time ?? undefined }, now) : tr("无") }), when && tr("截止 {{when}}", { when })]
     : [when];
   return [...dates, reminders.join(tr("、")), due?.repeat && repeatText(due.repeat, usual(due), now)].filter(Boolean).join(" · ") || tr("无");
 }
@@ -151,7 +153,7 @@ function group(s: Suggestion, j: AiJob, board: Board, created: Map<TaskId, strin
       s.title,
       s.description,
       s.done && (s.done === true ? tr("已完成") : tr("完成于 {{v1}}", { v1: formatDue({ date: s.done }, now) })),
-      s.start && tr("开始：{{v1}}", { v1: formatDue({ date: s.start, time: s.start_time }, now) }),
+      s.start && tr("可做时间：{{v1}}", { v1: formatDue({ date: s.start, time: s.start_time }, now) }),
       (s.due || s.start_reminders || s.remind_at) &&
         tr("{{v1}}：{{v2}}", { v1: s.due ? tr("截止") : tr("提醒"), v2: timingText({ due: s.due ?? null, start_reminders: s.start_reminders, remind_at: s.remind_at }, now) }),
       s.tags?.length && tr("标签：{{v1}}", { v1: tagsText(s.tags) }),
@@ -260,7 +262,7 @@ function group(s: Suggestion, j: AiJob, board: Board, created: Map<TaskId, strin
       ...(byStart && { start_reminders: byStart }),
       ...(s.remind_at && { remind_at: s.remind_at }),
     };
-    const label = starts ? (s.due === undefined ? tr("开始") : tr("开始和截止")) : s.due === undefined ? tr("提醒") : tr("截止");
+    const label = starts ? (s.due === undefined ? tr("可做时间") : tr("截止和可做时间")) : s.due === undefined ? tr("提醒") : tr("截止");
     parts.push({ key: "due", label, text: `${timingText(from, now)} → ${timingText(to, now)}`, act: { update: id, fields }, ...was });
   }
   const done = typeof s.done === "boolean" ? s.done : date && t.done_at === null ? true : undefined;

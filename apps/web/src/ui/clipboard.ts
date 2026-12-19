@@ -2,12 +2,16 @@
 
 import { useCallback } from "react";
 import { useFeedback } from "./feedback";
+import { app } from "../api/http";
 import { UserError, tr } from "../i18n";
+import { NextTodo } from "../native";
 
 /** Puts `text` on the clipboard. A page on plain HTTP has no clipboard API, which browsers give
  * secure pages only (docs/web.md#经-http-打开): there the browser's own copy command, which a click
  * may give, carries it; set in its event, as nothing is selected. */
 export async function copyText(text: string) {
+  // Android's WebView before Chromium 118 refuses it, a tap or not (docs/android.md#附件).
+  if (app === "android") return NextTodo.copy({ text });
   if ("clipboard" in navigator) return navigator.clipboard.writeText(text);
   const put = (e: ClipboardEvent) => {
     e.clipboardData?.setData("text/plain", text);

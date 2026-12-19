@@ -1,12 +1,13 @@
 //! The settings that go with the account, the same on each of the user's devices
 //! (docs/ui/settings.md#跟着账号的设置).
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
 
-use super::{DefaultReminders, FolderColor, FolderId, JobText, PlaceId, PluginId, SortBy, Tag, line};
+use super::{BadgeText, DefaultReminders, FolderColor, FolderId, JobText, PlaceId, PluginId, SortBy, Tag, line};
 use crate::holidays::Region;
 use crate::{i18n, tr};
 
@@ -30,7 +31,7 @@ pub struct Prefs {
     #[ts(optional)]
     pub theme: Option<Theme>,
     /// A plugin's theme, used where it can be; where it can't, `theme`, its base when it was picked
-    /// (docs/design/plugins.md#主题变量和组件).
+    /// (docs/design/plugins/theme.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin_theme: Option<PluginThemeId>,
@@ -531,7 +532,8 @@ text_type!(
 
 /// A filter kept to be picked by name: the tasks in some folders and those inside them, all of them
 /// when none is given; and of those, the ones with any of some tags, when any is given
-/// (docs/design/tags.md#筛选).
+/// (docs/design/tags.md#筛选), and with any of the badges given of each plugin
+/// (docs/design/plugins/runtime.md).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -543,6 +545,10 @@ pub struct Filter {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<Tag>>", optional)]
     pub tags: Vec<Tag>,
+    /// The texts of badges, by plugin; those of a plugin not on a device pick nothing there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<PluginId, Vec<BadgeText>>>", optional)]
+    pub badges: BTreeMap<PluginId, Vec<BadgeText>>,
 }
 
 const MAX_FILTERS: usize = 20;
@@ -567,8 +573,8 @@ impl TryFrom<Vec<Filter>> for Filters {
             Err(tr!("最多保存 {{MAX_FILTERS}} 个筛选", MAX_FILTERS = MAX_FILTERS))
         } else if v.iter().enumerate().any(|(i, f)| v[..i].iter().any(|g| g.name == f.name)) {
             Err(tr!("已有同名的筛选"))
-        } else if v.iter().any(|f| f.folders.is_empty() && f.tags.is_empty()) {
-            Err(tr!("筛选须选择文件夹或标签"))
+        } else if v.iter().any(|f| f.folders.is_empty() && f.tags.is_empty() && f.badges.values().all(Vec::is_empty)) {
+            Err(tr!("筛选须选择文件夹、标签或小标签"))
         } else {
             Ok(Self(v))
         }

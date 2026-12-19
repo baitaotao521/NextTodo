@@ -58,7 +58,7 @@ docker compose logs nexttodo | grep "setup code"
 
 ## 反向代理
 
-反向代理负责 HTTPS，要开启 WebSocket，并把原来的 `Host` 传给服务端（或设 `X-Forwarded-Host`），网页的同步连接靠它确认是同源页面。请求体要允许 30 MB：[附件](design/attachments.md)最大 20 MB，agent 工具 `attach` 用 base64 带上它时约 27 MB；被反向代理拒绝的，界面上提示文件过大。整个域名（或 IP）都要转给 NextTodo：网页的资源和接口都从根路径开始，不能放在某个路径下。面板、NAS 和反向代理在容器里时的做法和排错，见官网的[部署服务器](https://juniexd.github.io/NextTodo/guide/server#proxy)。
+反向代理负责 HTTPS，要开启 WebSocket。请求体要允许 30 MB：[附件](design/attachments.md)最大 20 MB，agent 工具 `attach` 用 base64 带上它时约 27 MB；被反向代理拒绝的，界面上提示文件过大。整个域名（或 IP）都要转给 NextTodo：网页的资源和接口都从根路径开始，不能放在某个路径下。面板、NAS 和反向代理在容器里时的做法和排错，见官网的[部署服务器](https://juniexd.github.io/NextTodo/guide/server#proxy)。
 
 Caddy 默认就满足这些要求，还会自动申请证书：
 
@@ -114,7 +114,7 @@ server {
 
 有新版本时，管理员在网页和 App 的设置“服务器”里会看到提示，见[总体设计](design.md#部署)。两种方法，结果一样，可以混用：
 
-- **在设置里升级**：点“可升级到 1.0.N”旁边的“升级”，见[下文](#在设置里升级)。
+- **在设置里升级**：点“可升级到 1.1.N”旁边的“升级”，见[下文](#在设置里升级)。
 - **用命令**：在服务器上运行下面的命令；在 `.env` 里固定了版本的，先把 `NEXTTODO_IMAGE` 末尾的版本号改成新的。
 
   ```sh
@@ -140,7 +140,7 @@ server {
 | 校验不符，或内容不对（AtomGit 的也不对） | 同上 | 升级失败：下载的内容不完整，请重试 |
 | 新版本运行不了（比如 `data/` 所在的盘不允许执行程序） | 同上 | 升级失败：新版本无法在这台服务器上运行，请用命令升级 |
 | 写不进 `data/`（比如磁盘满了） | 同上 | 升级失败：存储空间不足（按原因写） |
-| 切换时复制数据库失败（比如磁盘满了） | 拿着数据库的连接退出进程，记下 `data/versions/failed`（磁盘满时可能也记不下）。容器重新启动后照常运行原来的版本，删掉下载的 `.part` | 升级到 1.0.N 失败：新版本未能启用，服务器仍是 1.0.M，原因见服务器的日志（docker compose logs）。没记下的，正看着这一行的网页和 App 见到服务器回来、版本没变，也这样写 |
+| 切换时复制数据库失败（比如磁盘满了） | 拿着数据库的连接退出进程，记下 `data/versions/failed`（磁盘满时可能也记不下）。容器重新启动后照常运行原来的版本，删掉下载的 `.part` | 升级到 1.1.N 失败：新版本未能启用，服务器仍是 1.1.M，原因见服务器的日志（docker compose logs）。没记下的，正看着这一行的网页和 App 见到服务器回来、版本没变，也这样写 |
 | 换上后没能确认（迁移失败、启动时崩溃） | 进程退出，容器按重启策略重新启动（`compose.yaml` 里是 `restart: unless-stopped`）。镜像里的服务端看到 `trying`，就把其中的副本原样放回（不经过 `restore`：副本可能来自比镜像新的版本，`restore` 会把它迁移到镜像的版本），删掉 `-wal` 和 `-shm`、新版本，在 `data/versions/failed` 记下它，再按第 4 步启动，回到升级前的版本。每一步也都同步到磁盘，中途断电，下次启动从头再退一次。新版本处理请求前就确认了，没确认就没有写入，不丢数据 | 同上 |
 
 前四种可以直接重试。没有设重启策略的容器，最后一种情况下会停着，手动启动一次，同样会退回；网页和 App 等 3 分钟没等到服务器回来，就写“服务器未重新启动，请在服务器上查看（docker compose ps）”。服务器重新回答以后，网页和 App 向它要版本号（[`/version`](api.md)），是新版本才算升级成功。
@@ -148,7 +148,7 @@ server {
 **限制**：
 
 - 服务器要能连上镜像所在的仓库或 AtomGit，都连不上的用命令升级。Docker 的 `registry-mirrors` 只管 Docker 自己拉取，`NEXTTODO_IMAGE` 写 `juniexd/nexttodo` 的，这里直接连 Docker Hub。要经代理连接的，在 `compose.yaml` 的 `environment` 里加上 `HTTPS_PROXY`。
-- 下载时“服务器”里写“正在下载 1.0.N，12%”；一分钟没有进展（下载得极慢时连接不会超时），后面接着写“进展缓慢”和升级方法的链接。从镜像所在的仓库下载时，一次读取 20 秒没有收到数据就改从 AtomGit 下载；从 AtomGit 下载时 60 秒才算失败。
+- 下载时“服务器”里写“正在下载 1.1.N，12%”；一分钟没有进展（下载得极慢时连接不会超时），后面接着写“进展缓慢”和升级方法的链接。从镜像所在的仓库下载时，一次读取 20 秒没有收到数据就改从 AtomGit 下载；从 AtomGit 下载时 60 秒才算失败。
 - 以前下载的 `compose.yaml` 没有把 `NEXTTODO_IMAGE` 交给服务端的那一行，仍从 GHCR 下载；用命令升级时不重新下载 `compose.yaml`，要自己加上这一行，再用命令升级一次（这个功能以前的版本不看 `NEXTTODO_IMAGE`）；在 NAS 的界面里直接改了 `image:` 的，这一行也写同一个地址。官网的[升级](https://juniexd.github.io/NextTodo/guide/server#升级)写了做法。
 - 只有 Linux 上带版本号构建（`deploy/build.sh`）的服务端能这样升级；开发版、本机模式和加上这个功能以前的版本没有“升级”按钮，照旧附升级方法的链接。
 - 每个版本解压后约 90 MB，升级期间 `data/versions/` 里最多有两个。
@@ -235,8 +235,8 @@ git remote set-url --add --push origin https://atomgit.com/JunieXD/NextTodo.git
 
 | 命令 | 做什么 |
 |---|---|
-| `deploy/build.sh` | 先跑全部检查（`check.sh`），再构建全部，版本 `1.0.<提交数>`；Linux 版在 Docker 里和其他平台同时构建（见[桌面 App](desktop.md#构建)）。`target/deploy` 是镜像的内容（两种架构的服务端、网页、`/app/` 下的更新和 `/cli/` 下的[命令行](design/agent-setup.md#命令行从哪下载)），`target/release-assets` 是安装包、iOS 的 SideStore 软件源 `sidestore.json`、鸿蒙 App 查新版本用的 `harmony.json`、各平台的命令行 `nexttodo-*`、[不用 Docker](#不用-docker) 的服务端 `nexttodo-server-linux-*.tar.gz`、本机模式用的更新（`android.json`、`desktop.json`、`NextTodo.app.tar.gz` 和 `NextTodo-x64.app.tar.gz`）和 `SHA256SUMS` |
-| `deploy/release.sh` | 发布已推送的提交：镜像推到 GHCR 和 Docker Hub（各有版本号和 `latest` 两个标签），同样的安装包先传到 AtomGit（提交和标签推过去，建版本，逐个上传，核对文件都在，只留最近 3 个版本的文件，见[下载源](design/updates.md#下载源)），再传到 GitHub Releases（标签 `v<版本号>`，本地也打上，[提交钩子](android.md#更新)按它算），说明取 `CHANGELOG.md` 最上面一节，它的版本号要和这次发布的一样（见[更新日志](design/updates.md#更新日志)）：写这一节的提交就是要发布的，版本号是提交以后的提交数。要先 `docker login ghcr.io`、`docker login`（Docker Hub，账号 `juniexd`）、登录 `gh`，并设置好上面的 AtomGit 令牌 |
+| `deploy/build.sh` | 先跑全部检查（`check.sh`；发版前在干净的工作区里跑过 `./check.sh release` 的，它把通过的提交记在 `target/checked`，这个提交就不再跑），再构建全部，版本 `<deploy/version>.<提交数>`；Linux 版在 Docker 里和其他平台同时构建（见[桌面 App](desktop.md#构建)）。`target/deploy` 是镜像的内容（两种架构的服务端、网页、`/app/` 下的更新和 `/cli/` 下的[命令行](design/agent-setup.md#命令行从哪下载)），`target/release-assets` 是安装包、iOS 的 SideStore 软件源 `sidestore.json`、鸿蒙 App 查新版本用的 `harmony.json`、各平台的命令行 `nexttodo-*`、[不用 Docker](#不用-docker) 的服务端 `nexttodo-server-linux-*.tar.gz`、本机模式用的更新（`android.json`、`desktop.json`、`NextTodo.app.tar.gz` 和 `NextTodo-x64.app.tar.gz`）和 `SHA256SUMS` |
+| `deploy/release.sh` | 发布已推送的提交：镜像推到 GHCR 和 Docker Hub（各有版本号和 `latest` 两个标签），同样的安装包传到 AtomGit（提交和标签推过去，建版本，逐个上传，核对文件都在，只留最近 3 个版本的文件，见[下载源](design/updates.md#下载源)）和 GitHub Releases：GitHub 上先传成草稿，同时推镜像，镜像推完再传 AtomGit，都传完才公开 GitHub 的版本（标签 `v<版本号>`，本地也打上，[提交钩子](android.md#更新)按它算），说明取 `CHANGELOG.md` 最上面一节，它的版本号要和这次发布的一样（见[更新日志](design/updates.md#更新日志)）：写这一节的提交就是要发布的，版本号是提交以后的提交数。要先 `docker login ghcr.io`、`docker login`（Docker Hub，账号 `juniexd`）、登录 `gh`，并设置好上面的 AtomGit 令牌 |
 | `deploy/deploy.sh` | 见[用部署脚本](#用部署脚本) |
 
 - 三个脚本都要求工作区干净。
@@ -256,7 +256,8 @@ git remote set-url --add --push origin https://atomgit.com/JunieXD/NextTodo.git
 - 不用 GitHub Actions 构建。发布要求工作区干净；和上次发布的内容相同时不提交。
 - 截图用 `docs/images` 里的，和 README 共用一份；英文页和 `README.en.md` 用 `docs/images/en` 里英文界面的，文件名相同。教程里的手机截图（`guide-*.webp`）是 Android 模拟器上示例数据的界面，只有浅色；截到的界面改了要重截。
 - 示意图（`modes-*.svg` 几种用法、`steps-*.svg` 几步怎么做）由 `apps/site/diagrams.mjs` 画，中英文、深浅色各一份：改图就改这个脚本，再运行 `node apps/site/diagrams.mjs`，不直接改 SVG。
-- “常见问题”（`guide/faq.md`）收 QQ 群里问得多的问题：每条先给结论，步骤链接到教程里写过的地方，不另写一遍。
+- “常见问题”（`guide/faq.md`）收 QQ 群和 GitHub issue 里问得多的问题：每条先给结论，步骤链接到教程里写过的地方，不另写一遍。
+- 右边的“本页内容”和手机上的同名菜单只列二级标题，三级标题收在下面，点箭头展开、收起；电脑上正在读的那条在左边标出，它的组收着时标在组的标题上。VitePress 不带这个，`.vitepress/theme/OutlineItem.vue` 照它文档里覆盖默认主题组件的办法，换掉了自带的目录项。
 - “使用教程”（`apps/site/guide/`）写给什么都不懂的用户：一步步讲清怎么做，按钮和菜单的叫法和 App 里的一致；设计和实现的细节留在 `docs/`，教程链接过去。App 里的帮助链接指向这些页面（`apps/web/src/ui/help.tsx` 的调用处），改页面路径或标题锚点时一起改。
 - 站内搜索用浏览器的 `Intl.Segmenter` 把中文切成词（Chrome 87、Safari 14.1、Firefox 125 起），更早的浏览器里只有搜索用不了。
 

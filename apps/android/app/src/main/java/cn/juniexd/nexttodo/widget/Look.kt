@@ -3,6 +3,7 @@ package cn.juniexd.nexttodo.widget
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Typeface
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -213,6 +214,17 @@ internal class Colors(private val look: Look, private val palettes: Palettes, pr
     /** A tag's name written with a day (docs/design/tags.md#颜色和日历标记): in its colour, should it have one,
      * or else the primary. */
     fun tag(name: String) = of { tags[name] ?: primary }
+
+    /** A plugin's badge or mark in `color`, as the app's: in its colour, a neutral one as secondary text; and the
+     * badge's ground, faintly of its colour, or as a tag's. */
+    fun badge(color: String) = of { tone(color) ?: onSurfaceVariant }
+    fun badgeGround(color: String) = of { tone(color)?.copy(alpha = 0.14f) ?: surfaceHighest }
+    private fun Palette.tone(color: String) = when (color) {
+        "error" -> error
+        "warn" -> warn
+        "neutral" -> null
+        else -> primary
+    }
     val today = of { warn }
 
     /** The circle of 休 (`off`) or 班 and the letter in it, as the app's: on the picked day, of the
@@ -255,7 +267,8 @@ internal class Colors(private val look: Look, private val palettes: Palettes, pr
     fun face(weight: FontWeight = FontWeight.Normal): Typeface = when {
         palettes.serif -> Typeface.create(Typeface.SERIF, if (weight == FontWeight.Bold) Typeface.BOLD else Typeface.NORMAL)
         weight == FontWeight.Bold -> Typeface.DEFAULT_BOLD
-        weight == FontWeight.Medium -> MEDIUM
+        // As Glance draws it: bold before Android 10.
+        weight == FontWeight.Medium -> if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) Typeface.DEFAULT_BOLD else MEDIUM
         else -> Typeface.DEFAULT
     }
 

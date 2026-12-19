@@ -2,13 +2,12 @@
 // so that the phone and desktop styles apply to them.
 
 import { Dialog, Tooltip } from "radix-ui";
-import { X } from "lucide-react";
 import { type ReactElement, type ReactNode, type RefObject, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../api/http";
 import type { Checked } from "../domain/text";
 import { useBack } from "./back";
-import { Icon } from "./icons";
-import { ringed } from "./focus";
+import { Icon, X } from "./icons";
+import { ringed, useFocusBack } from "./focus";
 import { composing } from "./keys";
 import { useLeave } from "./leave";
 import { UserError, tr } from "../i18n";
@@ -225,20 +224,27 @@ function Snackbar(p: { text: string; action?: string; ms: number; onAction(): vo
   useLeave([el]);
   useGoing(el, ms, onClose);
   const acting = action && <button onClick={onAction}>{action}</button>;
+  const closing = (
+    <Tip label={tr("关闭")}>
+      <button className="snack-close" onClick={onClose}>
+        <Icon of={X} size={18} />
+      </button>
+    </Tip>
+  );
   return (
     <div ref={el} className={`snackbar enter${onView ? " two" : ""}`} role="status">
       <span>{text}</span>
-      {!onView && acting}
-      <Tip label={tr("关闭")}>
-        <button className="snack-close" onClick={onClose}>
-          <Icon of={X} size={18} />
-        </button>
-      </Tip>
-      {onView && (
+      {onView ? (
         <div className="snack-actions">
           <button onClick={onView}>{tr("查看")}</button>
           {acting}
+          {closing}
         </div>
+      ) : (
+        <>
+          {acting}
+          {closing}
+        </>
       )}
     </div>
   );
@@ -333,13 +339,14 @@ function useGoing(ref: RefObject<HTMLElement | null>, ms: number, close: () => v
 function DialogFrame({ title, close, children }: { title: string; close(): void; children: ReactNode }) {
   const root = useContext(RootContext);
   const scrim = useRef<HTMLDivElement>(null);
+  const { back } = useFocusBack();
   useLeave([scrim]);
   useBack("dialog", close);
   return (
     <Dialog.Root open onOpenChange={(o) => !o && close()}>
       <Dialog.Portal container={root}>
         <Dialog.Overlay ref={scrim} className="dialog-scrim enter">
-          <Dialog.Content className="dialog" role="alertdialog" aria-describedby={undefined}>
+          <Dialog.Content className="dialog" role="alertdialog" aria-describedby={undefined} onCloseAutoFocus={back}>
             <Dialog.Title asChild>
               <h3>{title}</h3>
             </Dialog.Title>
@@ -449,6 +456,8 @@ function FieldInput({ label, value = "", placeholder, select, hint, first, text,
 
 /** How many panels are shown. */
 let modals = 0;
+/** How many panels one is in. */
+const InModals = createContext(0);
 
 /** A panel for choosing or settings: a bottom sheet on phones, a centred card on desktops. Back goes
  * to `onBack` when given, such as the page the panel came from, otherwise closes it. `focus` is what
@@ -476,24 +485,30 @@ export function Modal({
   const scrim = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   // Shown in place of another, as one page of the settings for the next, the panel stays put and its
-  // content moves on, or back to the first page.
-  const [replacing] = useState(() => modals > 0);
+  // content moves on, or back to the first page. Not over those it is in, as a plugin's dialog opens one of its own.
+  const within = useContext(InModals);
+  const [replacing] = useState(() => modals > within);
+  const { own, back } = useFocusBack(replacing);
   useLayoutEffect(() => {
     modals++;
     return () => void modals--;
   }, []);
-  useLeave([scrim, panel], () => modals > 0);
+  useLeave([scrim, panel], () => modals > within);
   useBack("dialog", onBack ?? onClose);
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal container={root}>
         <Dialog.Overlay ref={scrim} className={`modal-scrim${replacing ? "" : " enter"}`} />
         <Dialog.Content
-          ref={panel}
+          ref={(el) => {
+            panel.current = el;
+            own(el);
+          }}
           className={`modal${wide ? " wide" : ""} ${replacing ? (onBack ? "forth" : "back") : "enter"}`}
           aria-describedby={undefined}
           // Without scrolling: the panel is still sliding in, and the app would scroll to where it is now.
           onOpenAutoFocus={focus && ((e) => (e.preventDefault(), focus.current!.focus({ preventScroll: true })))}
+          onCloseAutoFocus={back}
           // The snackbar over it tells of what was done in it, such as adding someone in the share panel,
           // and its undo leaves the panel open.
           onInteractOutside={(e) => (e.target as Element).closest(".snackbar") && e.preventDefault()}
@@ -516,7 +531,9 @@ export function Modal({
               </Dialog.Close>
             </Tip>
           </div>
-          <div className="modal-body">{children}</div>
+          <div className="modal-body">
+            <InModals.Provider value={within + 1}>{children}</InModals.Provider>
+          </div>
           {footer && <div className="actions modal-foot">{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>

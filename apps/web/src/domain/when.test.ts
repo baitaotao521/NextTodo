@@ -216,3 +216,38 @@ describe("a due written in a title", () => {
     expect(findDue("10:01", { today: now.today }, "monday")?.date).toBe("2026-12-09");
   });
 });
+
+describe("a span written in a title", () => {
+  const span = (text: string) => {
+    const w = findDue(text, now, "monday");
+    return w && { written: text.slice(w.from, w.to), date: w.date, starts: w.starts, time: w.time };
+  };
+
+  test.each([
+    ["14:00-15:00 开会", "14:00-15:00", "2026-12-08", "14:00", "15:00"],
+    ["评审 14:00–15:00", "14:00–15:00", "2026-12-08", "14:00", "15:00"],
+    ["14:00 ~ 15:00 面试", "14:00 ~ 15:00", "2026-12-08", "14:00", "15:00"],
+    ["下午3点到4点开会", "下午3点到4点", "2026-12-08", "15:00", "16:00"],
+    ["上午11点到下午1点 午餐", "上午11点到下午1点", "2026-12-08", "11:00", "13:00"],
+    ["今晚8点到10点看球", "今晚8点到10点", "2026-12-08", "20:00", "22:00"],
+    // Started already today, tomorrow's, as a time alone.
+    ["3点到4点半 打球", "3点到4点半", "2026-12-09", "03:00", "04:30"],
+    ["两点到三点 午休", "两点到三点", "2026-12-09", "02:00", "03:00"],
+    ["周五 14:00–15:30 例会", "周五 14:00–15:30", "2026-12-11", "14:00", "15:30"],
+    ["明天下午3点到5点培训", "明天下午3点到5点", "2026-12-09", "15:00", "17:00"],
+    ["Meeting 3pm-4pm", "3pm-4pm", "2026-12-08", "15:00", "16:00"],
+    ["Call 3pm to 4pm", "3pm to 4pm", "2026-12-08", "15:00", "16:00"],
+  ])("%s", (text, written, date, starts, time) => {
+    expect(span(text)).toEqual({ written, date, starts, time });
+  });
+
+  test("one ending no later than it starts, or the next day, is read as nothing, not even its start", () => {
+    expect(span("15:00-14:00 开会")).toBeNull();
+    expect(span("晚上10点到2点 夜车")).toBeNull();
+  });
+
+  test("a time followed by 到 and no other time is a time alone", () => {
+    expect(span("3点到公司")).toEqual({ written: "3点", date: "2026-12-09", starts: undefined, time: "03:00" });
+    expect(span("三点到四楼")).toBeNull();
+  });
+});

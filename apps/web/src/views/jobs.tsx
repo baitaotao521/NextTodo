@@ -2,7 +2,7 @@
 // at the top of their folder and of what is next; and what can be done with each. See
 // docs/ai.md#整理请求.
 
-import { CircleAlert, FilePlus, Lightbulb, LoaderCircle, RotateCw, Sparkles, Trash2, WandSparkles } from "lucide-react";
+import { CircleAlert, FilePlus, Lightbulb, LoaderCircle, RotateCw, Sparkles, WandSparkles } from "lucide-react";
 import { useState } from "react";
 import { v7 as uuidv7 } from "uuid";
 import { useAiVision } from "../ai";
@@ -14,7 +14,7 @@ import { blank, checkJobText } from "../domain/text";
 import { jobReminders } from "../remind-settings";
 import { useCommit, useConnection, useSession, useUndo, useView } from "../session";
 import { Modal, useFeedback } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Icon, Trash2 } from "../ui/icons";
 import { ContextMenu, type MenuItem } from "../ui/menu";
 import { useTidy } from "./FolderMenu";
 import { Suggestions } from "./suggestions";

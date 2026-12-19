@@ -1,7 +1,7 @@
 // What is set for a task in the quick add bar before it is added (docs/ui.md#其他): the chips above the
 // field saying it, and the new task page setting all of it, laid out as the details are.
 
-import { Bell, CirclePlay, Clock, FileText, FolderSymlink, GitMerge, type LucideIcon, Tag as TagIcon, Users, X } from "lucide-react";
+import { FileText, GitMerge, type LucideIcon } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useContext, useRef, useState } from "react";
 import { v7 as uuidv7 } from "uuid";
@@ -12,17 +12,17 @@ import type { TaskFields } from "../domain/apply";
 import type { Board } from "../domain/board";
 import { startLabel, upperFirst } from "../domain/dates";
 import { reminderLabels } from "../domain/reminders";
-import { appended, checkDescription } from "../domain/text";
+import { appended, checkDescription, oneLine } from "../domain/text";
 import { useView } from "../session";
 import type { Setting, Staged } from "../sync/drafts";
 import { useBack } from "../ui/back";
 import { Check } from "../ui/controls";
+import { DescriptionBox } from "../ui/description-box";
 import { RootContext, Tip, useFeedback } from "../ui/feedback";
 import { useNow } from "../ui/hooks";
-import { Icon } from "../ui/icons";
+import { Bell, Hourglass, Clock, Icon, Tag as TagIcon, Users, X } from "../ui/icons";
 import { useLeave } from "../ui/leave";
-import { ListButtons } from "../ui/md-lists";
-import { LinkPaths, StagedFiles } from "./attachments";
+import { AddFiles, StagedFiles } from "./attachments";
 import { Links } from "./Detail";
 import { dueText, FolderPath, PropChips, type Setter } from "./detail-head";
 import type { DatesTab } from "./due";
@@ -41,7 +41,7 @@ export function SetChips({ set, due, board, now, onOpen, onClear }: { set: Setti
   const chips: [Chip, LucideIcon, string][] = [];
   if (due || set.due_after) chips.push(["due", Clock, dueText(due ?? null, set.due_after, now)]);
   if (reminders.length) chips.push(["reminders", Bell, reminders.length > 1 ? tr("{{count}} 个提醒", { count: reminders.length }) : reminders[0]]);
-  if (set.start) chips.push(["start", CirclePlay, upperFirst(startLabel(set.start, set.start_time, now))]);
+  if (set.start) chips.push(["start", Hourglass, upperFirst(startLabel(set.start, set.start_time, now))]);
   if (set.tags?.length) chips.push(["tags", TagIcon, set.tags.length > 1 ? tr("{{count}} 个标签", { count: set.tags.length }) : `#${set.tags[0]}`]);
   if (set.description) chips.push(["description", FileText, tr("描述")]);
   if (set.before?.length) chips.push(["before", GitMerge, tr("前置 {{count}} 项", { count: set.before.length })]);
@@ -101,17 +101,16 @@ export function NewTaskPage(p: {
   set: Setting;
   onSet(s: Setting): void;
   due?: Due;
-  /** The reminders of every kind, as the row of them sets them. */
-  onReminders(fields: TaskFields): void;
+  /** The dates and reminders as the row of reminders and the chips' menus set them: “改为时段的开始” among them. */
+  onDates(fields: TaskFields): void;
   into: FolderId | null;
   /** Picks the folder to add to, where the bar picks one. */
   onFolder?: () => void;
   /** Opens the dialog of dates and reminders, the bar's, on `tab`. */
-  onDates(tab: DatesTab): void;
+  onDating(tab: DatesTab): void;
   staged: Staged[];
+  onStage(files: File[]): void;
   onUnstage(f: Staged): void;
-  /** The button to add files. */
-  clip: React.ReactNode;
   canAdd: boolean;
   onAdd(): void;
   onClose(): void;
@@ -125,7 +124,7 @@ export function NewTaskPage(p: {
   const description = useRef<HTMLTextAreaElement>(null);
   useLeave([scrim, page]);
   useBack("dialog", p.onClose);
-  const [panel, setPanel] = useState<Exclude<Setter, "due" | "start"> | "pred" | null>(null);
+  const [panel, setPanel] = useState<Exclude<Setter, DatesTab> | "pred" | null>(null);
   const { set, onSet, due } = p;
   const t = asTask(board, p.title, set, due, p.into);
   const shared = board.sharedRoot(p.into);
@@ -156,7 +155,7 @@ export function NewTaskPage(p: {
                   className="title-edit"
                   rows={1}
                   value={p.title}
-                  onChange={(e) => p.onTitle(e.target.value.replace(/[\r\n]/g, ""))}
+                  onChange={(e) => p.onTitle(oneLine(e.target.value))}
                   placeholder={tr("添加事项")}
                   aria-label={tr("新事项标题")}
                 />
@@ -165,40 +164,34 @@ export function NewTaskPage(p: {
                     <span className="pill ready">{tr("新事项")}</span>
                   </Dialog.Title>
                 </div>
-                <PropChips board={board} task={t} now={now} shared={!!shared} onOpen={(s) => (s === "due" || s === "start" ? p.onDates(s) : setPanel(s))} update={p.onReminders} />
+                <PropChips board={board} task={t} now={now} shared={!!shared} onOpen={(s) => (s === "due" || s === "from" || s === "start" ? p.onDating(s) : setPanel(s))} update={p.onDates} />
               </div>
             </div>
             <div className="group writing">
-              <textarea
-                ref={description}
-                className="md-edit"
-                value={set.description ?? ""}
-                placeholder={tr("添加描述，支持 Markdown")}
-                aria-label={tr("描述")}
-                onChange={(e) => {
-                  const c = checkDescription(e.target.value);
+              <DescriptionBox
+                area={description}
+                text={set.description ?? ""}
+                onText={(text) => {
+                  const c = checkDescription(text);
                   if (!c.ok) return snack(c.error);
-                  onSet({ ...set, description: e.target.value });
+                  onSet({ ...set, description: text });
                 }}
               />
-              <ListButtons area={description} />
             </div>
             <div className="d-sec">
               <h3>{tr("附件")}</h3>
-              {p.clip}
-              <LinkPaths
-                className="qa-btn icon"
-                label={tr("链接电脑上的文件")}
+            </div>
+            <div className="group attachments">
+              <StagedFiles files={p.staged} onRemove={p.onUnstage} />
+              <AddFiles
+                onAdd={p.onStage}
                 onLink={(links) => {
                   const c = appended(set.description ?? "", links);
                   if (!c.ok) return snack(c.error);
                   onSet({ ...set, description: c.value });
                 }}
-              >
-                <Icon of={FolderSymlink} size={16} />
-              </LinkPaths>
+              />
             </div>
-            <StagedFiles files={p.staged} onRemove={p.onUnstage} />
             <Links
               title={tr("前置")}
               note={tr("以下事项完成后，才能开始此项")}

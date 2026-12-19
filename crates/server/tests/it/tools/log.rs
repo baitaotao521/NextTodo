@@ -194,6 +194,11 @@ async fn one_batch_in_full_says_what_each_field_was_and_became() {
     let long = "把十一月出差的机票、火车票、酒店水单和餐饮发票全部整理好再交给财务";
     let added = batch(t.ok(&s, "add", json!({ "title": long })).await);
     assert_eq!(t.ok(&s, "log", json!({ "batch": added })).await["data"][0]["items"][0]["text"], format!("添加 #3 {long}"));
+    // Of a span, its start alone.
+    t.ok(&s, "add", json!({ "title": "评审", "due": "2026-11-12 14:00-15:00" })).await;
+    let earlier = batch(t.ok(&s, "edit", json!({ "task": 4, "due": "2026-11-12 13:00-15:00" })).await);
+    let log = t.ok(&s, "log", json!({ "batch": earlier })).await;
+    assert!(text(&log).ends_with("\n  修改 #4 评审\n    截止：2026-11-12 14:00–15:00 → 2026-11-12 13:00–15:00"), "{}", text(&log));
     // What was deleted, which undoing brings back.
     let deleted = batch(t.ok(&s, "delete", json!({ "tasks": [1] })).await);
     let log = t.ok(&s, "log", json!({ "batch": deleted })).await;
@@ -358,4 +363,61 @@ async fn a_start_set_or_undone_reads_as_an_edit() {
         batch = r["data"]["batch"].clone();
     }
     assert_eq!(t.ok(&s, "undo", json!({ "batch": batch })).await["data"]["changes"], start);
+}
+
+#[tokio::test]
+async fn an_undo_heads_with_what_it_takes_back() {
+    let t = TestApp::new();
+    let s = t.admin().await;
+    t.ok(&s, "apply", json!({ "plan": { "tasks": [{ "title": "甲" }, { "title": "乙" }, { "title": "丙" }] } })).await;
+    let done = t.ok(&s, "done", json!({ "tasks": [1, 2, 3] })).await["data"]["batch"].clone();
+    let head = async || t.ok(&s, "log", json!({ "limit": 1 })).await["data"][0]["head"].clone();
+    let undo = t.ok(&s, "undo", json!({ "batch": done })).await["data"]["batch"].clone();
+    let h = head().await;
+    assert_eq!(
+        (h["kind"].as_str(), h["title"].as_str(), h["detail"].as_str()),
+        (Some("undo"), Some("撤销：完成 3 项"), Some("甲、乙、丙"))
+    );
+    t.ok(&s, "undo", json!({ "batch": undo })).await;
+    assert_eq!(head().await["title"], "撤销：重新打开 3 项");
+}
+
+#[tokio::test]
+async fn a_done_date_changed_is_one_task_changed() {
+    let t = TestApp::new();
+    let s = t.admin().await;
+    t.ok(&s, "add", json!({ "title": "背单词", "due": "2025-10-10", "repeat": "1d" })).await;
+    t.ok(&s, "add", json!({ "title": "交报告" })).await;
+    for today in ["2025-10-10", "2025-10-11"] {
+        t.ok(&s, "done", json!({ "tasks": [1], "today": today })).await;
+    }
+    t.ok(&s, "done", json!({ "tasks": [2], "today": "2025-10-11" })).await;
+    for task in [1, 2] {
+        let r = t.ok(&s, "edit", json!({ "task": task, "today": "2025-10-11", "done_at": "2025-10-09" })).await;
+        assert!(text(&r).starts_with(&format!("修改 #{task} ")), "{}", text(&r));
+    }
+}
+
+#[tokio::test]
+async fn a_member_leaving_two_folders_at_once_leaves_two() {
+    let t = TestApp::new();
+    let s = t.admin().await;
+    let bob = t.user(&s, "bob").await;
+    for path in ["/甲", "/乙"] {
+        t.ok(&s, "mkdir", json!({ "path": path })).await;
+        t.ok(&s, "share", json!({ "folder": path, "users": ["bob"] })).await;
+    }
+    let shares = t.snapshot(&s).await["shares"].clone();
+    let leave: Vec<Value> = shares
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|sh| json!({ "op": "share.remove", "folder_id": sh["folder_id"], "user_id": sh["members"][0] }))
+        .collect();
+    let r = t.mutate(&bob, json!(leave)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // Both read as a deleted folder to bob now, and are two still.
+    let log = t.ok(&bob, "log", json!({ "limit": 1 })).await;
+    assert!(text(&log).contains("移除成员 2 人"), "{}", text(&log));
+    assert_eq!(log["data"][0]["head"]["title"], "移除成员 2 人");
 }

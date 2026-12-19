@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
@@ -41,8 +41,10 @@ static AT_EDGE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static SLID: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Widgets typed in or with a menu open, as their pages say.
 static IN_USE: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// Each widget's last way in or out: for its page, loaded since.
-static WAYS: Mutex<Vec<(String, Way)>> = Mutex::new(Vec::new());
+/// Widgets the pointer goes through, as their pages say: they never take it, in the edge or out.
+static THROUGH: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Each widget's last way in or out, and when it started: for its page, loaded since.
+static WAYS: Mutex<Vec<(String, Way, Instant)>> = Mutex::new(Vec::new());
 
 pub fn at_edge(label: &str) -> bool {
     AT_EDGE.lock().unwrap().iter().any(|l| l == label)
@@ -58,6 +60,15 @@ fn slide(label: &str, sliding: bool) {
 
 pub fn in_use(label: &str, in_use: bool) {
     mark(&IN_USE, label, in_use);
+}
+
+pub fn through(label: &str, through: bool) {
+    mark(&THROUGH, label, through);
+}
+
+#[cfg(target_os = "macos")]
+fn passes(label: &str) -> bool {
+    THROUGH.lock().unwrap().iter().any(|l| l == label)
 }
 
 fn mark(set: &Mutex<Vec<String>>, label: &str, on: bool) {
@@ -220,7 +231,7 @@ fn move_to(window: &WebviewWindow, at: Rect, work: Rect, inside: bool) {
         ns.setLevel(if inside { objc2_app_kit::NSStatusWindowLevel } else { objc2_app_kit::NSFloatingWindowLevel });
         // From the top left of the main screen as Tao counts, to Cocoa's bottom left.
         ns.setFrameTopLeftPoint(CGPoint::new(at.x, CGDisplayPixelsHigh(CGMainDisplayID()) as f64 - at.y));
-        ns.setIgnoresMouseEvents(inside);
+        ns.setIgnoresMouseEvents(inside || passes(made.label()));
         let shown = at.meet(work);
         clip(&ns, (shown != at).then_some((at, shown)));
     });
@@ -278,7 +289,7 @@ fn unclip(window: &WebviewWindow) {
     let made = window.clone();
     let shown = window.run_on_main_thread(move || {
         if let Some(ns) = super::ns_window(&made) {
-            ns.setIgnoresMouseEvents(false);
+            ns.setIgnoresMouseEvents(passes(made.label()));
             clip(&ns, None);
         }
     });
@@ -309,6 +320,12 @@ struct Place {
 }
 
 impl Place {
+    /// Where it is all in sight as big as `size`, still at its edge.
+    fn sized(&self, size: Rect) -> Rect {
+        let x = if self.edge == Edge::Right { self.open.right() - size.width } else { self.open.x };
+        Rect { x, width: size.width, height: size.height, ..self.open }
+    }
+
     /// How far the window goes, all of it in sight to the strip.
     fn travel(&self) -> f64 {
         (self.shut.x - self.open.x).abs() + (self.shut.y - self.open.y).abs()
@@ -390,8 +407,8 @@ enum State {
 /// A way in or out, as a widget's page is told it to draw the strip shortening along, in logical pixels:
 /// the edge; from and to how far on the way in; how far of that the window goes, then each end of the
 /// strip, as wide as `strip`; how long the window is along the edge, `side`, by which the page has its
-/// own pixels; how long it takes, from when it `started`, in milliseconds since 1970: the page's clock is
-/// the system's too, whatever time the message takes.
+/// own pixels; how long it takes, of which `elapsed` has gone as it is told, in milliseconds: the page
+/// counts from there on its own clock, which drifts from the system's by seconds a day.
 #[derive(Clone, Copy, Serialize)]
 pub struct Way {
     edge: Edge,
@@ -402,7 +419,7 @@ pub struct Way {
     strip: f64,
     side: f64,
     ms: f64,
-    started: f64,
+    elapsed: f64,
 }
 
 /// Starts a widget on its way in, or `out`, from `from` that far on the way in; at once where the system
@@ -431,12 +448,12 @@ fn tell(app: &AppHandle, label: &str, window: &WebviewWindow, place: Place, from
         strip: STRIP,
         side: px(if place.edge == Edge::Top { place.open.width } else { place.open.height }),
         ms: time.as_secs_f64() * 1000.0,
-        started: SystemTime::now().duration_since(UNIX_EPOCH).expect("past 1970").as_secs_f64() * 1000.0,
+        elapsed: 0.0,
     };
     {
         let mut ways = WAYS.lock().unwrap();
-        ways.retain(|(l, _)| l != label);
-        ways.push((label.to_owned(), way));
+        ways.retain(|(l, ..)| l != label);
+        ways.push((label.to_owned(), way, Instant::now()));
     }
     if let Err(e) = app.emit_to(label, "dock", way) {
         tracing::warn!("docked widget's page not told: {e}");
@@ -445,7 +462,11 @@ fn tell(app: &AppHandle, label: &str, window: &WebviewWindow, place: Place, from
 
 /// The last way in or out of a widget, for its page.
 pub fn way(label: &str) -> Option<Way> {
-    WAYS.lock().unwrap().iter().find(|(l, _)| l == label).map(|&(_, way)| way)
+    WAYS.lock()
+        .unwrap()
+        .iter()
+        .find(|(l, ..)| l == label)
+        .map(|&(_, way, start)| Way { elapsed: start.elapsed().as_secs_f64() * 1000.0, ..way })
 }
 
 /// Whether the system is set to reduce motion.
@@ -487,10 +508,10 @@ pub fn watch(app: AppHandle) {
 fn step(app: &AppHandle, docked: &mut HashMap<String, State>) -> bool {
     let widgets: Vec<(String, WebviewWindow)> = app.webview_windows().into_iter().filter(|(label, _)| is_widget(label)).collect();
     docked.retain(|label, _| widgets.iter().any(|(l, _)| l == label));
-    for set in [&AT_EDGE, &SLID, &IN_USE] {
+    for set in [&AT_EDGE, &SLID, &IN_USE, &THROUGH] {
         set.lock().unwrap().retain(|label| widgets.iter().any(|(l, _)| l == label));
     }
-    WAYS.lock().unwrap().retain(|(label, _)| widgets.iter().any(|(l, _)| l == label));
+    WAYS.lock().unwrap().retain(|(label, ..)| widgets.iter().any(|(l, _)| l == label));
     if widgets.is_empty() {
         return false;
     }
@@ -539,7 +560,9 @@ fn step(app: &AppHandle, docked: &mut HashMap<String, State>) -> bool {
                     tell(app, &label, &window, place, 0.0, 0.0, Duration::ZERO);
                     Some(State::Open { away: None })
                 }
-                Some(_) => match on.then(|| self::place(place.open, &screens)).flatten() {
+                // Where it goes as it is now: resized meanwhile, by the system as its screen's scale changed
+                // say, it would be out of sight all of it where it was shut.
+                Some(here) => match on.then(|| self::place(place.sized(here), &screens)).flatten() {
                     Some(now_at) if now_at == place => {
                         let over = on_it(place.bar).then(|| over.unwrap_or(now));
                         if in_use || over.is_some_and(|since| now - since >= ENTER) {
@@ -550,7 +573,7 @@ fn step(app: &AppHandle, docked: &mut HashMap<String, State>) -> bool {
                             Some(State::Shut { place, over })
                         }
                     }
-                    // The screen changed and the edge is still free: in it as it is now.
+                    // The screen or the widget's size changed, and the edge is still free: in it as it is now.
                     Some(now_at) if now_at.edge == place.edge => {
                         super::keep(app, &label, frame(now_at.open, window.scale_factor().unwrap_or(1.0)));
                         move_to(&window, now_at.shut, now_at.work, true);
@@ -636,6 +659,19 @@ mod tests {
         assert_eq!(left.strip, rect(0.0, 600.0, 5.0, 440.0));
         let top = place(rect(500.0, 0.0, 340.0, 440.0), &[screen(0.0, 1920.0)]).unwrap();
         assert_eq!((top.edge, top.shut.y), (Edge::Top, -435.0));
+    }
+
+    #[test]
+    fn made_smaller_in_an_edge_stays_in_it() {
+        let screens = [screen(0.0, 1920.0)];
+        for at in [rect(0.0, 300.0, 510.0, 660.0), rect(1410.0, 300.0, 510.0, 660.0), rect(700.0, 0.0, 510.0, 660.0)] {
+            let before = place(at, &screens).unwrap();
+            let after = place(before.sized(rect(0.0, 0.0, 340.0, 440.0)), &screens).unwrap();
+            assert_eq!(after.edge, before.edge);
+            // Shut, as much of it in sight as before.
+            let seen = after.shut.meet(after.work);
+            assert_eq!(seen.width.min(seen.height), STRIP);
+        }
     }
 
     #[test]

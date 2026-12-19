@@ -1,7 +1,7 @@
 import Foundation
 
-/// Capacitor Preferences, where the page keeps the server's address and the session's token: each key
-/// is `CapacitorStorage.<key>` in the app's `UserDefaults`.
+/// Capacitor Preferences, where the page keeps the session: each key is `CapacitorStorage.<key>` in the app's
+/// `UserDefaults`.
 enum Prefs {
     static func string(_ key: String) -> String? { UserDefaults.standard.string(forKey: "CapacitorStorage." + key) }
     static func set(_ key: String, _ value: String) { UserDefaults.standard.set(value, forKey: "CapacitorStorage." + key) }
@@ -15,10 +15,40 @@ struct HttpError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// Where the app connects, and the session's token; none when signed out.
+struct Session {
+    let url: String
+    let token: String?
+}
+
 /// The server, reached with the address and session token the page keeps in Capacitor Preferences.
 enum Server {
+    /// The session, in the one entry the page writes whole: never one session's token with another's server
+    /// (docs/ios.md#连接服务器).
+    static var session: Session? {
+        guard let text = Prefs.string("session") else { return nil }
+        let one = try! JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
+        return Session(url: one["server"] as! String, token: one["token"] as? String)
+    }
+
     /// The session's token; nil when signed out.
-    static var token: String? { Prefs.string("token") }
+    static var token: String? { session?.token }
+
+    /// Moves the session from where versions before kept it, an entry each, into its one entry, before anything of
+    /// the app reads it: the address and the token, not the computer, which may be the session's before; the page
+    /// learns it again. Not over one moved before, should the app have ended before the entries were removed.
+    static func migrate() {
+        if let url = Prefs.string("server"), Prefs.string("session") == nil { keep(Session(url: url, token: Prefs.string("token"))) }
+        for key in ["token", "computer", "server"] { Prefs.remove(key) }
+    }
+
+    /// Keeps `session` in place of any before.
+    static func keep(_ session: Session?) {
+        guard let session else { return Prefs.remove("session") }
+        var one: [String: Any] = ["server": session.url]
+        one["token"] = session.token
+        Prefs.set("session", String(decoding: try! JSONSerialization.data(withJSONObject: one), as: UTF8.self))
+    }
 
     /// Submits the change `id`, made of `ops`, to the server at `url`; one submitted before gives what it
     /// did then. Returns the change's sequence number. Throws `HttpError` when the server turns it down,

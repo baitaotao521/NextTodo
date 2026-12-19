@@ -1,9 +1,9 @@
 import { formInfo } from '@kit.FormKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { Colors } from './Colors';
-import { day, deadline, isoDay, label, overdue, shortLabel, startOf, upperFirst } from './Due';
-import { countdown, folderName, low, narrow, scaleOf, signedIn, titleOf, toneOf } from './Frame';
-import { AppKept, Card, Entry, hidden, Listed, listOf, occurrence } from './Kept';
+import { day, deadline, isoDay, label, overdue, shortLabel, startOf, timeLabel, upperFirst } from './Due';
+import { badgeViews, countdown, folderName, low, narrow, scaleOf, signedIn, titleOf, toneOf } from './Frame';
+import { AppKept, Card, Entry, hidden, Listed, listOf, occurrence, timeDue } from './Kept';
 import { same } from './NextList';
 import { languageOf } from './Say';
 import { CardView, DayGroup, DueRow, DueTone } from './View';
@@ -45,8 +45,9 @@ export const sameTime = (a: Entry, b: Entry): boolean =>
 
 /** What `list` has as of `today`, but for those done from a card (later times of repeating ones stay) unless
  * `ticked` off and being completed: what is overdue, with what was due on the days before and is open still,
- * but for the later times of repeating ones; and what is due each day from today. What the list has as
- * overdue but is not, the clock having been turned back, goes first on its day. */
+ * but for the later times of repeating ones; and what each day lists, the days before what is open still on them
+ * but for the later times, a span due later too. What the list has as overdue but is not, the clock having been
+ * turned back, goes first on its day. */
 export function dated(kept: AppKept, list: Listed | undefined, today: string, ticked: Entry[] = []): Dated[] {
   const shows = (e: Entry): boolean => e.later === true || !hidden(kept.done, e.id, occurrence(e.due, e.completions), list?.seq) ||
     ticked.some((t) => sameTime(t, e));
@@ -58,11 +59,11 @@ export function dated(kept: AppKept, list: Listed | undefined, today: string, ti
   };
   listed.filter((e) => e.due.date >= today).forEach((e) => add(e.due.date, e));
   for (const d of list?.agenda?.days ?? []) {
-    const entries = d.tasks.filter(shows);
+    const entries = d.tasks.filter((e) => shows(e) && (d.date >= today || e.later !== true));
+    entries.forEach((e) => add(d.date, e));
     if (d.date < today) {
-      overdue.push(...entries.filter((e) => e.later !== true));
-    } else {
-      entries.forEach((e) => add(d.date, e));
+      // Once due, once, a span over several of the days too.
+      overdue.push(...entries.filter((e) => e.due.date < today && !overdue.some((o) => o.id === e.id)));
     }
   }
   const dates = Array.from(days.keys()).sort();
@@ -75,7 +76,8 @@ export function dated(kept: AppKept, list: Listed | undefined, today: string, ti
 function listed(id: string, kept: AppKept, now: Date): Dated[] {
   const end = isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + DAYS));
   // The clock turned back, what is kept may go on past the days from today.
-  return dated(kept, listOf(id, kept), isoDay(now)).filter((d) => d.date === undefined || d.date < end);
+  const today = isoDay(now);
+  return dated(kept, listOf(id, kept), today).filter((d) => d.date === undefined || d.date >= today && d.date < end);
 }
 
 /** `已逾期` over what is overdue, `今天`, `明天`, then `周日 11月22日`, `Sun, Nov 22`. */
@@ -124,8 +126,10 @@ export function agendaView(id: string, card: Card, kept: AppKept, say: resourceM
     title: e.title,
     later: e.later === true ? say.getStringSync($r('app.string.a_later_time').id) : undefined,
     // Narrow, the day short.
-    time: !late ? e.due.time : upperFirst(narrow(card) ? shortLabel(e.due, now, countdown(kept, e.tags), say, language) : label(e.due, now, countdown(kept, e.tags), say, language)),
+    time: !late ? timeLabel(timeDue(e), now, say, language, narrow(card)) :
+      upperFirst(narrow(card) ? shortLabel(e.due, now, countdown(kept, e.tags), say, language, e.due.from) : label(e.due, now, countdown(kept, e.tags), say, language, e.due.from)),
     folder: oneLine || e.folder === '/' ? undefined : folderName(e.folder),
+    badges: badgeViews(e.badges, look, kept.colors),
     light: tones(e, false),
     dark: tones(e, true),
   });

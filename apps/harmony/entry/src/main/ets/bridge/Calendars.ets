@@ -24,9 +24,17 @@ export async function ask(): Promise<boolean> {
   return allowed();
 }
 
-/** The app's calendar `account`, the name Calendar Kit finds it by, if made. */
-export async function ownCalendar(account: string): Promise<calendarManager.Calendar | undefined> {
-  return (await calendarManager.getCalendarManager(Shell.context).getAllCalendars()).find((c) => c.getAccount().name === account);
+/** The app's calendars `account`, the name Calendar Kit finds them by: one once made, but for copies, such as
+ * one made by a process started in the background, which reads no calendars. */
+export async function ownCalendars(account: string): Promise<calendarManager.Calendar[]> {
+  return (await calendarManager.getCalendarManager(Shell.context).getAllCalendars()).filter((c) => c.getAccount().name === account);
+}
+
+/** Deletes `calendars`, their events with them. */
+export async function deleteCalendars(calendars: calendarManager.Calendar[]): Promise<void> {
+  for (const c of calendars) {
+    await calendarManager.getCalendarManager(Shell.context).deleteCalendar(c);
+  }
 }
 
 /** Makes the app's calendar `account`, shown as `name` in `color`; it reminds of its events if `reminding`. */
@@ -37,12 +45,21 @@ export async function makeCalendar(account: string, name: string, color: string,
   return calendar;
 }
 
-/** Deletes the app's calendar `account`, its events with it, if made. */
+/** Deletes the app's calendar `account`, and any copies of it, their events with them. */
 export async function deleteCalendar(account: string): Promise<void> {
-  const calendar = await ownCalendar(account);
-  if (calendar !== undefined) {
-    await calendarManager.getCalendarManager(Shell.context).deleteCalendar(calendar);
+  await deleteCalendars(await ownCalendars(account));
+}
+
+/** The identifiers of the events in `calendar`. */
+export async function identifiers(calendar: calendarManager.Calendar): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (const e of await calendar.getEvents(ALL, ['identifier'])) {
+    // One the user added by hand has none.
+    if (e.identifier !== undefined) {
+      ids.add(e.identifier);
+    }
   }
+  return ids;
 }
 
 /** Deletes the events of `calendar` that `gone` picks by their identifiers. */
@@ -57,7 +74,7 @@ export async function deleteEvents(calendar: calendarManager.Calendar, gone: (e:
 /** Has `calendar` hold `wanted`, each event known by its identifier: those no longer wanted go, those
  * changed are written again, and new ones are written if `adding` them. */
 export async function writeEvents(calendar: calendarManager.Calendar, wanted: calendarManager.Event[], adding: (e: calendarManager.Event) => boolean): Promise<void> {
-  const written = await calendar.getEvents(ALL, ['id', 'identifier', 'title', 'description', 'startTime', 'endTime', 'isAllDay']);
+  const written = await calendar.getEvents(ALL, ['id', 'identifier', 'title', 'description', 'startTime', 'endTime', 'isAllDay', 'reminderTime']);
   const ids = new Set(wanted.map((w) => w.identifier));
   // Calendar Kit turns down an empty list.
   const gone = written.filter((e) => !ids.has(e.identifier)).map((e) => e.id as number);
@@ -83,5 +100,9 @@ export async function writeEvents(calendar: calendarManager.Calendar, wanted: ca
 
 function changed(e: calendarManager.Event, w: calendarManager.Event): boolean {
   return (e.title ?? '') !== (w.title ?? '') || (e.description ?? '') !== (w.description ?? '') || e.startTime !== w.startTime ||
-    e.endTime !== w.endTime || (e.isAllDay ?? false) !== (w.isAllDay ?? false);
+    e.endTime !== w.endTime || (e.isAllDay ?? false) !== (w.isAllDay ?? false) || times(e) !== times(w);
+}
+
+function times(e: calendarManager.Event): string {
+  return (e.reminderTime ?? []).slice().sort((a, b) => a - b).join();
 }

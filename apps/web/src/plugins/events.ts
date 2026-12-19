@@ -1,5 +1,5 @@
 // What the user does to tasks in this device's interface, in any of its pages, which the plugins running
-// hear of (docs/design/plugins.md#运行): not what comes from other devices, agents or plugins, so that
+// hear of (docs/design/plugins/runtime.md): not what comes from other devices, agents or plugins, so that
 // devices don't each do the same and plugins don't answer each other without end.
 
 import type { Effect } from "../api/types/Effect";

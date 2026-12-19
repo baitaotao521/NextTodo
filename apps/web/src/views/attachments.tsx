@@ -2,30 +2,11 @@
 // rows, which open, save, are renamed and deleted there; the picture viewer; and the files staged in an
 // add box to go with what is added there.
 
-import {
-  Camera,
-  CircleAlert,
-  CloudOff,
-  Copy,
-  Download,
-  ExternalLink,
-  FileText,
-  File as FileIcon,
-  Folder as FolderIcon,
-  FolderOpen,
-  Image as ImageIcon,
-  Images,
-  LoaderCircle,
-  type LucideIcon,
-  Pencil,
-  Plus,
-  Quote,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Camera, CircleAlert, CloudOff, Copy, Download, ExternalLink, FileText, File as FileIcon, FolderOpen, Image as ImageIcon, Images, LoaderCircle, type LucideIcon, Pencil, Quote } from "lucide-react";
 import { App } from "../capacitor";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { NextTodo, writeAttachment } from "../mobile";
+import { writeAttachment } from "../mobile";
+import { NextTodo } from "../native";
 import { accountKey } from "../accounts";
 import { ApiError, app, phoneApp } from "../api/http";
 import type { Attachment } from "../api/types/Attachment";
@@ -41,7 +22,7 @@ import { dropFiles } from "../sync/files";
 import { download } from "../ui/files";
 import { Tip, forUser, useFeedback } from "../ui/feedback";
 import { useMedia } from "../ui/hooks";
-import { Icon } from "../ui/icons";
+import { Folder as FolderIcon, Icon, Plus, Trash2, X } from "../ui/icons";
 import { ContextMenu, MenuButton, type MenuItem } from "../ui/menu";
 import { tr } from "../i18n";
 import { PictureViewer } from "./picture-viewer";
@@ -94,11 +75,13 @@ function useFileUrl(file: string, type: string) {
   return { url: now.url, failed: !!now.failed, unreadable: () => setShown({ file, failed: "unreadable" }) };
 }
 
-/** Saves `file`, what `as` says it is: in the apps where the user picks, in a browser as a download.
- * What to say of where it went; nothing when the user cancelled, or when the browser has it. */
-export async function saveFile(as: Pick<Attachment, "id" | "name" | "type">, file: Blob): Promise<string | undefined> {
+/** Saves `file`, what `as` says it is: in the apps where the user picks, in a browser as a download; not once
+ * `signal` is aborted while the file is written. What to say of where it went; nothing when the user cancelled, or
+ * when the browser has it. */
+export async function saveFile(as: Pick<Attachment, "id" | "name" | "type">, file: Blob, signal?: AbortSignal): Promise<string | undefined> {
   if (phoneApp) {
     await writeAttachment(as, file);
+    if (signal?.aborted) throw signal.reason;
     const { saved } = await NextTodo.saveAttachment({ id: as.id, name: as.name, type: as.type });
     return saved && tr("已保存“{{saved}}”", { saved });
   }
@@ -281,7 +264,7 @@ export const choosingFiles = () => choosing;
  * and WebViews before Chromium 113 tell nothing of it cancelled: the files' and photos' choosers are done
  * with once the window is back in front too. Not the camera: asking for it first brings the window back
  * before it opens; it covers the whole screen. */
-function choose(input: HTMLInputElement) {
+function choose(input: HTMLInputElement, open = () => input.click()) {
   choosing = true;
   const resumed = input.capture ? null : App.addListener("resume", () => done());
   const done = () => {
@@ -295,7 +278,25 @@ function choose(input: HTMLInputElement) {
   document.addEventListener("visibilitychange", shown);
   input.addEventListener("change", done);
   input.addEventListener("cancel", done);
-  input.click();
+  try {
+    open();
+  } catch (e) {
+    done();
+    throw e;
+  }
+}
+
+/** For a plugin (docs/design/plugins/runtime.md#这台设备): asks for files as an `<input type=file>` with `accept` and `multiple`
+ * does; none once the user cancelled, which WebViews before Chromium 113 don't tell, never answering. */
+export function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
+  const input = Object.assign(document.createElement("input"), { type: "file", accept, multiple, hidden: true });
+  document.body.append(input);
+  return new Promise<File[]>((resolve) => {
+    input.addEventListener("change", () => resolve([...(input.files ?? [])]));
+    input.addEventListener("cancel", () => resolve([]));
+    // Not `click`, which WebKit ignores once the tap's own handler is over: this throws without the tap.
+    choose(input, () => input.showPicker());
+  }).finally(() => input.remove());
 }
 
 /** Choosing files to add, with the button `children` makes: on a touch screen from the camera, the
@@ -370,7 +371,7 @@ export function useLinkDropped() {
 /** In the desktop app, linking files or folders on this computer from a description, with the button
  * `children` makes: `onLink` gets the links, a line each (docs/ui/attachments.md). Nothing elsewhere,
  * where they would not open. */
-export function LinkPaths({ className, label, onLink, children }: { className: string; label?: string; onLink(links: string): void; children: ReactNode }) {
+function LinkPaths({ className, onLink, children }: { className: string; onLink(links: string): void; children: ReactNode }) {
   const { snack } = useFeedback();
   if (app !== "desktop") return null;
   const pick = (folders: boolean) => () =>
@@ -381,7 +382,6 @@ export function LinkPaths({ className, label, onLink, children }: { className: s
   return (
     <MenuButton
       className={className}
-      label={label}
       align="start"
       items={[
         { icon: FileIcon, label: tr("文件"), onSelect: pick(false) },
@@ -390,6 +390,27 @@ export function LinkPaths({ className, label, onLink, children }: { className: s
     >
       {children}
     </MenuButton>
+  );
+}
+
+/** The rows at the end of a task's attachments, in its details and on the new task page: adding files,
+ * and in the desktop app linking to paths on this computer from the description. */
+export function AddFiles({ onAdd, onLink }: { onAdd(files: File[]): void; onLink(links: string): void }) {
+  return (
+    <>
+      <ChooseFiles className="row add-row" onAdd={onAdd}>
+        <div className="row-inner">
+          <Icon of={Plus} />
+          {tr("添加附件")}
+        </div>
+      </ChooseFiles>
+      <LinkPaths className="row add-row" onLink={onLink}>
+        <div className="row-inner">
+          <Icon of={Plus} />
+          {tr("链接电脑上的文件")}
+        </div>
+      </LinkPaths>
+    </>
   );
 }
 
@@ -518,22 +539,7 @@ export function useAttachments(task: TaskId, refer: (a: Attachment) => void, onL
               .map((a) => (
                 <FileRow key={a.id} a={a} waiting={waiting.has(a.file)} menu={actions.menu(a)} onOpen={() => open(a)} />
               ))}
-            {editing && (
-              <ChooseFiles className="row add-row" onAdd={onAdd}>
-                <div className="row-inner">
-                  <Icon of={Plus} />
-                  {tr("添加附件")}
-                </div>
-              </ChooseFiles>
-            )}
-            {editing && (
-              <LinkPaths className="row add-row" onLink={onLink}>
-                <div className="row-inner">
-                  <Icon of={Plus} />
-                  {tr("链接电脑上的文件")}
-                </div>
-              </LinkPaths>
-            )}
+            {editing && <AddFiles onAdd={onAdd} onLink={onLink} />}
           </div>
         </>
       )}

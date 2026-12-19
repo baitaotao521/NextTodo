@@ -1,12 +1,12 @@
-import { Check as CheckIcon, ChevronDown, ChevronRight, ChevronsUpDown, Copy, Eye, EyeOff, type LucideIcon, Minus, Pause, Plus, X } from "lucide-react";
+import { Check as CheckIcon, ChevronDown, ChevronRight, ChevronsUpDown, Copy, Eye, EyeOff, type LucideIcon, Minus, Pause } from "lucide-react";
 import { Select as Choice, DropdownMenu, RadioGroup, Switch as Toggle } from "radix-ui";
-import { type ComponentProps, type ReactNode, useContext, useState } from "react";
+import { type ComponentProps, type ReactNode, useContext, useId, useState } from "react";
 import type { Status } from "../domain/board";
 import type { Hex } from "../domain/color";
 import { useBack } from "./back";
 import { useCopy } from "./clipboard";
 import { RootContext, SafeAreaContext, Tip } from "./feedback";
-import { Icon } from "./icons";
+import { Dropped, Icon, Increment } from "./icons";
 import { lens } from "./lens";
 import { useTapOpens } from "./menu";
 import { tint } from "./tint";
@@ -42,7 +42,7 @@ export function Check({
         onToggle?.();
       }}
     >
-      {status === "paused" ? <Icon of={Pause} size={large ? 14 : 12} width={2.6} /> : <Icon of={status === "dropped" ? X : CheckIcon} size={large ? 18 : 15} width={2.6} />}
+      {status === "paused" ? <Icon of={Pause} size={large ? 14 : 12} width={2.6} /> : <Icon of={status === "dropped" ? Dropped : CheckIcon} size={large ? 18 : 15} width={2.6} />}
     </button>
   );
 }
@@ -85,10 +85,11 @@ export function Box({ checked }: { checked: boolean | "mixed" }) {
 }
 
 /** The whole row toggles it, as in the system's settings. */
-export function Switch({ label, sub, on, disabled, onChange }: { label: string; sub?: string; on: boolean; disabled?: boolean; onChange(on: boolean): void }) {
+export function Switch({ label, sub, icon, on, disabled, onChange }: { label: string; sub?: string; icon?: ReactNode; on: boolean; disabled?: boolean; onChange(on: boolean): void }) {
   return (
     <label className={`row${disabled ? " off" : ""}`}>
       <div className="row-inner">
+        {icon}
         <span className="folder-main">
           <span>{label}</span>
           {sub && <span className="folder-sub full">{sub}</span>}
@@ -138,8 +139,9 @@ export function Seg<T extends string>({
   );
 }
 
-/** One of `items`, too many for a `Seg`, from a menu like the "…" button's, the current one ticked; a
- * line between those `null` parts. A `row` of settings, `label` on the left and the value on the right;
+/** One of `items`, too many for a `Seg`, from a menu like the "…" button's, the current one ticked, each with what
+ * a third part says of it on its right, such as a count; a line between those `null` parts. A `row` of settings,
+ * `label` on the left and the value on the right;
  * `text`, the value and ▾ among the buttons of a title row; or a box like a text field's, labelled above
  * by the field. */
 export function Select<T extends string>({
@@ -152,7 +154,7 @@ export function Select<T extends string>({
 }: {
   label: string;
   look?: "row" | "text";
-  items: ([T, string] | null)[];
+  items: ([T, string, string?] | null)[];
   value: T;
   onChange(v: T): void;
   disabled?: boolean;
@@ -189,17 +191,24 @@ export function Select<T extends string>({
 }
 
 /** The menu a `Select` opens under what opened it: `items`, the chosen one ticked. */
-export function SelectMenu({ items, align, onCloseAutoFocus }: { items: ([string, string] | null)[]; align: "start" | "end"; onCloseAutoFocus?(e: Event): void }) {
+export function SelectMenu({ items, align, onCloseAutoFocus }: { items: ([string, string, string?] | null)[]; align: "start" | "end"; onCloseAutoFocus?(e: Event): void }) {
   const root = useContext(RootContext);
   const safe = useContext(SafeAreaContext);
+  const hint = useId();
   return (
     <Choice.Portal container={root}>
       <Choice.Content className="menu choose" position="popper" align={align} sideOffset={4} collisionBoundary={safe} onCloseAutoFocus={onCloseAutoFocus}>
         <Choice.Viewport>
           {items.map((i, n) =>
             i ? (
-              <Choice.Item key={i[0]} value={i[0]} className="menu-item">
+              // What is on its right read out after its name.
+              <Choice.Item key={i[0]} value={i[0]} className="menu-item" aria-describedby={i[2] === undefined ? undefined : `${hint}-${n}`}>
                 <Choice.ItemText>{i[1]}</Choice.ItemText>
+                {i[2] !== undefined && (
+                  <span id={`${hint}-${n}`} className="menu-hint">
+                    {i[2]}
+                  </span>
+                )}
                 <Choice.ItemIndicator className="tick">
                   <Icon of={CheckIcon} size={18} />
                 </Choice.ItemIndicator>
@@ -342,7 +351,7 @@ export function Stepper({ label, value, min, max, step = 1, onChange }: { label:
       />
       <Tip label={tr("增加")}>
         <button disabled={value + step > max} onClick={() => onChange(value + step)}>
-          <Icon of={Plus} size={16} />
+          <Icon of={Increment} size={16} />
         </button>
       </Tip>
     </span>
@@ -393,8 +402,8 @@ export function Info({ label, value }: { label: string; value: string }) {
   return (
     <div className="row">
       <div className="row-inner">
-        <span>{label}</span>
-        <span className="row-value">{value}</span>
+        <span className="row-name">{label}</span>
+        <span className="row-value long">{value}</span>
       </div>
     </div>
   );
@@ -410,9 +419,9 @@ export function Action({ label, sub, value, onClick }: { label: string; sub?: st
             <span className="folder-sub full">{sub}</span>
           </span>
         ) : (
-          <span>{label}</span>
+          <span className="row-name">{label}</span>
         )}
-        <span className="row-value">{value}</span>
+        <span className="row-value long">{value}</span>
         <span className="chev">
           <Icon of={ChevronRight} size={18} />
         </span>

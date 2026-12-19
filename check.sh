@@ -2,13 +2,36 @@
 # Runs every check, as before each commit (AGENTS.md#开发效率): the Rust workspace, the TypeScript
 # types made from it, the web app, the package plugins are made with, the desktop app's shell, a Cargo
 # workspace of its own, the Android app's native part, the links into the docs and between the site's
-# pages, and that the changelogs in both languages have the same versions. They don't depend on one
-# another and run at once; the output of those that fail is shown.
+# pages, and the release script against stand-ins. They don't depend on one another and run at once; the output of those that fail is shown.
+# Then what the Rust and web tests worked out of the same random cases is compared, and the sync's random tests run
+# against the server the Rust check built (docs/random-tests.md).
 set -euo pipefail
 
 cd "$(dirname "$0")"
+# `./check.sh release`, before asking to release: on a clean tree, with the packages deploy/build.sh installs,
+# and the commit they pass on goes to target/checked, which deploy/build.sh doesn't check again. Not on every
+# run: installing rewrites node_modules under what other sessions are running.
+commit=
+case "$*" in
+  "") ;;
+  release)
+    # Untracked files count whatever git is set to show; git failing stops this.
+    changes=$(git status --porcelain --untracked-files=normal)
+    if [[ -n $changes ]]; then
+      echo "工作区有未提交的改动，先提交再检查" >&2
+      exit 1
+    fi
+    commit=$(git rev-parse HEAD)
+    pnpm install --frozen-lockfile
+    ;;
+  *)
+    echo "用法：./check.sh [release]" >&2
+    exit 2
+    ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/random"
 
 rust() {
   cargo fmt --check
@@ -28,16 +51,25 @@ rust() {
   cargo clippy --locked --target wasm32-unknown-unknown -p nexttodo-plugin-check -- -D warnings
   # The types go to a directory of their own, to be compared with the repository's: stale ones and
   # ones left behind by a type removed both show.
-  TS_RS_EXPORT_DIR=$tmp/types cargo test --locked --all-features
+  # So do the random cases, which the web app's tests read too.
+  # The server, for the sync's random tests below, taken as soon as it is built: target/ is shared with other
+  # sessions, which may build another into it while the tests run, cargo locking it only while building.
+  TS_RS_EXPORT_DIR=$tmp/types RANDOM_INPUT_DIR=$tmp/random-input RANDOM_OUTPUT_DIR=$tmp/random cargo test --locked --all-features --no-run
+  cp target/debug/nexttodo-server "$tmp/nexttodo-server"
+  TS_RS_EXPORT_DIR=$tmp/types RANDOM_INPUT_DIR=$tmp/random-input RANDOM_OUTPUT_DIR=$tmp/random cargo test --locked --all-features
   if ! diff -r "$tmp/types" apps/web/src/api/types; then
     echo "apps/web/src/api/types 和 Rust 的类型不一致，删掉它后在 apps/web 运行 pnpm gen，再提交" >&2
+    return 1
+  fi
+  if ! diff -rq "$tmp/random-input" fixtures/random; then
+    echo "fixtures/random 和生成随机用例的代码不一致，运行一次 cargo test 重新生成，再提交" >&2
     return 1
   fi
 }
 
 web() {
   cd apps/web
-  pnpm check
+  RANDOM_OUTPUT_DIR=$tmp/random pnpm check
 }
 
 plugin() {
@@ -53,6 +85,39 @@ desktop() {
     echo "apps/desktop/src-tauri/windows/installer.nsi 不是 Tauri CLI $cli 的模板，按 docs/desktop.md#windows-上的安装 重新取一份" >&2
     return 1
   fi
+  # The server inside the app is built from this workspace's own Cargo.lock: a crate updated in one lockfile
+  # alone ships a fix to some platforms and not the others. Where cargo could pick the same version for
+  # the server's dependencies, both must have picked it.
+  python3 -I - Cargo.lock apps/desktop/src-tauri/Cargo.lock <<'EOF'
+import re, sys
+
+def server(path):
+    pkgs, versions = {}, {}
+    for block in open(path).read().split("[[package]]")[1:]:
+        name, version = (re.search(rf'^{k} = "(.+)"', block, re.M)[1] for k in ("name", "version"))
+        deps = re.search(r"^dependencies = \[(.*?)\]", block, re.M | re.S)
+        pkgs[name, version] = re.findall(r'"([^"]+)"', deps[1]) if deps else []
+        versions.setdefault(name, []).append(version)
+    seen, todo = set(), [("nexttodo-server", versions["nexttodo-server"][0])]
+    while todo:
+        p = todo.pop()
+        if p not in seen:
+            seen.add(p)
+            for n, *v in (d.split(" ") for d in pkgs[p]):
+                todo.append((n, v[0] if v else versions[n][0]))
+    return seen
+
+def compatible(a, b):
+    # As cargo's ranges go: 1.2.3 and 1.4.0 are, 0.2.3 and 0.4.0 aren't.
+    a, b = a.split("."), b.split(".")
+    i = next((i for i, x in enumerate(a) if x != "0"), len(a) - 1)
+    return a[: i + 1] == b[: i + 1]
+
+root, desktop = server(sys.argv[1]), server(sys.argv[2])
+apart = sorted(f"{n}：{a} 和 {b}" for n, a in root for m, b in desktop if n == m and a != b and compatible(a, b))
+if apart:
+    sys.exit("Cargo.lock 和 apps/desktop/src-tauri/Cargo.lock 给服务端用的版本不同，在旧的一边运行 cargo update -p <名字> --precise <新版本>：\n" + "\n".join(apart))
+EOF
   # The shell builds only with the web app, built below, and the command line it carries in place.
   [[ -e apps/desktop/src-tauri/binaries/nexttodo-$(rustc --print host-tuple) ]] || apps/desktop/cli.sh
   cd apps/desktop/src-tauri
@@ -75,11 +140,6 @@ links() {
   # so its links are put right with the next change it has anyway, which .githooks/pre-commit checks.
   node docs/links.mjs -- . ':!apps/android' ':!apps/web/capacitor.config.ts'
   node apps/site/links.mjs
-}
-
-changelogs() {
-  # The same versions on the same days in both (docs/design/languages.md#官网readme-和更新日志).
-  diff <(grep '^## ' CHANGELOG.md) <(grep '^## ' CHANGELOG.en.md)
 }
 
 # For the desktop app's shell and the Android app, which carry it: once, before they run at once.
@@ -122,7 +182,12 @@ EOF
 
 # Each check in a process group of its own: interrupted, all stop with what they started.
 set -m
-checks=(rust web plugin desktop android links changelogs)
+# What the release must keep however its steps end, which only a release would show otherwise.
+release() {
+  deploy/release.test.sh
+}
+
+checks=(rust web plugin desktop android links release)
 pids=()
 stop() {
   kill -TERM -- "${pids[@]/#/-}" 2>/dev/null || true
@@ -142,4 +207,22 @@ for i in "${!checks[@]}"; do
     failed=1
   fi
 done
+if (( !failed )) && ! ./random.sh compare "$tmp/random" >&2; then
+  echo "用例在 fixtures/random" >&2
+  failed=1
+fi
+if (( !failed )) && ! (cd apps/web && SYNC_SERVER=$tmp/nexttodo-server pnpm exec vitest run src/sync/random.test.ts) > "$tmp/sync.log" 2>&1; then
+  echo "==== 同步的随机测试没通过 ====" >&2
+  cat "$tmp/sync.log" >&2
+  failed=1
+fi
+if (( !failed )) && [[ -n $commit ]]; then
+  changes=$(git status --porcelain --untracked-files=normal)
+  if [[ -n $changes || $(git rev-parse HEAD) != "$commit" ]]; then
+    echo "检查时有了新的提交或改动，检查的不一定是 ${commit}，在最终的提交上重跑 ./check.sh release" >&2
+    exit 1
+  fi
+  mkdir -p target
+  echo "$commit" > target/checked
+fi
 exit $failed

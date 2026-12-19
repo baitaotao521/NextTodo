@@ -1,5 +1,6 @@
 //! What the WebDAV and S3 clients share: the HTTP client, and what a failed request means.
 
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use nexttodo_core::tr;
@@ -12,6 +13,12 @@ use super::remote::Failed;
 /// The largest file read from a drive: a snapshot of a large database, gzipped.
 const MAX_READ: u64 = 512 * 1024 * 1024;
 
+/// How long a drive may take to answer a request, in seconds.
+const ANSWER: u64 = 60;
+
+/// A connection that broke off: the network, a proxy, or a gateway before the drive.
+const CUT: [ErrorKind; 4] = [ErrorKind::ConnectionReset, ErrorKind::ConnectionAborted, ErrorKind::BrokenPipe, ErrorKind::UnexpectedEof];
+
 pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(crate::tls::ureq())
@@ -23,7 +30,7 @@ pub(crate) fn agent() -> ureq::Agent {
         // The commits read at once, each on a connection of its own.
         .max_idle_connections_per_host(super::AHEAD)
         .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_recv_response(Some(Duration::from_secs(ANSWER)))
         .timeout_global(Some(Duration::from_secs(600)))
         .build()
         .into()
@@ -40,6 +47,12 @@ pub(crate) fn transport(e: ureq::Error) -> Failed {
         }
         e if crate::tls::certificate(&e) => Failed::Unsent(tr!("网盘的 HTTPS 证书无效，请检查地址")),
         ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::RequireHttpsOnly(_) => Failed::Unsent(tr!("网盘的地址无效")),
+        // Sent, and so maybe done, from here on.
+        ureq::Error::Timeout(Timeout::RecvResponse) => Failed::Unknown(tr!("网盘 {{seconds}} 秒没有回应", seconds = ANSWER)),
+        ureq::Error::Timeout(_) => Failed::Unknown(tr!("和网盘传输超时")),
+        ureq::Error::Io(e) if CUT.contains(&e.kind()) => {
+            Failed::Unknown(tr!("和网盘的连接断了，请检查网络和代理；网盘前面有网关或内网穿透的，看看它的日志"))
+        }
         _ => Failed::Unknown(tr!("网盘无响应")),
     }
 }

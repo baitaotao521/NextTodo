@@ -4,6 +4,7 @@ import type { FolderColor } from "./FolderColor.js";
 import type { FolderIcon } from "./FolderIcon.js";
 import type { FolderId } from "./FolderId.js";
 import type { Name } from "./Name.js";
+import type { PluginFolder } from "./PluginFolder.js";
 import type { SortBy } from "./SortBy.js";
 import type { SortKey } from "./SortKey.js";
 
@@ -20,4 +21,8 @@ description: Description, created_at: number, updated_at: number,
 /**
  * None is manual order; absent from what was written before folders had one.
  */
-sort_by?: SortBy, };
+sort_by?: SortBy, 
+/**
+ * On the folder a plugin made its own; what is in it is that plugin's too.
+ */
+plugin?: PluginFolder, };

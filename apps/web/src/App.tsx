@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { app, webLocal } from "./api/http";
+import { app, inCard, webLocal } from "./api/http";
 import { watchOldDigest } from "./builtins";
 import { watchDevices } from "./devices";
 import * as local from "./local";
@@ -7,7 +7,6 @@ import { Session } from "./session";
 import { Root } from "./ui/Root";
 import { forUser } from "./ui/feedback";
 import { inPanel } from "./desktop";
-import { inCard } from "./mobile";
 import { unlock, useLocked, usePrivacyLock } from "./lock";
 import { reloadWhenIdle } from "./reload";
 import { checkServer, heardFrom, tooOld, tooOldText, useTooOld, watchServer } from "./server-update";

@@ -133,6 +133,8 @@ web-sys = { version = "0.3.107", features = [
 workspace = true
 
 [dev-dependencies]
+# Random cases made again from a seed alike everywhere (docs/random-tests.md).
+rand = { version = "0.10.3", features = ["chacha"] }
 # Plugins' packages to install.
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 futures-util = "0.3.34"

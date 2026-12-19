@@ -173,6 +173,18 @@ pub fn widget_in_use(widget: WebviewWindow, in_use: bool) {
     dock::in_use(widget.label(), in_use);
 }
 
+/// The pointer goes through the widget calling it, to what is under it, or not, as its page keeps it set
+/// (docs/desktop.md#桌面小组件). On macOS one in the edge or sliding takes no clicks anyway.
+#[tauri::command]
+pub fn widget_through(widget: WebviewWindow, through: bool) -> Result<(), String> {
+    if !is_widget(widget.label()) {
+        return Err(tr!("这不是桌面小组件"));
+    }
+    dock::through(widget.label(), through);
+    let slid = cfg!(target_os = "macos") && dock::slid(widget.label());
+    widget.set_ignore_cursor_events(through || slid).map_err(|e| for_user(&tr!("设置点击穿透"), &e))
+}
+
 /// The calling widget's last way in or out of the edge, for its page as it loads.
 #[tauri::command]
 pub fn widget_dock(widget: WebviewWindow) -> Option<dock::Way> {

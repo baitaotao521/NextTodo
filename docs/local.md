@@ -30,12 +30,12 @@ App 没有记住的服务器地址时（比如第一次打开），登录页先�
 |---|---|---|
 | 记录 | Preferences 的 `mode` 为 `local` | 文件 `local/enabled`，由原生部分读写 |
 | 进入 | 在当前进程里启动服务端，得知本机用户；写下记录，重启 App | 调用 `start_local`，写下记录，不用重启 |
-| 离开 | 一次提交里删掉记录、`server`、`token` 和原生部分记着的代号，重启 App | 删掉记录，重启 App |
+| 离开 | 一次提交里删掉记录、会话 `session` 和原生部分记着的代号，重启 App | 删掉记录，重启 App |
 
 iOS 同 Android，只是重启 App 换成在进程里停下服务端、重新加载页面，见下面的重启。
 
 - 桌面的记录不放在页面的 `localStorage` 里：WebKit 过一会儿才把它写进磁盘，离开本机模式后 App 紧接着重启，删掉的记录会回来。
-- 在本机模式的登录页（收到 401 之后）登录服务器，也是离开：登录成功后先删记录，再存服务器的会话。Android 删记录时连同 `server`、`token` 一起删，顺序反过来就会删掉刚存的会话。
+- 在本机模式的登录页（收到 401 之后）登录服务器，也是离开：登录成功后先删记录，再存服务器的会话。Android 删记录时连同会话一起删，顺序反过来就会删掉刚存的会话。
 - **进入**时，页面打开本机用户的数据，和登录另一个账号一样：设备上不在[账号列表](design/accounts.md)里的账号留在页面里的数据会删除。其中有没发出的改动（登录失效时会保留）时，先提示“这些改动会丢失”，确认后才进入。已经在本机模式时再点“在本机使用”（比如收到 401 之后），同样是重启，重新签发会话。
 - **离开**和登录失效一样：没有令牌，回到登录页，小组件和提醒按现有规则清空。页面里本机用户的数据保留，包括本地副本、待发改动、草稿和设备上的 AI 整理配置：本机模式留在[账号列表](design/accounts.md)里，以后换回来或再点“在本机使用”就接着用。本机数据库原样保留。
 - 两种模式的数据互不相通，要用备份文件搬过去，见[搬到服务器和搬回本机](local/backup.md#搬到服务器和搬回本机)。
@@ -73,6 +73,7 @@ local/
   address              给 agent 的地址和这次运行的 CA 证书（桌面）
   db/nexttodo.db       连同 -wal、-shm
   db/files/            附件的文件
+  db/plugin-stats.json 社区插件的下载量、星标和图标（统计的缓存）
   snapshots/           每日快照
   before-restore-<秒>/ 恢复前的旧数据
 ```
@@ -114,10 +115,9 @@ local/
 ### 令牌和端口
 
 - 原生部分在服务端启动成功后签发设备会话（设备名“主机”，[连进来的设备](local/lan.md#已连接的设备)看到的是这个名字）。签发和作废之前的“主机”会话在同一个事务里；[连进来的设备](local/lan.md#已连接的设备)的会话不动。然后把地址、令牌、用户 ID 和代号交给页面：
-  - Android 在 `Application.onCreate` 里签发，写进 Preferences 的 `server`、`token`。
+  - Android 在 `Application.onCreate` 里签发，写进 Preferences 的会话 `session`（见[连接服务器](android.md#连接服务器)）。
   - 桌面在 App 运行期间第一次调用 `start_local` 时签发，之后的调用拿到同一个，主窗口和[菜单栏小窗](desktop.md#菜单栏小窗)共用；在登录页点“在本机使用”或在启动失败页点“重试”时重新签发（`renew`），之前的那个可能正是打不开的原因。调用排队依次执行。服务端只在第一次调用时启动；启动失败的，下次调用再试。
 - 页面拿到之前不发任何请求。桌面上的页面不保存它们，每次加载都重新取。
-- Android 上，一个进程里 `server` 和 `token` 只会被删掉（离开本机模式、登录失效），不会换成别的值；换值只在重启后的 `onCreate` 里。所以小组件分两次读这两个值，读到的要么是同一次启动的，要么缺一个，缺了就照常显示“打开 NextTodo”。
 - 本机模式下正常不会收到 401。万一收到，按现有的“登录失效”处理：回到登录页，待发改动保留，再点“在本机使用”会签发新的会话。
 
 这个端口在两个平台上都由系统每次分配，不用固定端口（[让其他设备连接](local/lan.md)的端口是另一个，固定，由用户打开）：固定端口可能被别的程序先占住，App 就启动不了，agent 还会把令牌发给它。桌面上的 agent 经命令行找到这次的地址，见[agent 接入](#agent-接入)。
@@ -201,10 +201,10 @@ local/
   - JNI 按函数名找入口，入口要不改名地导出（`#[unsafe(no_mangle)]`），Rust 把它算作不安全代码。所以这个 crate 不用工作区禁止 `unsafe` 的设置，改为默认禁止、在每个入口上单独放行；除此之外没有 `unsafe`。
   - 启动、签发会话和备份在 crate 自己的 tokio 运行时上同步执行，服务端的后台任务也在这个运行时上，一直到进程结束。
 - 新增自定义的 `Application`（`NextTodoApp`）。`Restart` 所在的单独进程什么也不做，否则它会等主进程手里的锁。主进程的 `onCreate` 里读到本机模式时，按顺序：
-  1. 清掉 Preferences 里旧的 `server` 和 `token`。
+  1. 清掉 Preferences 里旧的会话。
   2. 同步启动服务端（[启动](#启动)的全部步骤）。模拟器上实测：已有数据库时约 1 毫秒；新建并迁移时 12～19 毫秒；偶尔有一次 60 毫秒。
   3. 按[数据代号](#数据代号)决定是否清空小组件和提醒。
-  4. 签发会话，写入新的 `server` 和 `token`。
+  4. 签发会话，写入新的会话。
 
   启动失败时只记日志：页面打开时向原生部分要地址、令牌、用户 ID 和代号（插件的 `openLocal`），这时在同一进程里再试一次，仍然失败就显示原因；拿不到锁时点“重试”也是这样。
 - App、小组件、提醒、定时刷新，不管哪个让进程启动，都会先经过 `onCreate`。所以小组件读到的时候，服务端一定已经在了。小组件照旧从 Preferences 读地址和令牌，经 HTTP 取列表、勾选完成，进行中的操作照旧按令牌判断是否作废。
@@ -261,10 +261,10 @@ local/
 - 格式 7：事项可以[放弃](design.md#放弃)，多了 `dropped` 和操作 `task.drop`。数据库同时加了一版迁移。
 - 格式 8：[整理文件夹](ai.md#整理文件夹)的建议多了改文件夹颜色和图标的一种（`style`）。数据库同时加了一版迁移（表不变），旧版本也不收有这种建议的快照和备份。
 - 格式 9：重复多了[每个法定工作日](design/repeat.md#重复)的 `legal`。数据库同时加了一版迁移。
-- 格式 10：事项多了按开始时间算的[提醒](design/dates.md#提醒) `start_reminders` 和指定时间的提醒 `remind_at`。数据库同时加了一版迁移。
+- 格式 10：事项多了按开始时间（现在叫可做时间）算的[提醒](design/dates.md#提醒) `start_reminders` 和指定时间的提醒 `remind_at`。数据库同时加了一版迁移。
 - 格式 11：[完成时间](design.md#完成时间)可以指定或修改（`done_at`、`completion.update`）；AI 整理建议可以补记完成日期。数据库升到版本 30（表不变），防止旧版本接收带新建议的快照或备份。
 - 格式 12：[日历里的 AI 整理](ai.md#提示词和结果)请求可带选中的日期和钟点（`day`、`time`）；[跟着账号的设置](ui/settings.md#跟着账号的设置)也同步（`prefs.set`）；[同步到网盘](ai.md#保存位置和安全)的 AI 整理配置也写进网盘（`ai_settings`）。数据库升到版本 33，保存这些字段。
-- 格式 13：[整理文件夹](ai.md#整理文件夹)的请求可以整理完直接应用（`apply`，删除请求时可带 `if_updated_at`），建议可以设置和清除事项的开始时间（`start`）；整理请求可以留下要修改已有事项的部分（`to_tidy`），同步到网盘的 AI 整理配置有接口格式（`format`），可以有几套（`configs`、`active`）；主题色可以是 `gray`，跟着账号的设置有 `task_colors` 和 `tidy_prompts`。数据库升到版本 37，保存 `apply`、`to_tidy`、`format` 和几套配置（`ai_configs`），旧版本也不收有这些建议的快照和备份。
+- 格式 13：[整理文件夹](ai.md#整理文件夹)的请求可以整理完直接应用（`apply`，删除请求时可带 `if_updated_at`），建议可以设置和清除事项的开始时间（`start`，现在叫可做时间）；整理请求可以留下要修改已有事项的部分（`to_tidy`），同步到网盘的 AI 整理配置有接口格式（`format`），可以有几套（`configs`、`active`）；主题色可以是 `gray`，跟着账号的设置有 `task_colors` 和 `tidy_prompts`。数据库升到版本 37，保存 `apply`、`to_tidy`、`format` 和几套配置（`ai_configs`），旧版本也不收有这些建议的快照和备份。
 - 格式 14：[整理文件夹](ai.md#整理文件夹)也看子文件夹里的事项，建议可以把事项移回被整理的文件夹，包括根目录（`folder` 为 `null`），并记下事项原来在哪个文件夹（`was.folder_id`）；跟着账号的设置有一周的第一天 `week_start`、农历开关 `lunar` 和倒数日 `countdown`；重复可以记下[仅修改本次](design/repeat.md#重复)时这一次原来的日子（`moved_from`）；事项有[标签](design/tags.md)（`tags`，改动的 `tag`、`untag`，`tag.rename`、`tag.delete`），跟着账号的设置有标签的颜色和标记 `tag_styles` 和保存的筛选 `filters`，整理文件夹的建议可以加、减标签；跟着账号的设置有[节假日的地区](design/repeat.md#其他地区) `holiday_region` 和[语言](design/languages.md#用哪种) `language`、`system_language`，每个法定工作日的重复可以记下地区（`region`）；跟着账号的设置有 AI 整理[识别过的图片](ai.md#附件)留不留 `ai_pictures`。开了隐私锁的设备有[列表](design.md#远程锁定和解锁)（`devices`，改动的 `device.set`、`device.request`、`device.remove`）。数据库升到版本 46，保存 `moved_from`、`tags`、`region` 和设备的列表。
 - 格式 15：跟着账号的设置有[新事项的位置](ui/settings.md) `new_tasks`。数据库升到版本 47（表不变），防止旧版本接收带它的快照或备份。
 - 格式 16：跟着账号的设置有[不在“接下来”中显示的文件夹](design.md#接下来) `hidden_from_next`。数据库升到版本 48（表不变），理由同上。
@@ -272,9 +272,10 @@ local/
 - 格式 18：标签的样式可以有[分组](design/tags.md#分组和顺序) `group`，顺序有了意义。数据库升到版本 50（表不变），理由同上。
 - 格式 19：[设备的列表](design.md#远程锁定和解锁)里也有没开隐私锁的网页和桌面 App（`devices` 的 `pin`）。数据库升到版本 51，会话可以改名（`tokens.renamed`），设备记下登记它的会话（`devices.session_id`）。
 - 格式 20：跟着账号的设置有[一串结束前保留在原处](ui/settings.md) `keep_chains`。数据库升到版本 55（表不变），理由同上。
-- 格式 21：[默认提醒](design/dates.md#提醒)多了按开始算的两组 `timed_start`、`dated_start`。数据库升到版本 56（表不变），理由同上。
-- 格式 22：附件在电脑上改了可以[自动存回](design/attachments.md#电脑上改了自动存回)，附件多了它现在用的文件 `file`，改动多了 `attachment.save`；每个 App 和浏览器都在设备列表里，设备多了哪种 App `app` 和手机还是电脑 `kind`；[内置插件](design/plugins.md#内置插件)按设备启用，多了插件 `plugin` 和改动 `plugin.enable`，跟着账号的设置去掉 `lunar`、`holidays`，`countdown` 改叫 `countdown_all`，更早格式的提交读入时，按它实际改了的这几项换成插件的启用：农历、节假日关掉的停用；打开农历、节假日，或所有事项、某个标签开了倒数日的，那个插件在哪都没启用时改为所有设备，同迁移 059。数据库升到版本 59，附件记下用的文件（`attachments.file_id`），文件记下是哪个附件的旧内容（`files.old_of`），设备换掉 `desktop` 记下 `app` 和 `kind`，插件在哪里启用记在 `plugins` 表。文件夹多了[描述](ui.md#文件夹的描述) `description`，`folder.create`、`folder.update` 可以带它；数据库升到版本 64，文件夹记下描述（`folders.description`）。跟着账号的设置多了[插件的主题](design/plugins.md#主题变量和组件) `plugin_theme`。
-- 格式 23：设备可以有[备注](design.md#远程锁定和解锁) `note`，改动多了 `device.note`。数据库升到版本 65，设备记下备注（`devices.note`）。文件夹可以有[排序方式](design.md#排序) `sort_by`，`folder.create`、`folder.update` 可以带它，跟着账号的设置多了根目录的 `root_sort_by`；数据库升到版本 66，文件夹记下排序方式（`folders.sort_by`）。重复的事项可以[暂停](design/repeat.md#暂停) `paused`；数据库升到版本 67，事项记下暂停（`tasks.paused`）。改动多了[处理提醒](design/dates.md#提醒)的 `reminder.handle`，变化多了 `reminder_handle`；数据库升到版本 68，记下每人在每个事项上的处理（`reminder_handles`）。
+- 格式 21：[默认提醒](design/dates.md#提醒)多了按开始时间（现在叫可做时间）算的两组 `timed_start`、`dated_start`。数据库升到版本 56（表不变），理由同上。
+- 格式 22：附件在电脑上改了可以[自动存回](design/attachments.md#电脑上改了自动存回)，附件多了它现在用的文件 `file`，改动多了 `attachment.save`；每个 App 和浏览器都在设备列表里，设备多了哪种 App `app` 和手机还是电脑 `kind`；[内置插件](design/plugins.md#内置插件)按设备启用，多了插件 `plugin` 和改动 `plugin.enable`，跟着账号的设置去掉 `lunar`、`holidays`，`countdown` 改叫 `countdown_all`，更早格式的提交读入时，按它实际改了的这几项换成插件的启用：农历、节假日关掉的停用；打开农历、节假日，或所有事项、某个标签开了倒数日的，那个插件在哪都没启用时改为所有设备，同迁移 059。数据库升到版本 59，附件记下用的文件（`attachments.file_id`），文件记下是哪个附件的旧内容（`files.old_of`），设备换掉 `desktop` 记下 `app` 和 `kind`，插件在哪里启用记在 `plugins` 表。文件夹多了[描述](ui.md#文件夹的描述) `description`，`folder.create`、`folder.update` 可以带它；数据库升到版本 64，文件夹记下描述（`folders.description`）。跟着账号的设置多了[插件的主题](design/plugins/theme.md) `plugin_theme`。
+- 格式 23：设备可以有[备注](design.md#远程锁定和解锁) `note`，改动多了 `device.note`。数据库升到版本 65，设备记下备注（`devices.note`）。文件夹可以有[排序方式](design.md#排序) `sort_by`，`folder.create`、`folder.update` 可以带它，跟着账号的设置多了根目录的 `root_sort_by`；数据库升到版本 66，文件夹记下排序方式（`folders.sort_by`）。重复的事项可以[暂停](design/repeat.md#暂停) `paused`；数据库升到版本 67，事项记下暂停（`tasks.paused`）。改动多了[处理提醒](design/dates.md#提醒)的 `reminder.handle`，变化多了 `reminder_handle`；数据库升到版本 68，记下每人在每个事项上的处理（`reminder_handles`）。插件可以有自己的[文件夹](design/plugins/folders.md)，文件夹多了 `plugin` 和 `access`；数据库升到版本 69，文件夹记下这两项（`folders.plugin`、`folders.access`），同层不重名的索引分开插件 `hidden` 的，改动日志记下哪些变化在 `hidden` 的文件夹里（`mutations.hidden`）；改动可以带插件给 agent 的[动作](design/plugins/agent.md)的运行 `run`；数据库升到版本 70，记下排着和正在运行的动作（`plugin_runs`，这台设备自己的）。 [完成记录](design/repeat.md#重复)可以删除和恢复，记录多了 `deleted`，改动多了 `completion.delete`、`completion.restore` 和撤销最近一次完成的 `completion.undo`；数据库升到版本 71，记录记下删除（`completions.deleted`）。插件可以只读写选定的文件夹（[范围](design/plugins/permissions.md)），插件多了 `scope`，改动多了 `plugin.scope`；数据库升到版本 72，插件记下范围（`plugins.scope`）。插件的小标签可以放在[标题后面](design/plugins/runtime.md) `place`；数据库升到版本 73，小标签记下位置（`plugin_badges.place`）。插件可以在[日历上标记](design/plugins/runtime.md)日子，改动多了 `plugin.mark`，变化多了 `plugin_mark`，插件的上一个版本多了 `marks`；数据库升到版本 74，记下标记（`plugin_marks`）。插件的主题可以带[完成音效](design/plugins/package.md#插件包) `sound`。插件的主题可以基于玻璃，带[背景图](design/plugins/theme.md) `images`、样子 `style` 和字体文件 `fonts`，变量多了 `title-font`、`accent` 和 `background-1` 到 `background-4`。插件的小标签可以带排序用的 `rank`；数据库升到版本 75，小标签记下它（`plugin_badges.rank`）。从 GitHub 装的插件可以单独关掉[自动更新](design/plugins/install.md)，插件多了 `auto_update`，改动多了 `plugin.auto_update`；数据库升到版本 76，插件记下它（`plugins.auto_update`）。附件可以[改属 AI 整理请求](ai.md#重新添加)，`attachment.update` 多了 `job_id`。插件可以[调用 AI](design/plugins/runtime.md#调用-ai)；数据库升到版本 77，AI 的用量记下是哪个插件的（`ai_usage.plugin`，这台设备自己的）。插件的文件夹可以选[出现在哪里](design/plugins/folders.md) `show`，`folder.create`、`folder.update` 可以带它；数据库升到版本 78，文件夹记下它（`folders.show`），同层不重名的索引把不在文件夹树里的同 `hidden` 的一样分开。插件多了[权限](design/plugins/permissions.md) `backup`、`location`。插件的主题可以给[文件夹的预设颜色](design/plugins/theme.md) `folders`，样子 `style` 多了事项行 `rows`、勾选框 `checkbox`、小标签 `badges`、正文 `text`、底部栏 `bar`、左栏和详情栏 `panels`、按钮 `buttons`、输入框 `inputs`、投影 `shadow`、今天的日期 `today`、关系图 `graph`、动效 `motion` 和勾上的效果 `done`；主题可以带[图标](design/plugins/theme.md) `icons`、装饰图 `empty` 和 `header`，音效多了 `sounds`，还能给用户留选项 `options`。
+- 格式 24：截止时间可以带[时段](design/dates.md#时段)的开始 `from`（连同按它算的提醒），[默认提醒](design/dates.md#提醒)多了按它算的两组 `timed_from`、`dated_from`。数据库升到版本 80，事项记下时段的开始（`tasks.due_from_date`、`due_from_time`、`due_from_reminders`）。
 
 ## 不做
 

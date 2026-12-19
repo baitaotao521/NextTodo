@@ -4,7 +4,7 @@
 import { useEffect, useRef } from "react";
 import { useLocalRunner } from "../ai";
 import { Redirect, useLocation, useSearchParams } from "wouter";
-import { app, webLocal } from "../api/http";
+import { app, inCard, webLocal } from "../api/http";
 import { inLocalMode } from "../local";
 import { fetchServerSettings, serverSettings } from "../attach";
 import type { FolderId } from "../api/types/FolderId";
@@ -15,13 +15,16 @@ import type { TaskId } from "../api/types/TaskId";
 import type { Board } from "../domain/board";
 import { startLabel } from "../domain/dates";
 import { inPanel, openMain } from "../desktop";
-import { inCard, widgetsHere } from "../mobile";
+import { widgetsHere } from "../mobile";
 import { takeUnlockedBy } from "../devices";
 import { type Session, SessionContext, useSession, useUndo } from "../session";
 import { forUser, useFeedback } from "../ui/feedback";
 import { useWide } from "../ui/hooks";
 import { Root } from "../ui/Root";
 import { followPrefs, systemLanguageHere, zoneHere } from "../prefs";
+import { keepTap, noticeTap } from "../plugins/here";
+import { useDev } from "../plugins/dev";
+import { supports } from "../plugins/on-device";
 import { KeptPluginTheme } from "../plugins/theme";
 import { olderThanApp, useServerVersions } from "../server-update";
 import { EVERY_MS, check, install, newer, restart, useDownload, usePending } from "../updates";
@@ -40,6 +43,7 @@ import { ADD_PLUGIN_LINK, addPluginUrl, addedUrl, opensHere, pluginUrl, settings
 import { Tidied } from "./suggestions";
 import { WebBanners } from "./WebLocal";
 import { PluginsPaused } from "./PluginsPaused";
+import { useUpdateNextTodo } from "./About";
 import { Banners } from "../ui/banners";
 import { afterSignOut } from "./accounts";
 import { tr } from "../i18n";
@@ -55,6 +59,14 @@ export function Main({ session, onSignedOut }: { session: Session; onSignedOut(n
   const open = params.get("open");
   const outside = !!open || params.has("add") || (location === "/calendar" && params.has("view"));
   useEffect(() => followPrefs(session), [session]);
+  // A plugin's notification tapped: kept for its background, the page it opened left as it is.
+  const search = params.toString();
+  useEffect(() => {
+    const tap = noticeTap(new URLSearchParams(search));
+    if (!tap) return;
+    keepTap(session.store.getView().board, session.user.id, tap);
+    navigate(location, { replace: true });
+  }, [search, location, navigate, session]);
   // On top of the page without details, which closing them goes back to: there may be no page before.
   useEffect(() => {
     if (!open) return;
@@ -76,7 +88,7 @@ export function Main({ session, onSignedOut }: { session: Session; onSignedOut(n
             {webLocal && <WebBanners />}
             <PluginsPaused />
           </Banners>
-          <KeptPluginTheme />
+          {inPanel || inCard ? <KeptPluginTheme /> : <PreviewedPluginTheme />}
           {!inPanel && !inCard && <PluginBackgrounds />}
           <Events onSignedOut={onSignedOut} />
           {/* The main window's, done once; the card hands AI jobs over itself. */}
@@ -96,6 +108,11 @@ export function Main({ session, onSignedOut }: { session: Session; onSignedOut(n
       </MarksProvider>
     </SessionContext>
   );
+}
+
+/** The main window's: in developer mode, the theme picked as the dev server has it (docs/design/plugins/develop.md#文档模板和工具). */
+function PreviewedPluginTheme() {
+  return <KeptPluginTheme dev={useDev()} />;
 }
 
 /** How long ago an agent's change may be to still be announced when it arrives. */
@@ -119,6 +136,7 @@ function Events({ onSignedOut }: { onSignedOut(notice?: string): void }) {
     select.current = selectNow;
   });
   const [, navigate] = useLocation();
+  const updateNextTodo = useUpdateNextTodo();
   // The tasks added, which a small widget has the main window list, as it does details.
   const showAdded = (url: string) => (opensHere() ? navigate(url) : void openMain(url));
   useEffect(() => {
@@ -143,10 +161,14 @@ function Events({ onSignedOut }: { onSignedOut(notice?: string): void }) {
         // and keep, which shows so and isn't undone.
         const told = (e: LogEntry) =>
           e.effects.some((x) => !((x.kind === "ai_job" && x.before && x.after) || x.kind === "prefs" || x.kind === "device" || x.kind === "plugin" || x.kind === "plugin_data" || x.kind === "plugin_badge" || x.kind === "reminder_handle"));
+        const recent = entries.filter((e) => e.created_at > Date.now() - RECENT_MS).reverse();
+        const plugins = recent.map((e) => (e.user === board.me && e.actor === UPDATE_ACTOR ? updated(e, board) : null));
         // The latest worth telling.
-        for (const e of entries.filter((e) => e.created_at > Date.now() - RECENT_MS).reverse()) {
+        for (const [i, e] of recent.entries()) {
           if (e.user === board.me) {
-            const plugin = e.actor === UPDATE_ACTOR ? updated(e) : null;
+            // Of the plugins', one this device can't run first: it drops out of sight.
+            const plugin = plugins[i] && (plugins.find((p) => p?.first) ?? plugins[i]);
+            if (plugin?.nextTodo) return snack({ text: plugin.text, action: tr("更新 NextTodo"), onAction: updateNextTodo, news: true });
             if (plugin) return snack({ text: plugin.text, action: tr("查看"), onAction: () => navigate(pluginUrl(plugin.id)), news: true });
             const via = through(e, board);
             if (via === null || !told(e)) continue;
@@ -273,7 +295,7 @@ function concerning(entry: LogEntry, board: Board): { text: string; open: TaskId
   const ready = new Map(
     done
       .flatMap((t) => board.after(t))
-      .filter((t) => board.mine(t) && board.status(t) === "ready")
+      .filter((t) => board.mine(t) && board.status(t) === "ready" && board.shows(t.folder_id, "next"))
       .map((t) => [t.id, t]),
   );
   const unlocked = [...ready.values()];
@@ -283,18 +305,31 @@ function concerning(entry: LogEntry, board: Board): { text: string; open: TaskId
   return { text, open: open(unlocked) };
 }
 
-/** What the daily check for plugins' updates did to one, as it tells (docs/ui/settings.md#插件): turned it off
- * as the blocklist has it, put a newer version in place, or has one asking for more waiting. */
-function updated(entry: LogEntry): { text: string; id: PluginId } | null {
+/** What the daily check for plugins' updates did to one, as it tells (docs/ui/settings.md#插件), while it still holds:
+ * another device may have gone back, removed it or agreed to the version waiting since. It turned it off as the
+ * blocklist has it, put a newer version in place, or has one asking for more waiting. `first` when this device can't
+ * run the version put in place, told before the others; `nextTodo` when the button updates NextTodo. */
+function updated(entry: LogEntry, board: Board): { text: string; id: PluginId; first?: boolean; nextTodo?: boolean } | null {
   // As it was before and is after: the check may turn it off, then put a newer version in place.
   const changed = entry.effects.flatMap((x) => (x.kind === "plugin" && x.before?.package && x.after?.package ? [{ was: x.before.package, k: x.after.package, id: x.after.id }] : []));
   if (!changed.length) return null;
   const { was } = changed[0];
   const { k, id } = changed[changed.length - 1];
+  const plugin = board.snapshot.plugins.find((p) => p.id === id);
+  const now = plugin?.package;
   const name = installedName(k.manifest);
-  if (k.blocked && !was.blocked) return { text: tr("“{{name}}”在停用名单上，已停用", { name }), id };
-  if (k.manifest.version !== was.manifest.version) return { text: tr("“{{name}}”已更新到 {{version}}", { name, version: k.manifest.version }), id };
-  if (k.pending && k.pending.manifest.version !== was.pending?.manifest.version) return { text: tr("“{{name}}”有新版本 {{version}}，须确认后更新", { name, version: k.pending.manifest.version }), id };
+  if (k.blocked && !was.blocked && now?.file === k.file && now.blocked) return { text: tr("“{{name}}”在停用名单上，已停用", { name }), id };
+  if (k.manifest.version !== was.manifest.version) {
+    if (now?.file !== k.file) return null;
+    const version = k.manifest.version;
+    const first = !supports(k.manifest.api);
+    // Off as the blocklist has the version before, now or earlier: the new one stays off till turned on.
+    if (plugin?.on === "none" && (was.blocked || changed.some((c) => c.k.blocked))) return { text: tr("“{{name}}”的旧版本在停用名单上，已停用；已更新到 {{version}}，可重新启用", { name, version }), id, first };
+    if (first) return { text: tr("“{{name}}”已更新到 {{version}}，这台设备要先更新 NextTodo 才能用", { name, version }), id, first, nextTodo: true };
+    return { text: tr("“{{name}}”已更新到 {{version}}", { name, version }), id };
+  }
+  if (k.pending && k.pending.manifest.version !== was.pending?.manifest.version)
+    return now?.pending?.file === k.pending.file ? { text: tr("“{{name}}”有新版本 {{version}}，须确认后更新", { name, version: k.pending.manifest.version }), id } : null;
   return null;
 }
 
@@ -306,11 +341,12 @@ function addedIn(board: Board, folders: (FolderId | null)[]): string {
 }
 
 /** What a change was made through, as History says it: the token, or the plugin, `插件“番茄钟”`, named as
- * the user's own of the same ID is, else by the ID. */
+ * the user's own of the same ID is, else by the ID; running its action for an agent, `插件“番茄钟”（Claude Code）`. */
 function through(entry: LogEntry, board: Board): string | null {
   if (!entry.plugin) return entry.actor;
   const k = board.snapshot.plugins.find((p) => p.id === entry.plugin)?.package;
-  return tr("插件“{{name}}”", { name: k ? installedName(k.manifest) : entry.plugin });
+  const plugin = tr("插件“{{name}}”", { name: k ? installedName(k.manifest) : entry.plugin });
+  return entry.actor ? tr("{{plugin}}（{{agent}}）", { plugin, agent: actorName(entry.actor) }) : plugin;
 }
 
 /** `Claude Code 在“求职”中添加了 4 项`, of a change the user made `through`. */
@@ -327,7 +363,7 @@ function describe(entry: LogEntry, through: string, board: Board): string {
     const later = created.filter((t) => board.notStarted(t));
     const [t] = later;
     if (created.length === 1 && t) return tr("AI 整理完成，已{{where}}添加“{{title}}”，{{v1}}", { where, title: t.title, v1: startLabel(t.start!, t.start_time, new Date()) });
-    return tr("AI 整理完成，已{{where}}添加 {{count}} 项{{v1}}", { where, count: created.length, v1: later.length ? tr("，其中 {{count}} 项未到开始时间", { count: later.length }) : "" });
+    return tr("AI 整理完成，已{{where}}添加 {{count}} 项{{v1}}", { where, count: created.length, v1: later.length ? tr("，其中 {{count}} 项未到可做时间", { count: later.length }) : "" });
   }
   if (created.length && created.length === tasks.length) return tr("{{actor}} {{where}}添加了 {{count}} 项", { actor, where: addedIn(board, folders), count: created.length });
   const ended = tasks.filter((e) => e.before && e.after && e.before.done_at === null && e.after.done_at !== null);

@@ -31,14 +31,22 @@ export const FOLDER_COLORS: [ColorPreset, string, Hex][] = [
 
 const PRESET_HEX = new Map<string, Hex>(FOLDER_COLORS.map(([key, , hex]) => [key, hex]));
 
-/** The colour `color` is, as `#rrggbb`: none for a preset of a newer version than this. */
-export const hexOfColor = (color: string) => PRESET_HEX.get(color) ?? (color.startsWith("#") ? parseHex(color) : null);
+/** The presets' colours a plugin's theme gives, in place of NextTodo's own (docs/design/plugins/theme.md). */
+export type FolderPalette = ReadonlyMap<string, Hex>;
+/** NextTodo's own presets alone. */
+export const OWN_PALETTE: FolderPalette = new Map();
 
-/** The colour tasks in folder `f` take: the nearest one chosen, up from it. */
-export function folderColor(board: Board, f: FolderId | null): Hex | null {
+/** The presets in the order the dialog lists them, as `palette` has them. */
+export const folderColors = (palette: FolderPalette): [ColorPreset, string, Hex][] => FOLDER_COLORS.map(([key, name, hex]) => [key, name, palette.get(key) ?? hex]);
+
+/** The colour `color` is, as `#rrggbb`, a preset's as `palette` has it: none for a preset of a newer version than this. */
+export const hexOfColor = (color: string, palette: FolderPalette) => palette.get(color) ?? PRESET_HEX.get(color) ?? (color.startsWith("#") ? parseHex(color) : null);
+
+/** The colour tasks in folder `f` take: the nearest one chosen, up from it, as `palette` has the presets. */
+export function folderColor(board: Board, f: FolderId | null, palette: FolderPalette): Hex | null {
   for (let id = f; id; ) {
     const folder = board.folder(id);
-    const hex = folder?.color && hexOfColor(folder.color);
+    const hex = folder?.color && hexOfColor(folder.color, palette);
     if (hex) return hex;
     id = folder?.parent_id ?? null;
   }

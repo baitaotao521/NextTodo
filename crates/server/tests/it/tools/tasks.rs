@@ -92,7 +92,7 @@ async fn reminders_go_by_the_due_the_start_or_times_of_their_own() {
     t.ok(&s, "edit", json!({ "task": 1, "start": "2026-12-01 20:00", "due": "2026-12-10", "remind": ["1d 20:00", "start 30m", "start 09:00", "2026-12-05 12:00"] }))
         .await;
     let shown = t.ok(&s, "show", json!({ "task": 1 })).await;
-    assert!(text(&shown).contains("提醒：前一天 20:00、开始当天 09:00、开始前 30 分钟、2026-12-05 12:00"), "{}", text(&shown));
+    assert!(text(&shown).contains("提醒：前一天 20:00、可做当天 09:00、可做前 30 分钟、2026-12-05 12:00"), "{}", text(&shown));
     // The start's time moved past one by the day, they stay as they are, no change of theirs; undoing
     // that leaves those set since.
     let moved = t.ok(&s, "edit", json!({ "task": 1, "start": "2026-12-01 08:00" })).await;
@@ -141,7 +141,7 @@ async fn default_reminders_come_with_a_due_date_or_start_and_follow_its_time() {
         (&prefs["data"]["remind_timed"], &prefs["data"]["remind_dated"]),
         (&json!([15, "start 0"]), &json!(["09:00", "start 1d 20:00"]))
     );
-    assert!(text(&prefs).contains("有具体时间的事项默认提醒：提前 15 分钟、开始时"), "{}", text(&prefs));
+    assert!(text(&prefs).contains("有具体时间的事项默认提醒：提前 15 分钟、可做时"), "{}", text(&prefs));
     assert_eq!(t.tool(&s, "set_prefs", json!({ "remind_timed": "2026-12-05 12:00" })).await.status, StatusCode::BAD_REQUEST);
     // A new task gets those for its due date and its start, each by whether it has a time; none when
     // it says none.
@@ -230,7 +230,11 @@ async fn a_task_waits_for_its_start_date_and_keeps_it_as_far_before_its_due_date
     assert_eq!(numbers(&next["data"]["tasks"]), [2]);
     let shown = t.ok(&s, "show", json!({ "task": 1, "today": today })).await;
     assert_eq!((shown["data"]["status"].as_str(), shown["data"]["start"].as_str()), (Some("waiting"), Some("2026-11-20")));
-    assert!(text(&shown).starts_with("#1 [2026-11-20 开始] 续费域名\n") && text(&shown).contains("开始：2026-11-20"), "{}", text(&shown));
+    assert!(
+        text(&shown).starts_with("#1 [2026-11-20 起可做] 续费域名\n") && text(&shown).contains("可做时间：2026-11-20"),
+        "{}",
+        text(&shown)
+    );
     assert_eq!(numbers(&t.ok(&s, "next", json!({ "today": "2026-11-20" })).await["data"]["tasks"]), [2, 1]);
 
     // Done, it moves on a year, and the start date with it.
@@ -256,7 +260,7 @@ async fn a_task_with_a_start_time_waits_for_that_moment_and_keeps_the_time() {
     let shown = t.ok(&s, "show", json!({ "task": 1, "today": "2026-11-12", "time": "19:59" })).await;
     assert_eq!((shown["data"]["status"].as_str(), shown["data"]["start_time"].as_str()), (Some("waiting"), Some("20:00")));
     assert!(
-        text(&shown).starts_with("#1 [2026-11-12 20:00 开始] 抢票\n") && text(&shown).contains("开始：2026-11-12 20:00"),
+        text(&shown).starts_with("#1 [2026-11-12 20:00 起可做] 抢票\n") && text(&shown).contains("可做时间：2026-11-12 20:00"),
         "{}",
         text(&shown)
     );
@@ -489,4 +493,76 @@ async fn a_repeating_task_moved_this_time_only_goes_on_from_the_day_it_was_due()
         let r = t.tool(&s, "edit", args.clone()).await;
         assert_eq!((r.status, r.body["details"]["field"].as_str()), (StatusCode::BAD_REQUEST, Some("this_time")), "{args}");
     }
+}
+
+#[tokio::test]
+async fn a_span_is_written_in_its_due_date_and_never_holds_it_back() {
+    let t = TestApp::new();
+    let s = t.admin().await;
+    t.ok(&s, "add", json!({ "title": "准备材料" })).await;
+    t.ok(&s, "add", json!({ "title": "评审", "due": "2026-12-21 14:00-15:00", "after": [1], "remind": ["from 15m"] })).await;
+    t.ok(&s, "add", json!({ "title": "出差", "due": "2026-12-01 – 2026-12-03" })).await;
+    t.ok(&s, "add", json!({ "title": "夜车", "due": "2026-12-21 22:00 - 2026-12-22 02:00" })).await;
+    let shown = t.ok(&s, "show", json!({ "task": 2 })).await;
+    assert_eq!(shown["data"]["due"]["from"], json!({ "date": "2026-12-21", "time": "14:00", "reminders": [{ "before": 15 }] }));
+    assert!(text(&shown).contains("2026-12-21 14:00–15:00") && text(&shown).contains("开始前 15 分钟"), "{}", text(&shown));
+    let night = t.ok(&s, "show", json!({ "task": 4 })).await;
+    assert!(text(&night).contains("2026-12-21 22:00 – 2026-12-22 02:00"), "{}", text(&night));
+
+    // Not started yet, it can be done; the one before it is to be done by the start.
+    let next = t.ok(&s, "next", json!({ "today": "2026-12-21", "time": "10:00" })).await["data"]["tasks"].clone();
+    let of = |n: u64| next.as_array().unwrap().iter().find(|x| x["number"] == n).cloned().unwrap_or_else(|| panic!("{next}"));
+    assert_eq!(of(4)["status"], "ready");
+    assert_eq!(of(1)["due_by"], json!({ "date": "2026-12-21", "time": "14:00", "from": true, "number": 2, "title": "评审" }));
+    // Those to be done today, overdue too: by the start of the span after them, its end tomorrow.
+    t.ok(&s, "add", json!({ "title": "打包", "before": [4] })).await;
+    let today = t.ok(&s, "next", json!({ "today": "2026-12-21", "time": "10:00", "within": 0 })).await;
+    assert_eq!(numbers(&today["data"]["tasks"]), [3, 1, 5]);
+    // Listed on every day it covers.
+    let days = |agenda: Value| -> Vec<(String, Vec<i64>)> {
+        let days = agenda["data"]["days"].as_array().unwrap().clone();
+        days.iter().map(|d| (d["date"].as_str().unwrap().to_owned(), numbers(&d["tasks"]))).collect()
+    };
+    let day = |d: &str, n: Vec<i64>| (d.to_owned(), n);
+    let december = t.ok(&s, "agenda", json!({ "today": "2026-12-01", "days": 3 })).await;
+    assert_eq!(days(december), [day("2026-12-01", vec![3]), day("2026-12-02", vec![3]), day("2026-12-03", vec![3])]);
+    let overnight = t.ok(&s, "agenda", json!({ "today": "2026-12-21", "days": 3 })).await;
+    assert_eq!(days(overnight), [day("2026-12-21", vec![2, 4]), day("2026-12-22", vec![4])]);
+
+    // A start alike in having a time or not, and before the due; reminders by it need it.
+    for bad in ["2026-12-21 14:00 - 2026-12-22", "2026-12-21 15:00-14:00", "2026-12-21 14:00-14:00"] {
+        let r = t.tool(&s, "edit", json!({ "task": 2, "due": bad })).await;
+        assert_eq!((r.status, r.body["details"]["field"].as_str()), (StatusCode::BAD_REQUEST, Some("due")), "{bad}: {}", r.body);
+    }
+    // A time wrong at the end says so, not that it isn't a date.
+    let r = t.tool(&s, "edit", json!({ "task": 2, "due": "2026-12-21 14:00 - 2026-12-22 25:00" })).await;
+    assert!(r.body["message"].as_str().is_some_and(|m| m.contains("25:00") && !m.contains("YYYY-MM-DD")), "{}", r.body);
+    assert_eq!(t.tool(&s, "edit", json!({ "task": 1, "remind": "from 0" })).await.status, StatusCode::BAD_REQUEST);
+
+    // Moved and undone, the span comes back with its reminders.
+    let moved = t.ok(&s, "edit", json!({ "task": 2, "due": "2026-12-22 16:00-17:00" })).await;
+    t.ok(&s, "undo", json!({ "batch": moved["data"]["batch"] })).await;
+    assert_eq!(t.ok(&s, "show", json!({ "task": 2 })).await["data"]["due"], shown["data"]["due"]);
+    // Its start taken off, then due before it: undoing the first can't set the start back, nor anything else.
+    let plain = t.ok(&s, "edit", json!({ "task": 2, "due": "2026-12-21 15:00" })).await;
+    t.ok(&s, "edit", json!({ "task": 2, "due": "2026-12-21 12:00" })).await;
+    let r = t.tool(&s, "undo", json!({ "batch": plain["data"]["batch"] })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    let due = t.ok(&s, "show", json!({ "task": 2 })).await["data"]["due"].clone();
+    assert_eq!((due["time"].as_str(), due.get("from")), (Some("12:00"), None), "{due}");
+    // Nor can one due some days after its prerequisites come back to a span set since.
+    t.ok(&s, "add", json!({ "title": "复盘", "after": [2], "due_after": "1d" })).await;
+    let counted = t.ok(&s, "edit", json!({ "task": 6, "due_after": null })).await;
+    t.ok(&s, "edit", json!({ "task": 6, "due": "2026-12-23 14:00-15:00" })).await;
+    assert_eq!(t.tool(&s, "undo", json!({ "batch": counted["data"]["batch"] })).await.status, StatusCode::CONFLICT);
+    assert_eq!(t.ok(&s, "show", json!({ "task": 6 })).await["data"]["due"]["from"]["time"], "14:00");
+
+    // Repeating, the span moves on with the due date.
+    t.ok(&s, "add", json!({ "title": "周会", "due": "2026-12-21 14:00-15:00", "repeat": "1w" })).await;
+    t.ok(&s, "done", json!({ "tasks": [7], "today": "2026-12-21" })).await;
+    let due = t.ok(&s, "show", json!({ "task": 7 })).await["data"]["due"].clone();
+    assert_eq!(
+        (due["date"].as_str(), &due["from"]["date"], &due["from"]["time"]),
+        (Some("2026-12-28"), &json!("2026-12-28"), &json!("14:00"))
+    );
 }

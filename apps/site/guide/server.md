@@ -160,10 +160,9 @@ sudo rm -rf /opt/nexttodo && sudo tar -xzf /tmp/nexttodo.tar.gz -C /opt && sudo 
 
 | 要求 | 说明 |
 |---|---|
-| 用 HTTPS 提供，证书受信任 | 浏览器打开 `https://你的域名`（或 IP）时，地址栏没有证书警告 |
+| 用 HTTPS 提供，证书受信任 | 浏览器打开 `https://你的域名`（或 IP）时，地址栏没有证书警告；证书要用完整的证书链（fullchain），只有网站自己的证书时，浏览器通常也能打开，有些 App 却连不上，见[检查](#check) |
 | 整个网站转发到 `http://127.0.0.1:8080` | 要单独占一个域名、子域名或 IP，不能放在某个路径下（如 `example.com/todo`） |
 | 支持 WebSocket | 各设备靠 `/api/v1/sync` 上的 WebSocket 实时同步。NextTodo 每 30 秒发一次心跳，反向代理的空闲超时不能短于 30 秒（Nginx 默认的 60 秒就够） |
-| 把原来的 `Host` 传过去 | 或者设置 `X-Forwarded-Host`。网页版的同步连接靠它确认是同一个网站 |
 | 请求体允许 30 MB | 附件最大 20 MB，agent 用 base64 上传时约 27 MB。Nginx 默认只收 1 MB，要像下面那样设 `client_max_body_size`；Caddy 默认不限制 |
 
 下面是常见的几种写法，域名都换成自己的。
@@ -182,7 +181,7 @@ todo.example.com {
 
 ### Nginx 或 OpenResty
 
-OpenResty 基于 Nginx，写法相同。证书用 certbot 等工具申请，或者用已有的：
+OpenResty 基于 Nginx，写法相同。证书用 certbot、acme.sh 等工具申请，或者用已有的。`ssl_certificate` 要用完整的证书链：certbot 的 `fullchain.pem`，acme.sh 安装证书时 `--fullchain-file` 写的文件，不是 `cert.pem`：
 
 ```nginx
 server {
@@ -215,7 +214,7 @@ server {
 - 目标（后端）地址填 `http://127.0.0.1:8080`。
 - 打开 WebSocket 支持。有的面板没有这个开关，要在自定义配置里加上和上面 Nginx 一样的 `Upgrade`、`Connection` 两行。
 - 上传大小的限制放到 30 MB 以上（Nginx 系的面板就是 `client_max_body_size`），否则较大的附件传不上去。
-- 申请或上传证书。
+- 申请或上传证书。上传的证书要用完整的证书链（fullchain），粘贴证书内容时几段都要贴上。
 
 具体在哪里设置，见面板自己的文档。
 
@@ -263,12 +262,20 @@ server {
 
 网页版经 HTTP 打开时，断网后刷新就打不开页面（已经打开的照常可以离线用），也不能拷贝图片。
 
-### 检查
+### 检查 {#check}
 
 用浏览器打开 NextTodo 的地址，能看到登录页就成功了：
 
 - 配了域名的，打开 `https://todo.example.com`；只用 IP 的，打开 `https://` 加 IP。地址栏还要没有证书警告。
 - [直接用 HTTP](#http) 的，打开 `http://` 加 IP 和端口。
+
+用了 HTTPS 的，再在服务器上运行下面的命令（域名换成自己的），检查证书：
+
+```sh
+openssl s_client -brief -verify_return_error -connect todo.example.com:443 -servername todo.example.com -verify_hostname todo.example.com </dev/null
+```
+
+要显示 `CONNECTION ESTABLISHED` 和 `Verification: OK`。报 `unable to verify the first certificate`、`unable to get local issuer certificate` 这类错误的，多半是服务器没带中间证书：浏览器通常会自己补上，照样能打开，有些 App 补不了，登录时提示“服务器的 HTTPS 证书无效”。按上面 Nginx 或面板的写法换成完整的证书链，重新加载反向代理后再检查一次。只用 IP 的，去掉 `-servername` 和 `-verify_hostname` 两项，换成 `-verify_ip` 加 IP。
 
 WebSocket 是否正常，要在下一步登录以后才看得出来，见[遇到问题](#troubleshooting)。
 
@@ -395,7 +402,7 @@ NextTodo 在容器里，`127.0.0.1` 指的是容器自己。同一台机器上�
 
 ## 升级 {#升级}
 
-出了新版本时，管理员打开 NextTodo 会看到提示条“服务器可升级到 1.0.N”，“设置 → 服务器”里也写着。
+出了新版本时，管理员打开 NextTodo 会看到提示条“服务器可升级到 1.1.N”，“设置 → 服务器”里也写着。
 
 想第一时间知道，可以在 [GitHub 仓库](https://github.com/JunieXD/NextTodo)右上角点 **Watch** → **Custom**，勾选 **Releases** 后点 **Apply**，发布新版本时 GitHub 会发邮件通知。
 
@@ -451,8 +458,9 @@ docker compose pull && docker compose up -d
 | 网页打不开 | 域名、端口或反向代理 | 域名是否指向这台服务器，端口是否放行，反向代理是否在运行，它的错误日志 |
 | 502 Bad Gateway | 反向代理连不到 NextTodo | NextTodo 是否在运行（[第 1 步](#start)的 `curl`），反向代理转发的地址和端口对不对；反向代理在容器里时见第 1 步最后一条 |
 | 浏览器提示证书不安全，App 连接失败 | 证书不受信任或过期 | 换成受信任的证书，比如 Let's Encrypt；只能用 IP 访问的见[只用 IP 地址](#ip) |
+| 浏览器能打开，App 提示“服务器的 HTTPS 证书无效” | 证书链不完整，服务器只发了网站自己的证书 | 换成完整的证书链，见[检查](#check) |
 | 只用 IP，证书申请下来了，但浏览器和 App 都连不上 | 没设 `default_sni` | 见[只用 IP 地址](#ip) |
-| 能登录，但一直显示“离线”，别的设备的改动要刷新才出现 | WebSocket 没打通 | 反向代理是否开了 WebSocket；网页版还要检查是否传了原来的 `Host` |
+| 能登录，但一直显示“离线”，别的设备的改动要刷新才出现 | WebSocket 没打通 | 反向代理是否开了 WebSocket |
 | 网页直接用 HTTP 登录后，马上又回到登录页 | 这个地址以前用 HTTPS 登录过，浏览器留着只走 HTTPS 的旧登录信息，HTTP 的页面换不掉它 | 先用 `https://` 打开并退出登录；HTTPS 已经停用的，在浏览器的网站设置里删掉这个网站的 Cookie |
 | App 里填服务器地址后连接失败，浏览器能打开 | 地址写错 | 只填域名（如 `todo.example.com`）或 IP，不写路径；IPv6 地址要加方括号，如 `[fd00::1]:8080`。不写协议时，局域网的地址按 `http://`，其余按 `https://`；[直接用 HTTP](#http) 的公网地址要写上 `http://` |
 | App 登录时说“服务器版本过旧”，或打开后整页写这句 | 服务器比 App 旧太多，App 读不了它的数据 | 升级服务器，见[升级](#升级)；升级后再登录，或点“重试” |

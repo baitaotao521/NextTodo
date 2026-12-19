@@ -2,7 +2,7 @@ import { preferences } from '@kit.ArkData';
 import { Shell } from '../shell/Shell';
 import { Args } from './Plugin';
 
-/** For the plugins' safe mode (docs/design/plugins.md#出错和安全模式), as `Safety.kt` on Android: the app's pages
+/** For the plugins' safe mode (docs/design/plugins/fallback.md#出错和安全模式), as `Safety.kt` on Android: the app's pages
  * that got stuck or whose renderer went, by the ids they go by. The page notes the plugins it runs while in front,
  * and a note its page didn't take away pauses them at the next start; but swiped away from the recent tasks, where
  * it runs on, visible and unaware, a page is ended with its note left. So the app watches its page, and the pages

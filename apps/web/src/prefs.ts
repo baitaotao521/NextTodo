@@ -12,7 +12,7 @@ import { type Accent, accentOf } from "./domain/accent";
 import type { Board } from "./domain/board";
 import { type LanguageSetting, keepLanguage, language, languageOf, systemLanguage } from "./i18n";
 import { reloadWhenIdle } from "./reload";
-import { keep, onKept, useKept } from "./kept";
+import { keep, onKept, useKept, useKeptOn } from "./kept";
 import type { Session } from "./session";
 
 /** Where this device keeps how it looks, each once it has its own: not where pages of the versions in
@@ -78,6 +78,16 @@ export function keepLook(look: Look) {
 export const accent = (): Accent => accentOf(localStorage.getItem(ACCENT));
 export const usePluginThemePicked = (): PluginThemeId | null => JSON.parse(useKept(PLUGIN_THEME_PICKED)[0] ?? "null") as PluginThemeId | null;
 export const taskColorsOn = () => localStorage.getItem(TASK_COLORS) !== "off";
+
+/** Whether this device's lists show the first line of a task's description under its title
+ * (docs/ui.md#事项行). */
+const ROW_NOTES = "nexttodo.lookRowNotes";
+export function useRowNotes(): [boolean, (on: boolean) => void] {
+  return useKeptOn(ROW_NOTES);
+}
+/** Whether a click on the blank of the middle column closes the details in a column beside it, on this device
+ * (docs/ui.md#布局). */
+export const useBlankCloses = () => useKeptOn("nexttodo.blankClosesDetails");
 export const useTaskColorsOn = () => useKept(TASK_COLORS)[0] !== "off";
 export const useTimeGridOn = () => useKept(TIME_GRID)[0] !== "off";
 /** Calls `l` as the folder colours' switch here changes; returns how to stop. */

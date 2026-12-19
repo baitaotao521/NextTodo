@@ -31,6 +31,8 @@ Write the title in the add box and press Enter. The add box is at the bottom of 
 - Text not yet sent stays in the box, even when you switch pages or close the app.
 - Paste or drag images and files into the add box, and the new task takes them; see [Attachments](#attachments).
 - Write `#morning` to give the new task a tag, see [Tags](#tags); write `@Renovation` to add it straight to the "Renovation" folder, without picking it first. At `#` or `@`, the tags and folders you have are listed: tap one to fill it in.
+- Write a time like "tomorrow 3pm", "in half an hour" or "end of the month", and it becomes the due time when the task is added; see the [FAQ](./faq#typed-time).
+- A long piece of text (shared from elsewhere, say) added as it is takes its first 200 characters as the title, and the whole text goes into the description.
 
 To write a long passage and have AI split it into tasks, see [AI](./ai).
 
@@ -47,6 +49,8 @@ Tap a task to open its details: on phones they slide up from the bottom, and can
 - Add or remove prerequisites and follow-ups, see the next section but one.
 - To note something much the same, tap "Duplicate" at the bottom (or choose it in the right-click menu on computers): the copy comes right after the original, with the same description, attachments, dates, reminders and repeat, open, without prerequisites or follow-ups; then change its title and dates.
 - Tap "Delete task" at the very bottom to delete it; if you no longer plan to do it, tap "Drop task", see [Drop](#drop).
+
+To change only the due day, there's a quicker way: right-click the task and choose "Reschedule" (on phones, it's under "More" when swiping, and swiping set to "Reschedule" goes straight there), then "Today", "Tomorrow", "Next Monday" or "Pick a date…". The time of day stays, a start time usually moves along with it, and a repeating task changes only this once. [Batch actions](#batch-actions) can reschedule several tasks at once.
 
 ## Attachments
 
@@ -90,7 +94,7 @@ Tap the circle on the left of a task to complete it. Then:
 
 <img src="../../../../docs/images/en/guide-took.webp" width="560" alt="After ticking off Sort out the expense claims, the bar says it took 6 days 8 hours; the task's details say the same below its title">
 
-On phones you can also swipe a row in the list to complete or delete it: off by default to avoid accidents; in "Swiping tasks" in "Settings → Lists and adding", choose "Done" or "Delete" for swiping left and right.
+On phones you can also swipe a row in the list to complete or delete it: off by default to avoid accidents; in "Swiping tasks" in "Settings → Lists and adding", choose "Done", "Reschedule", "Move to", "More" or "Delete" for swiping left and right.
 
 To hear a sound when you complete a task, pick one in "Sound when done" in "Settings → Lists and adding"; it's "Off" by default.
 
@@ -99,6 +103,8 @@ Tasks whose prerequisites aren't done can be marked done too (in real life, step
 Done tasks are kept in "Done": at the top right of Next on phones, in the left column on computers. Tap the circle to make one open again.
 
 If you remember to tick something off later (the meeting was yesterday, you tick it today), change the done time to when it was really done: open the task, tap the chip with the done time (like "Done today 14:30"), and change the date and time; the calendar and "Done" go by the changed time. For dropped tasks, tap the chip with the dropped time the same way. For repeating tasks, tap a row in "Completions" near the bottom of the details to change the day of that completion.
+
+For daily or weekly reports, turn on the built-in "Recap" in "Settings → Plugins", and the "Done" page gets a "Recap" view: pick a day, week, month, quarter, year or custom days, and it lists by folder what was done in it, then the tasks due in it that are still overdue, which you can copy as text.
 
 To keep tasks you just completed in their folder a while longer, to compare against, set "Keep recently done" in "Settings → Lists and adding": the latest few done in a folder stay in place, struck through, and earlier ones move to the bottom.
 
@@ -125,6 +131,7 @@ To complete, reschedule, chain, move or delete several tasks at once:
 
 - **New**: tap the "…" button at the top of a folder page and choose "New" in the row of icons at the top of the menu ("New subfolder" in a folder shared with you); at the top level it's "New folder". On computers you can also right-click a folder in the left column.
 - **Rename, move, delete**: in the same row at the top of the menu. Deleting a folder deletes the tasks in it too; it asks first, and can be undone.
+- **Sort by**: the "Sort by" button beside a folder page's title switches from "Custom" (the order you dragged) to sorting by "Due", "Start" or "Date created"; a chain of tasks with an order between them stays together. The sorting is kept on the folder, the same on every device.
 - **Description**: "Add description" under "More" in the same menu, for what goes in the folder or the project's background, in Markdown. It sits under the folder's title, one line until you tap "Expand"; tap the text to edit it in place. AI adding and organizing take it into account, and agents can read it.
 - **Color and icon**: "Color and icon…" under "More", from 14 colors and 40 icons, or a color of your own; the folder list, the left column and the folder path under tasks show it, so you know the folder at a glance.
 - **Copy**: "Copy…" under "More" copies the folder with its subfolders, tasks, attachments and dependencies, handy for processes you go through again and again: put the price review, stamping and legal representative's signature a contract needs in a folder as a template, and copy and rename it each time. Tasks in the copy are all open, fixed dates stay as they were, and due dates "After prerequisites" are worked out afresh in the copy; copying can be undone.
@@ -165,7 +172,7 @@ Some things must be done within days after the step before, like claiming expens
 - Without prerequisites, or with them all done already, it counts from today; with a later start time, from the day it starts.
 - Repeating tasks can't be set this way.
 
-Reminders are on the reminders chip in the details ("+" then "Reminders" when none is set); tap it to pick as many as you like:
+Reminders are on the reminders chip in the details ("+" then "Reminders" when none is set); tap it to pick several:
 
 - **By the due time**: at the due time, or some minutes, hours or days before; or by the day, like "Day before 20:00" or "Due day 09:00", for tasks with a date only too. Paying a credit card bill on the 8th of each month, say: a reminder the evening before to check there's enough money, and another that morning to pay.
 - **By the start time**: tasks with a [start time](#start-time) can remind at or before the start too, like 5 minutes before tickets go on sale at 8 pm.
@@ -178,24 +185,26 @@ Reminders you often use can be set as defaults in "Settings → Reminders", pick
 - **Show description**: for things to see on time, like what to bring or an address written in the description; adds the description's first line to notifications.
 - **Hide notification content**: keeps tasks off the lock screen from others' eyes; reminders say only "Task reminders", without the task's title or folder.
 - **Daily digest**: there once "Daily digest" is turned on in [Plugins](./using-plugins). Each day at the time you pick (like 23:30 before bed), notifies you once of the open tasks due today and overdue, staying quiet when they're all done.
-- **Remind again if not handled**: a reminder that pops up and isn't dealt with comes again every 5, 10 or 30 minutes, at most 5 more times; opening the notification, completing the task or snoozing it ends that. Not on HarmonyOS.
+- **Remind again if not handled**: a reminder that pops up and isn't dealt with comes again every 5, 10 or 30 minutes, at most 5 more times; opening the notification, completing the task or snoozing it ends that. On HarmonyOS it comes at most 3 more times, even once seen, and stops once the task is completed.
 
 The phone and computer apps pop up reminders on time (the computer app must be running; with its window closed counts). On the computer, those due while it was off or the app wasn't running pop up when the app next starts, if within the last 72 hours. Tasks past their due time and not done turn red.
 
 On Android, reminders pop up at the top of the screen:
 
 - Tap "Done" right there, without opening the app.
-- Or tap "Snooze" to put it off 15 minutes to 24 hours, only this time on this phone, without changing the due time.
+- Or tap "Snooze" to put it off 5 minutes to 24 hours, or to 09:00 tomorrow: only this time, without changing the due time, and on your other devices too.
 
 If you're afraid of missing them, turn on "Pop-up reminders" in "Settings → Reminders": a card pops up at the bottom of the screen on time, staying until tapped; if the screen was locked at the time and it hasn't been dealt with, it pops up after unlocking. Tap "Got it" on the card to dismiss the reminder and its notification, with no more reminding.
 
-The Mac and Windows apps use such cards by default too: one pops up in the bottom right corner of the screen (top right on a Mac) on time and stays until you deal with it, without taking the focus from the window you're using. For system notifications instead, turn off "Pop-up reminders" in "Settings → Reminders".
+The Mac and Windows apps use such cards by default too: one pops up in the bottom right corner of the screen (top right on a Mac) on time and stays until you deal with it, without taking the focus from the window you're using. Plugins' notifications, like the end of a Pomodoro, do the same. For system notifications instead, turn off "Pop-up reminders" in "Settings → Reminders".
 
 On HarmonyOS, reminders are written into the system calendar, which shows them on time, see [HarmonyOS reminders](./install#harmonyos-reminders).
 
-On iPhone, the system pops up reminders too, without the app open. Long-press a notification to mark it "Done", or snooze it 15 minutes, 1 hour or 3 hours.
+On iPhone, the system pops up reminders too, without the app open. Long-press a notification to mark it "Done", or snooze it 15 minutes, 1 hour, 3 hours or to 09:00 tomorrow.
 
 Notifications for tasks still waiting for prerequisites or their start time, and for set-time reminders on repeating tasks, have no "Done": tap to open the app and deal with them there.
+
+The app icon can show how many tasks there are to do: in "Number on the app icon" in "Settings → Reminders", pick "Overdue", "Due today and overdue" (the default) or "All in Next". On Android, only Huawei's and Honor's home screens show the number; the web app added to a desktop or home screen shows it where the browser supports it.
 
 How Next groups and orders tasks by due time: see [Order](#order).
 
@@ -259,7 +268,7 @@ Things done regularly, like the weekly meeting or the monthly rent, need setting
 Tapping a repeating task's circle doesn't complete it: it moves the due time on to the next time (marking it "Done today" when that's tomorrow or later), the bar says "Next time: …", and "Undo" takes it back; once the bar is gone, tap "Undo the last completion" at the bottom of the details. "Next time from" counts the next time in one of two ways:
 
 - **Due date** (the default): keeps to the schedule. Tick off Monday's weekly meeting on Wednesday, and the next is still next Monday. Tick off a missed time later, and the next is today at the earliest: learning words every day, ticking off yesterday's today leaves today's to do.
-- **Done date**: counts from the day you tick it. Change a filter every 30 days, 5 days late, and the next is 30 days later.
+- **Done date**: counts from the day you tick it. Change a filter every 30 days, 5 days late, and the next is 30 days later. With days of the week or month chosen, ticked before it's due, the next is the first of them after the due date.
 
 For a time you missed and won't make up, tap "Skip this time" at the bottom of the details or in the right-click menu: it moves on to the next time without counting a completion.
 
@@ -287,6 +296,10 @@ For plans with an end, like a practice test every day until the day before the e
 - The due date can't be after the repeat-until day.
 - If the last time was ticked off by mistake, tap "Undo the last completion" at the bottom of the details, and it goes back to repeating.
 
+### Pausing {#pause}
+
+To stop a repeating task for a while (vocabulary practice over the holidays, say) without deleting it, choose "Pause" in its menu or details: it stays in its folder, greyed out, out of Next and the calendar, with no reminders, and the tasks after it no longer wait for it. "Resume" picks it up again, the next time from today if its due date has passed. Only repeating tasks still to do can be paused.
+
 ### Check-ins
 
 For long-term things with no due date, like reading a book or practicing an instrument, repeating tasks make check-ins: choose "Repeat: every day" right in "Due" (the date is today by default). Tap the circle each day you do it: the task is marked "Done today", and opens again the next day; the "Completions" row near the bottom of the details keeps count of your check-ins, and opens the completions: the day each was done, the day it was due, and how many days late or early.
@@ -304,7 +317,7 @@ To see tasks by date: tap "Calendar" in the bottom bar on phones; on computers i
 - Days you completed tasks on are colored, darker the more you did, so you can see at a glance which days moved things forward.
 - In the month view, tap the "Show titles" button on the month's row to write each day's tasks right in the cells. Turn on "Tasks across days as bars" under Show in the filter too, and tasks that start days before they are due are drawn as bars from start to due.
 - The timeline lays out a week by the hour: tasks with a time are drawn at that hour, and those with only a date in the "All day" row at the top. Tap an empty spot to select that hour or half hour, and a "+" box appears in the cell: tap it to start typing, and the task is due then; tapped the wrong spot, just tap another.
-- In the month and week views, tap a day to list the tasks due and done that day below, with the overdue ones first when today is picked; tasks added in the add box then are due on that day. Tasks due can be ticked off as usual; later times of repeating tasks say "A later time", and completions say "Done once" and how many days late; tap any of them to open the task.
+- In the month and week views, tap a day to list the tasks due and done that day below, with the overdue ones first when today is picked (tap "Overdue" to fold them); tasks added in the add box then are due on that day. Tasks due can be ticked off as usual; later times of repeating tasks say "A later time", and completions say "Done once" and how many days late; tap any of them to open the task.
 - The calendar's add box has ✦ too, for [AI add](./ai): days the text names are kept; without a day, tasks are due on the day picked (at the hour picked, in the timeline); with only an hour, at that hour on the day picked.
 - On phones, swipe left and right for other months (weeks, years); on computers, click ‹ ›, or move the day picked with the arrow keys.
 - Drag a task to another day: on phones long-press it for half a second to pick it up, on computers just drag it. In the timeline you can drag it to another time too, or drag a block's top or bottom edge to change its start and due time (on phones long-press it and let go without moving, and handles appear). Undo it on the bar that follows.
@@ -360,9 +373,10 @@ In "Settings → Appearance" you can set:
 - **Accent color**: Emerald (the default), grass green, cyan, blue, indigo, purple, pink, gray, or "Custom" for your own.
 - **Tasks in folder colors**: on by default. Check circles, the calendar's dots and ready task blocks, and ready nodes in the graph take their folder's color, showing at a glance what kind each is; overdue and waiting ones keep the colors that show their state. Folders without a color take their parent's, and the accent color when none has one.
 - **Count down for every task**: there when "Countdown" is on in [Plugins](./using-plugins). When on, due dates of tasks not done read "20 days left" or "3 days overdue"; today, tomorrow and yesterday stay as they are, and the details still give the date. When off, only tasks with a [tag](#tags) set to count down read so.
+- **Show description**: tasks with a description get a small line under the title, with the description's first line.
 - **Calendar**: whether the week starts on Monday or Sunday, whose holidays, and "Timeline view".
 
-The language, the theme, the accent color, tasks in folder colors, count down for every task and these calendar settings [follow the account](#prefs); light or dark follows the device.
+The language, count down for every task, the first day of the week and the holidays [follow the account](#prefs); the rest is set on each device, so your phone and computer can have different themes. A newly signed-in device starts with the theme, accent color, task colors and timeline view last picked on another device.
 
 On Android, iPhone, Mac and Windows you can also change the app's icon in "App icon": 8 colors and black and white, each on a dark or white background. With "Follow accent color" on, the icon changes with the accent color; a custom accent color takes the nearest. On Android it changes after you leave NextTodo, and some launchers move the icon elsewhere; on iPhone the system pops up a note when it changes; on a Mac only the Dock icon changes; on Windows only the window and tray icons change, not those on the taskbar, in the Start menu or on desktop shortcuts.
 
@@ -373,18 +387,19 @@ On Android, iPhone, Mac and Windows you can also change the app's icon in "App i
 These settings are kept in the account: changed on one device, the others follow, with no need to set each one:
 
 - Default reminders.
-- The language, the theme, the accent color, tasks in folder colors, count down for every task.
-- The calendar's "First day of the week", "Holidays" and "Timeline view".
+- The language, count down for every task.
+- The calendar's "First day of the week" and "Holidays".
 - Which plugins are installed and on which devices each is on, see [Use plugins](./using-plugins).
-- "Keep recently done".
+- "Keep recently done" and "Keep chains until all done".
+- The top level's sorting, and the folders set to "Hide from Next".
 - Quick add's "Add to" and its fixed folder, and the position of new tasks.
 - "Show others' tasks in the calendar" in the sharing panel.
-- [Tags'](#tags) colors and month view marks, saved filters.
+- [Tags'](#tags) groups, order, colors and month view marks, saved filters.
 - The quick prompts of [AI organize](./ai#tidy), whether AI organize keeps the pictures it has read, and the [AI setups](./ai) when "Storage" is "Sync to the server" or "Sync to the cloud drive".
 
 Connected to a server, they're kept on it; used on the device, they sync with the drive when syncing through one, and stay on the device otherwise.
 
-- Other settings are set on each device, like light or dark, the interface size, widgets, notifications and the privacy lock.
+- Other settings are set on each device, like the theme, the accent color, light or dark, the interface size, widgets, notifications and the privacy lock.
 - Changes made offline catch up when online, though AI setups need a connection to save; when two devices change the same setting, the one reaching the server (or drive) later wins.
 - Changes to these settings aren't in the history, and can't be undone.
 

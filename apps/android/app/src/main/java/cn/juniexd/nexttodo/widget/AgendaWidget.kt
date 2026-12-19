@@ -106,7 +106,7 @@ internal fun DayTitle(context: Context, date: LocalDate?, today: LocalDate, scal
         else -> context.getString(R.string.weekday_date, context.formatDate("EEE", date), context.dateOf(date, today))
     }
     val colors = LocalColors.current
-    val color = if (date == null) colors.overdue else colors.secondary
+    val color = if (date == null) colors.overdue else colors.primary
     Text(
         title,
         GlanceModifier.fillMaxWidth().padding(start = EDGE, end = EDGE, top = 10.dp * scale, bottom = 2.dp).clickable(open(context, "nexttodo://calendar")),
@@ -129,13 +129,15 @@ private fun EntryItem(context: Context, entry: Entry, first: Boolean, overdue: B
         val time = when {
             tiny -> null
             overdue -> (if (narrow) entry.due.shortLabel(context, now, countdown) else entry.due.label(context, now, countdown)).upperFirst()
-            else -> entry.due.time?.hhmm()
+            else -> entry.due.timeLabel(context, now, narrow)
         }
         val timeStyle = TextStyle(color = if (!entry.later && entry.due.overdue(now)) ink.overdue else ink.secondary, fontSize = 12.sp * scale, fontFamily = colors.font)
         Column(GlanceModifier.fillMaxWidth().padding(top = (if (compact) 6.dp else 8.dp) * scale, bottom = (if (compact) 6.dp else 8.dp) * scale)) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.title, GlanceModifier.defaultWeight(), style = title, maxLines = 1)
-                if (entry.later && !narrow) Text(context.getString(R.string.a_later_time), GlanceModifier.padding(start = 6.dp), style = faint, maxLines = 1)
+                val later = context.getString(R.string.a_later_time).takeIf { entry.later && !narrow }
+                if (!tiny && entry.badges.isNotEmpty()) TitleBadges(entry.badges, EDGE * 2 + taken(context, later, 6.dp, scale, colors.face()) + taken(context, time, 8.dp, scale, colors.face()), scale)
+                later?.let { Text(it, GlanceModifier.padding(start = 6.dp), style = faint, maxLines = 1) }
                 if (time != null) Text(time, GlanceModifier.padding(start = 8.dp), style = timeStyle, maxLines = 1)
             }
             if (!compact && entry.folder != "/") Text(folderName(entry.folder), style = faint, maxLines = 1)

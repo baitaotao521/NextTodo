@@ -12,7 +12,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 import { app, desktopOs, phoneApp, serverUrl } from "./api/http";
 import { CapacitorHttp } from "./capacitor";
-import { NextTodo } from "./mobile";
+import { NextTodo } from "./native";
 import { tr } from "./i18n";
 import { GITHUB, keep, latestFile, mirrors, on, type Mirror } from "./releases";
 

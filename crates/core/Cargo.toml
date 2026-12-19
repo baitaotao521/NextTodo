@@ -32,3 +32,5 @@ workspace = true
 
 [dev-dependencies]
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt"] }
+# Random cases made again from a seed alike everywhere (docs/random-tests.md).
+rand = { version = "0.10.3", features = ["chacha"] }

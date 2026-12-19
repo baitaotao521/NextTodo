@@ -12,9 +12,10 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 
 pub const LABEL: &str = "reminders";
 
-/// Its width, and how far it keeps from the screen's edges, in logical pixels.
-const WIDTH: f64 = 360.0;
-const MARGIN: f64 = 12.0;
+/// Its width in logical pixels: the cards' 360, and the room around them where the page draws their shadow,
+/// 12 each way, which is also their margin from the screen's edges (desktop.css): the window is clear outside
+/// the cards and has no shadow of its own, so that stacked ones each have theirs.
+const WIDTH: f64 = 384.0;
 
 /// What has its page show what is on it now.
 const CHANGED: &str = "cards-changed";
@@ -76,10 +77,8 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .focusable(false)
         .accept_first_mouse(true)
-        .shadow(true)
-        // As the panel: on macOS the page draws the corners, clear outside them; Windows 11 rounds those of
-        // a window with a shadow itself.
-        .transparent(cfg!(target_os = "macos"));
+        .shadow(false)
+        .transparent(true);
     let card = crate::common(builder).build()?;
     #[cfg(target_os = "macos")]
     {
@@ -210,25 +209,26 @@ impl Way {
 /// Where the card is, from when it is placed until it is gone.
 static PLACE: Mutex<Option<Place>> = Mutex::new(None);
 
-/// Puts the card `height` high at its corner of the main screen's work area, where notifications show:
-/// the bottom right on Windows, the top right under the menu bar on macOS; there once it has come in.
+/// Puts the card `height` high in its corner of the main screen's work area, where notifications show:
+/// the bottom right on Windows, the top right under the menu bar on macOS; there once it has come in. No
+/// higher than the work area: its page scrolls what is beyond.
 pub fn place(card: &WebviewWindow, height: f64) -> tauri::Result<()> {
     let Some(screen) = card.primary_monitor()? else { return Ok(()) };
     let scale = screen.scale_factor();
     // In pixels, as the screen gives them.
     let area = screen.work_area();
-    let (width, height, margin) = (WIDTH * scale, height * scale, MARGIN * scale);
-    let x = f64::from(area.position.x) + f64::from(area.size.width) - width - margin;
+    let (width, height) = (WIDTH * scale, (height * scale).min(f64::from(area.size.height)));
+    let x = f64::from(area.position.x) + f64::from(area.size.width) - width;
     #[cfg(target_os = "macos")]
     let at = {
-        let y = f64::from(area.position.y) + margin;
+        let y = f64::from(area.position.y);
         // macOS sizes and places windows in points, the same on every screen.
         card.set_size(tauri::LogicalSize::new(WIDTH, height / scale))?;
         (x / scale, y / scale)
     };
     #[cfg(not(target_os = "macos"))]
     let at = {
-        let y = f64::from(area.position.y) + f64::from(area.size.height) - height - margin;
+        let y = f64::from(area.position.y) + f64::from(area.size.height) - height;
         card.set_size(tauri::PhysicalSize::new(width, height))?;
         // That is where its page goes: on Windows a window's position counts the invisible border around it
         // too, as the panel's does.
@@ -297,8 +297,12 @@ pub fn show(card: &WebviewWindow) -> tauri::Result<()> {
     if shown {
         return Ok(());
     }
+    // By Win32, as tao's show takes the focus; its page told, as seen::show does.
     #[cfg(windows)]
-    show_inactive(card.hwnd()?);
+    {
+        show_inactive(card.hwnd()?);
+        crate::seen::tell(card)?;
+    }
     // A window that can't become the key window shows without taking the focus.
     #[cfg(not(windows))]
     card.show()?;

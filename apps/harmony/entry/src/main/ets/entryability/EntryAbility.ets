@@ -4,7 +4,7 @@ import { rpc } from '@kit.IPCKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { forgetAttachments } from '../bridge/Attachments';
 import { openLocal, writeOut } from '../bridge/Local';
-import { localOn } from '../bridge/Preferences';
+import { localOn, migrateSession } from '../bridge/Preferences';
 import { watching } from '../bridge/Safety';
 import { pull } from '../bridge/Server';
 import { keepShared } from '../bridge/Shared';
@@ -50,6 +50,8 @@ class Answered implements rpc.Parcelable {
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want): void {
     Shell.context = this.context;
+    // In effect in this process at once; written to the disk meanwhile.
+    migrateSession().catch((e: Error) => hilog.error(0, 'NextTodo', 'session not saved: %{public}s', e.message));
     Files.use(this.context, 'app');
     // A card's circle, the process started in the background should it not be running.
     this.callee.on('complete', (data: rpc.MessageSequence) => {

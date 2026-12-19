@@ -4,4 +4,4 @@
  * NextTodo's own plugins whose being on goes with the account (docs/design/plugins.md#内置插件). The
  * privacy lock and writing into the system's calendar are each device's own setting, not here.
  */
-export type BuiltIn = "calendar" | "lunar" | "holidays" | "countdown" | "ai" | "daily_summary" | "attachments" | "ical" | "push";
+export type BuiltIn = "calendar" | "lunar" | "holidays" | "countdown" | "ai" | "daily_summary" | "attachments" | "recap" | "ical" | "push";

@@ -228,14 +228,16 @@ private fun WeekEntry(context: Context, entry: Entry, first: Boolean, ticked: Bo
             )
             val faint = TextStyle(color = colors.secondary, fontSize = 12.sp * scale, fontFamily = colors.font)
             // Overdue from a day before the one it is listed on, it says which; a later time is on its day.
-            val time = if (!entry.later && entry.due.date.isBefore(day)) entry.due.label(context, now, countdown).upperFirst() else entry.due.time?.hhmm()
+            val time = if (!entry.later && entry.due.date.isBefore(day)) entry.due.label(context, now, countdown).upperFirst() else entry.due.timeLabel(context, now)
             // A later time is due when the one now is done: it is late only by that one, which is not its own.
             val timeStyle = TextStyle(color = if (!entry.later && entry.due.overdue(now)) colors.overdue else colors.secondary, fontSize = 12.sp * scale, fontFamily = colors.font)
             val space = (if (compact) 6.dp else 8.dp) * scale
             Column(GlanceModifier.fillMaxWidth().padding(start = CIRCLE, top = space, bottom = space)) {
                 Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(entry.title, GlanceModifier.defaultWeight(), style = title, maxLines = 1)
-                    if (entry.later) Text(context.getString(R.string.a_later_time), GlanceModifier.padding(start = 6.dp), style = faint, maxLines = 1)
+                    val later = context.getString(R.string.a_later_time).takeIf { entry.later }
+                    if (entry.badges.isNotEmpty()) TitleBadges(entry.badges, EDGE * 2 + CIRCLE + taken(context, later, 6.dp, scale, colors.face()) + taken(context, time, 8.dp, scale, colors.face()), scale)
+                    later?.let { Text(it, GlanceModifier.padding(start = 6.dp), style = faint, maxLines = 1) }
                     if (time != null) Text(time, GlanceModifier.padding(start = 8.dp), style = timeStyle, maxLines = 1)
                 }
                 if (!compact && entry.folder != "/") Text(folderName(entry.folder), style = faint, maxLines = 1)

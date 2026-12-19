@@ -31,8 +31,10 @@ pub enum Command {
     Ls(LsArgs),
     #[command(about = tr!("接下来：当前可做的事项"))]
     Next(NextArgs),
-    #[command(about = tr!("日程：今天起若干天内每天截止的事项，以及已逾期的事项"))]
+    #[command(about = tr!("日程：今天起若干天内每天截止的和时段经过那天的事项，以及已逾期的事项"))]
     Agenda(AgendaArgs),
+    #[command(about = tr!("回顾：一段时间里完成的和逾期的事项"))]
+    Recap(RecapArgs),
     #[command(about = tr!("事项详情"))]
     Show(ShowArgs),
     #[command(about = tr!("搜索事项的标题、描述和附件的名称"))]
@@ -53,16 +55,18 @@ pub enum Command {
     Plugins,
     #[command(about = tr!("设置插件在哪些设备上启用，none 为停用"))]
     Enable(EnableArgs),
+    #[command(about = tr!("设置插件能读写哪些文件夹，不给文件夹时为所有事项"))]
+    Scope(ScopeArgs),
+    #[command(name = "auto-update", about = tr!("设置从 GitHub 安装的插件是否每天自动更新"))]
+    AutoUpdate(AutoUpdateArgs),
     #[command(about = tr!("从插件包 plugin.zip 或 GitHub 仓库安装插件，或更新已安装的插件"))]
     Install(InstallArgs),
     #[command(about = tr!("将插件退回上一个版本，数据恢复到更新前"))]
     Rollback(RollbackArgs),
     #[command(about = tr!("删除安装的插件"))]
     Uninstall(UninstallArgs),
-    #[command(name = "plugin-data", about = tr!("插件保存的数据：每个键及其 JSON 值"))]
-    PluginData(PluginDataArgs),
-    #[command(name = "plugin-set", about = tr!("写入插件的数据：每个键对应一个 JSON 值，null 表示删除该键"))]
-    PluginSet(PluginSetArgs),
+    #[command(name = "plugin-run", about = tr!("运行插件给 agent 的动作，等它的结果"))]
+    PluginRun(PluginRunArgs),
     #[command(about = tr!("AI 整理调用模型的用量：合计和每次调用的 token、用时和速度"))]
     Usage(UsageArgs),
     #[command(about = tr!("跟着账号的设置：不指定选项时列出，指定时修改指定项，各设备随之变化"))]
@@ -178,10 +182,12 @@ pub struct NextArgs {
     pub folders: Option<Vec<String>>,
     #[arg(long = "tag", num_args = 1.., value_name = tr!("标签"), help = tr!("仅列出带其中任一标签的事项"))]
     pub tags: Vec<String>,
-    #[arg(long, value_name = tr!("天数"), help = tr!("仅列出截止时间（自身的，或更早的后续事项的）在今天起若干天内的，含已逾期；0 为今天"))]
+    #[arg(long, value_name = tr!("天数"), help = tr!("仅列出截止时间（自身的，或更早的后续事项的截止或时段的开始）在今天起若干天内的，含已逾期；0 为今天"))]
     pub within: Option<u32>,
     #[arg(long, help = tr!("最多列出多少项，默认 50，最多 500"))]
     pub limit: Option<u32>,
+    #[arg(long = "plugin", num_args = 1.., value_name = "ID", help = tr!("同时给出这些插件放在标题后面的小标签（--json 时）"))]
+    pub plugins: Vec<String>,
 }
 
 #[derive(Args)]
@@ -192,6 +198,20 @@ pub struct AgendaArgs {
     pub days: Option<u32>,
     #[arg(long, help = tr!("每天另外列出截止在当天、已完成或已放弃的"))]
     pub done: bool,
+    #[arg(long = "folder", num_args = 1.., value_name = tr!("路径"), help = tr!("仅列出这些文件夹（含子文件夹）中的事项"))]
+    pub folders: Option<Vec<String>>,
+    #[arg(long = "tag", num_args = 1.., value_name = tr!("标签"), help = tr!("仅列出带其中任一标签的事项"))]
+    pub tags: Vec<String>,
+    #[arg(long = "plugin", num_args = 1.., value_name = "ID", help = tr!("同时给出这些插件放在标题后面的小标签和日历上的标记（--json 时）"))]
+    pub plugins: Vec<String>,
+}
+
+#[derive(Args)]
+pub struct RecapArgs {
+    #[arg(long, value_name = tr!("日期"), help = tr!("起始日期，如 2026-11-01，默认本周的第一天"))]
+    pub from: Option<String>,
+    #[arg(long, value_name = tr!("日期"), help = tr!("结束日期，含当天，默认今天"))]
+    pub to: Option<String>,
     #[arg(long = "folder", num_args = 1.., value_name = tr!("路径"), help = tr!("仅列出这些文件夹（含子文件夹）中的事项"))]
     pub folders: Option<Vec<String>>,
     #[arg(long = "tag", num_args = 1.., value_name = tr!("标签"), help = tr!("仅列出带其中任一标签的事项"))]
@@ -240,8 +260,10 @@ pub struct LogArgs {
 pub struct UsageArgs {
     #[arg(long, help = tr!("列出最近天数，默认 30，最多 90"))]
     pub days: Option<u32>,
-    #[arg(long, value_parser = ["organize", "tidy", "test"], help = tr!("仅列出该类调用：organize 是 AI 添加，tidy 是 AI 整理事项，test 是测试配置"))]
+    #[arg(long, value_parser = ["organize", "tidy", "test", "plugin"], help = tr!("仅列出该类调用：organize 是 AI 添加，tidy 是 AI 整理事项，test 是测试配置，plugin 是插件调用的"))]
     pub kind: Option<String>,
+    #[arg(long, value_name = "ID", help = tr!("仅列出该插件的调用"))]
+    pub plugin: Option<String>,
     #[arg(long, help = tr!("仅列出该模型的调用"))]
     pub model: Option<String>,
     #[arg(long, value_name = "ID", help = tr!("仅列出这条之前的，用于向后翻页"))]
@@ -331,13 +353,13 @@ pub struct AddArgs {
     pub description: Option<String>,
     #[arg(
         long,
-        help = tr!("开始时间：2026-11-14 或 \"2026-11-14 09:30\"，农历写作 {{lunar}}、\"{{lunar_time}}\"（今天起最近的那天），未到开始时间时事项处于等待", lunar = LUNAR, lunar_time = LUNAR_TIME)
+        help = tr!("可做时间（不是时段的开始）：2026-11-14 或 \"2026-11-14 09:30\"，农历写作 {{lunar}}、\"{{lunar_time}}\"（今天起最近的那天），没到时事项处于等待", lunar = LUNAR, lunar_time = LUNAR_TIME)
     )]
     pub start: Option<String>,
     #[arg(
         long,
         conflicts_with = "due_after",
-        help = tr!("截止时间：2026-11-20 或 \"2026-11-20 18:00\"，农历写作 {{lunar}}、\"{{lunar_time}}\"（今天起最近的那天）；配合 1lm:1,15 这类重复时，从所写月份起、不早于开始时间，取这几天中最早的一天，如需指定第一次，请写公历日期", lunar = LUNAR, lunar_time = LUNAR_TIME)
+        help = tr!("截止时间：2026-11-20 或 \"2026-11-20 18:00\"；占一段时间的写成时段，开始和截止用 - 隔开：\"2026-12-21 14:00-15:00\"、\"2026-12-21 22:00 - 2026-12-22 02:00\"、\"2026-12-01 - 2026-12-15\"；农历写作 {{lunar}}、\"{{lunar_time}}\"（今天起最近的那天）；配合 1lm:1,15 这类重复时，从所写月份起、不早于可做时间，取这几天中最早的一天，如需指定第一次，请写公历日期", lunar = LUNAR, lunar_time = LUNAR_TIME)
     )]
     pub due: Option<String>,
     #[arg(
@@ -346,7 +368,7 @@ pub struct AddArgs {
         help = tr!("代替 --due：前置（--after）全部完成后多久内截止，30d、2w 或 \"3d 18:00\"，从前置全部完成之日起算，0d 表示当天；无前置时从今天起算")
     )]
     pub due_after: Option<String>,
-    #[arg(long, num_args = 1.., value_name = tr!("提醒"), help = tr!("提醒，可指定多个：提前时长 30m、2h、1d、1w 或分钟数（0 表示截止时），或截止当天的时间 09:00、提前几天的时间 \"1d 20:00\"；按开始时间计算的在前面加 start，如 \"start 30m\"；在某一时刻提醒一次的写 \"2026-12-15 10:00\""))]
+    #[arg(long, num_args = 1.., value_name = tr!("提醒"), help = tr!("提醒，可指定多个：提前时长 30m、2h、1d、1w 或分钟数（0 表示截止时），或截止当天的时间 09:00、提前几天的时间 \"1d 20:00\"；按时段的开始计算的在前面加 from，如 \"from 15m\"，按可做时间计算的在前面加 start，如 \"start 30m\"；在某一时刻提醒一次的写 \"2026-12-15 10:00\""))]
     pub remind: Vec<String>,
     #[arg(
         long,
@@ -395,12 +417,12 @@ pub struct EditArgs {
     #[arg(
         long,
         conflicts_with = "no_start",
-        help = tr!("开始时间：2026-11-14 或 \"2026-11-14 09:30\"，农历写作 {{lunar}}、\"{{lunar_time}}\"（今天起最近的那天）；仅写日期时移除原有的时间", lunar = LUNAR, lunar_time = LUNAR_TIME)
+        help = tr!("可做时间（不是时段的开始）：2026-11-14 或 \"2026-11-14 09:30\"，农历写作 {{lunar}}、\"{{lunar_time}}\"（今天起最近的那天）；仅写日期时移除原有的时间", lunar = LUNAR, lunar_time = LUNAR_TIME)
     )]
     pub start: Option<String>,
-    #[arg(long, help = tr!("清除开始时间"))]
+    #[arg(long, help = tr!("清除可做时间"))]
     pub no_start: bool,
-    #[arg(long, conflicts_with_all = ["no_due", "due_after"], help = tr!("截止时间：2026-11-20 或 \"2026-11-20 18:00\"，农历写作 {{lunar}}、\"{{lunar_time}}\"（今天起最近的那天）；配合 1lm:1,15 这类重复时，从所写月份起、不早于开始时间，取这几天中最早的一天，如需指定第一次，请写公历日期", lunar = LUNAR, lunar_time = LUNAR_TIME))]
+    #[arg(long, conflicts_with_all = ["no_due", "due_after"], help = tr!("截止时间，整个替换：2026-11-20 或 \"2026-11-20 18:00\"；占一段时间的写成时段，开始和截止用 - 隔开：\"2026-12-21 14:00-15:00\"、\"2026-12-21 22:00 - 2026-12-22 02:00\"、\"2026-12-01 - 2026-12-15\"；只写一个时刻的去掉原来的时段；农历写作 {{lunar}}、\"{{lunar_time}}\"（今天起最近的那天）；配合 1lm:1,15 这类重复时，从所写月份起、不早于可做时间，取这几天中最早的一天，如需指定第一次，请写公历日期", lunar = LUNAR, lunar_time = LUNAR_TIME))]
     pub due: Option<String>,
     #[arg(
         long,
@@ -411,7 +433,7 @@ pub struct EditArgs {
     pub due_after: Option<String>,
     #[arg(long, help = tr!("清除截止时间，包括前置完成后几天内的截止"))]
     pub no_due: bool,
-    #[arg(long, num_args = 1.., value_name = tr!("提醒"), conflicts_with = "no_remind", help = tr!("提醒，可指定多个：提前时长 30m、2h、1d、1w 或分钟数（0 表示截止时），或截止当天的时间 09:00、提前几天的时间 \"1d 20:00\"；按开始时间计算的在前面加 start，如 \"start 30m\"；在某一时刻提醒一次的写 \"2026-12-15 10:00\"，整体替换原有的"))]
+    #[arg(long, num_args = 1.., value_name = tr!("提醒"), conflicts_with = "no_remind", help = tr!("提醒，可指定多个：提前时长 30m、2h、1d、1w 或分钟数（0 表示截止时），或截止当天的时间 09:00、提前几天的时间 \"1d 20:00\"；按时段的开始计算的在前面加 from，如 \"from 15m\"，按可做时间计算的在前面加 start，如 \"start 30m\"；在某一时刻提醒一次的写 \"2026-12-15 10:00\"，整体替换原有的"))]
     pub remind: Vec<String>,
     #[arg(long, help = tr!("清除提醒"))]
     pub no_remind: bool,
@@ -491,7 +513,7 @@ pub struct DescribeArgs {
 pub struct SortArgs {
     #[arg(help = tr!("文件夹路径，/ 即根目录"))]
     pub folder: String,
-    #[arg(value_parser = ["manual", "due", "start", "created"], help = tr!("manual 自定义（手动顺序），due 按截止，start 按开始，created 按创建时间（新的在前）"))]
+    #[arg(value_parser = ["manual", "due", "start", "created"], help = tr!("manual 自定义（手动顺序），due 按截止，start 按可做时间，created 按创建时间（新的在前）"))]
     pub by: String,
 }
 
@@ -649,6 +671,22 @@ pub struct EnableArgs {
 }
 
 #[derive(Args)]
+pub struct AutoUpdateArgs {
+    #[arg(help = tr!("插件的 ID 或名称，见 nexttodo plugins"))]
+    pub plugin: String,
+    #[arg(value_parser = ["on", "off"], help = tr!("on 每天自动更新，off 有新版本时在详情页同意后更新"))]
+    pub state: String,
+}
+
+#[derive(Args)]
+pub struct ScopeArgs {
+    #[arg(help = tr!("插件的 ID 或名称，见 nexttodo plugins"))]
+    pub plugin: String,
+    #[arg(value_name = tr!("路径"), help = tr!("文件夹的路径，如 /工作，连同子文件夹；不给时为所有事项"))]
+    pub folders: Vec<String>,
+}
+
+#[derive(Args)]
 pub struct InstallArgs {
     #[arg(value_name = tr!("文件或仓库"), help = tr!("插件包 plugin.zip，或 GitHub 仓库“所有者/仓库名”或它的地址"))]
     pub from: String,
@@ -675,19 +713,13 @@ pub struct UninstallArgs {
 }
 
 #[derive(Args)]
-pub struct PluginDataArgs {
+pub struct PluginRunArgs {
     #[arg(help = tr!("插件的 ID 或名称，见 nexttodo plugins"))]
     pub plugin: String,
-}
-
-#[derive(Args)]
-pub struct PluginSetArgs {
-    #[arg(help = tr!("插件的 ID 或名称，见 nexttodo plugins"))]
-    pub plugin: String,
-    #[arg(help = tr!("键"))]
-    pub key: String,
-    #[arg(help = tr!("JSON 值，如 3、\"文字\"、{\"a\":1}；null 表示删除该键"))]
-    pub value: String,
+    #[arg(help = tr!("动作的 ID，见 nexttodo plugins"))]
+    pub action: String,
+    #[arg(help = tr!("动作的参数，JSON 对象，如 {\"habit\":\"跑步\"}；没有参数的不给"))]
+    pub args: Option<String>,
 }
 
 #[derive(Args)]

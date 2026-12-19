@@ -2,7 +2,7 @@
 // reminders come from, its network, and attachments; in local mode the attachments alone, the server being
 // the app's (docs/ui/settings.md).
 
-import { Copy, KeyRound, Mail, Trash2 } from "lucide-react";
+import { Copy, KeyRound, Mail } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, api, serverUrl } from "../api/http";
 import type { Account } from "../api/types/Account";
@@ -26,7 +26,7 @@ import { copyText, useCopy } from "../ui/clipboard";
 import { Action, Info, Password, Seg, Select, Switch } from "../ui/controls";
 import { Modal, Tip, forUser, useFailure, useFeedback } from "../ui/feedback";
 import { Help } from "../ui/help";
-import { Icon } from "../ui/icons";
+import { Icon, Trash2 } from "../ui/icons";
 import { MenuButton } from "../ui/menu";
 import { newer } from "../updates";
 import { type FieldError, driveHost, useDriveFields } from "./DriveFields";

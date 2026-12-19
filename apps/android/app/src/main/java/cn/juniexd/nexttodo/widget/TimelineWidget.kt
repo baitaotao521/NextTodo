@@ -143,10 +143,11 @@ private fun TimelineContent(context: Context, week: Week) {
         val grow = scale * context.resources.configuration.fontScale
         // No day is picked: the grid shows all seven, and a widget redrawn opens at its list's top.
         Days(week, null, today, scale, { open(context, "nexttodo://calendar/time/$it") }, dots = false, gutter = gutter to grid)
-        val (allDay, timed) = week.days.map { d -> week.due[d].orEmpty().partition { it.due.time == null } }.unzip()
+        val allDay = week.days.map { d -> week.due[d].orEmpty().filter { hoursOf(it, d) == null } }
+        val timed = week.days.map { d -> week.due[d].orEmpty().mapNotNull { e -> hoursOf(e, d)?.let { e to it } } }
         // A widget's list opens at its top, and can't be scrolled to now as the app's: from the morning, or
         // earlier for what is due then, to the evening, or later; with the hour now.
-        val hours = timed.flatten().mapNotNull { it.due.time?.hour } + now.hour
+        val hours = timed.flatten().flatMap { it.second } + now.hour
         val first = minOf(8, hours.min())
         val last = maxOf(20, hours.max())
         val line = GlanceModifier.background(ImageProvider(R.drawable.widget_hour), colorFilter = ColorFilter.tint(LocalColors.current.divider))
@@ -166,13 +167,27 @@ private fun TimelineContent(context: Context, week: Week) {
                     Row(line.fillMaxWidth().height(40.dp * grow)) {
                         Hour("$hour:00", hour == now.hour, gutter, grid, scale)
                         week.days.forEachIndexed { i, d ->
-                            Cell(GlanceModifier.defaultWeight(), context, d, hour, timed[i].filter { it.due.time?.hour == hour }, d == today, now, scale)
+                            Cell(GlanceModifier.defaultWeight(), context, d, hour, timed[i].filter { hour in it.second }.map { it.first }, d == today, now, scale)
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** Of `e`, listed on `day`, the hours of that day it is drawn in, as the app's time grid draws it
+ * (docs/android/widgets.md#时间轴): the one it is due in; of a span within a day, those it overlaps, cut at midnight
+ * where it goes on from the day before or into the next; none on the day a span ends at its midnight. Null for one
+ * drawn in the row of whole days: of dates, or a span of a day or more. */
+private fun hoursOf(e: Entry, day: LocalDate): IntRange? {
+    val time = e.due.time ?: return null
+    val from = e.due.spanStart ?: return time.hour..time.hour
+    val start = from.time ?: return null
+    if (day == e.due.date && time == LocalTime.MIDNIGHT) return IntRange.EMPTY
+    if (!from.date.atTime(start).plusDays(1).isAfter(e.due.date.atTime(time))) return null
+    val minutes = if (day == e.due.date) time.hour * 60 + time.minute else 24 * 60
+    return (if (day == from.date) start.hour else 0)..(minutes - 1) / 60
 }
 
 /** An hour's label, `now` in the primary colour, on the left of its row; it opens the time grid, as

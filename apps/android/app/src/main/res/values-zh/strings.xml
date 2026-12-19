@@ -78,8 +78,8 @@
     <plurals name="hours">
         <item quantity="other">%d 小时</item>
     </plurals>
-    <string name="starts_at">%1$s 开始</string>
-    <string name="starts_on">%1$s开始</string>
+    <string name="available_at">%1$s 起可做</string>
+    <string name="available_on">%1$s起可做</string>
     <plurals name="waits_for">
         <item quantity="other">等 %d 项</item>
     </plurals>
@@ -93,6 +93,7 @@
     <string name="open">打开</string>
     <string name="back">返回</string>
     <string name="close">关闭</string>
+    <string name="snooze_tomorrow">明天 09:00</string>
     <string name="custom">自定义</string>
     <string name="minutes_unit">分钟</string>
     <string name="hours_unit">小时</string>
@@ -105,6 +106,7 @@
     <string name="channel_digest">每日汇总</string>
     <string name="channel_refused">未生效的改动</string>
     <string name="channel_plugins">插件的通知</string>
+    <string name="channel_plugins_card">插件的通知（弹窗时）</string>
     <string name="completing">完成“%1$s”</string>
     <string name="failed_title">%1$s失败</string>
 
@@ -159,5 +161,8 @@
     <string name="reading_attachment">读取附件</string>
     <string name="opening_attachment">打开附件</string>
     <string name="saving_attachment">保存附件</string>
+    <string name="sharing">分享</string>
+    <string name="copying">复制</string>
+    <string name="sheet_open">还有一个选择或分享的面板没有关</string>
     <string name="refreshing">刷新</string>
 </resources>

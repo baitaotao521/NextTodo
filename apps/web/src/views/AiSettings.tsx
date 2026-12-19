@@ -1,7 +1,7 @@
 // The settings of AI organizing: the user's model configs, the one in use, and whether they stay on this
 // device or are synced, through the server or a drive, for every device. See docs/ai.md#模型配置.
 
-import { Check, ChevronRight, Plus } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { Popover, Switch as Toggle } from "radix-ui";
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { v7 as uuidv7 } from "uuid";
@@ -25,7 +25,7 @@ import { useBack } from "../ui/back";
 import { Password, Seg, Select } from "../ui/controls";
 import { Modal, SafeAreaContext, Tip, useFeedback } from "../ui/feedback";
 import { Help } from "../ui/help";
-import { Icon } from "../ui/icons";
+import { Icon, Plus } from "../ui/icons";
 import { AiNotes } from "./AiNotes";
 import { AiUsageGroup } from "./AiUsage";
 import { BETWEEN, tr } from "../i18n";

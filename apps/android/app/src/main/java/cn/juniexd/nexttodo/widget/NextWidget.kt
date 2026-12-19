@@ -2,8 +2,11 @@ package cn.juniexd.nexttodo.widget
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.SystemClock
+import android.util.TypedValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -16,6 +19,7 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
@@ -60,6 +64,7 @@ import cn.juniexd.nexttodo.R
 import cn.juniexd.nexttodo.forUser
 import cn.juniexd.nexttodo.upperFirst
 import java.time.LocalDateTime
+import kotlin.math.ceil
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -198,14 +203,16 @@ private fun TaskItem(context: Context, item: Item, first: Boolean, ticked: Boole
     Box(GlanceModifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         Column(GlanceModifier.fillMaxWidth().padding(horizontal = EDGE).clickable(open(context, "nexttodo://task/${item.id}"))) {
             if (!first) Divider(indent)
+            // Not when catching up left it due today still: today's time is to do (docs/design/repeat.md#重复).
+            val isDoneToday = item.lastDone == now.toLocalDate() && item.due?.date?.isAfter(now.toLocalDate()) == true
             val title = TextStyle(
-                color = if (ticked) colors.done else colors.text,
+                // Done for today, fainter, as in the app.
+                color = if (ticked) colors.done else if (isDoneToday) colors.secondary else colors.text,
                 fontSize = 15.sp * scale,
                 textDecoration = if (ticked) TextDecoration.LineThrough else null,
                 fontFamily = colors.font,
             )
-            // Not when catching up left it due today still: today's time is to do (docs/design/repeat.md#重复).
-            val doneToday = context.getString(R.string.done_today).takeIf { item.lastDone == now.toLocalDate() && item.due?.date?.isAfter(now.toLocalDate()) == true }
+            val doneToday = context.getString(R.string.done_today).takeIf { isDoneToday }
             // In a line, the folder gives way to the title.
             // Its own deadline, or else that of a task after it it is to make (docs/design/dates.md#后续的截止).
             val due = item.due?.label(context, now, countdown)?.upperFirst() ?: item.dueBy?.let { context.getString(R.string.follow_up_due, it.label(context, now, countdown)) }
@@ -223,18 +230,28 @@ private fun TaskItem(context: Context, item: Item, first: Boolean, ticked: Boole
             val lateStyle = TextStyle(color = colors.today, fontSize = 12.sp * scale, fontWeight = colors.medium, fontFamily = colors.font)
             val stepStyle = TextStyle(color = colors.secondary, fontSize = 12.sp * scale, fontFamily = colors.font)
             if (compact) {
+                val step = item.step?.takeIf { !narrow }
+                val due = if (narrow) short else meta.ifEmpty { null }
+                val warning = context.getString(R.string.later_than_follow_up).takeIf { late && !narrow }
                 Row(GlanceModifier.fillMaxWidth().padding(start = indent, top = 7.dp * scale, bottom = 7.dp * scale), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.title, GlanceModifier.defaultWeight(), style = title, maxLines = 1)
-                    if (item.step != null && !narrow) Text(item.step, GlanceModifier.padding(start = 6.dp), style = stepStyle, maxLines = 1)
-                    (if (narrow) short else meta.ifEmpty { null })?.let { Text(it, GlanceModifier.padding(start = 8.dp), style = metaStyle, maxLines = 1) }
-                    if (late && !narrow) Text(context.getString(R.string.later_than_follow_up), GlanceModifier.padding(start = 6.dp), style = lateStyle, maxLines = 1)
+                    step?.let { Text(it, GlanceModifier.padding(start = 6.dp), style = stepStyle, maxLines = 1) }
+                    if (!tiny && item.badges.isNotEmpty()) {
+                        val plain = colors.face()
+                        val beside = taken(context, step, 6.dp, scale, plain) + taken(context, due, 8.dp, scale, plain) + taken(context, warning, 6.dp, scale, colors.face(colors.medium))
+                        TitleBadges(item.badges, EDGE * 2 + indent + beside, scale)
+                    }
+                    due?.let { Text(it, GlanceModifier.padding(start = 8.dp), style = metaStyle, maxLines = 1) }
+                    warning?.let { Text(it, GlanceModifier.padding(start = 6.dp), style = lateStyle, maxLines = 1) }
                 }
             } else {
                 Column(GlanceModifier.fillMaxWidth().padding(start = indent, top = 8.dp * scale, bottom = 8.dp * scale)) {
                     // The step whole, however long the title.
                     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(item.title, GlanceModifier.defaultWeight(), style = title, maxLines = 1)
-                        if (item.step != null && !narrow) Text(item.step, GlanceModifier.padding(start = 6.dp), style = stepStyle, maxLines = 1)
+                        val step = item.step?.takeIf { !narrow }
+                        step?.let { Text(it, GlanceModifier.padding(start = 6.dp), style = stepStyle, maxLines = 1) }
+                        if (!tiny && item.badges.isNotEmpty()) TitleBadges(item.badges, EDGE * 2 + indent + taken(context, step, 6.dp, scale, colors.face()), scale)
                     }
                     // The warning at the end, as the step above it, however long the folder.
                     if (late) {
@@ -248,6 +265,55 @@ private fun TaskItem(context: Context, item: Item, first: Boolean, ticked: Boole
         }
         if (circle) Tick(context, item.id, item.title, item.folder, item.occurrence, ticked)
     }
+}
+
+/** The badges plugins put right after a task's title (docs/design/plugins/runtime.md), as the app's: each its text in its
+ * colour on a faint ground of it, rounded from Android 12; after a title taking the rest of the line, at its end. Those
+ * that fit in their order in half of what the title has with them, the widget's width but what the rest of the line
+ * takes, `beside`, as the app cuts them off; in a row of their own, the title's drawing ten at most. */
+@Composable
+internal fun TitleBadges(badges: List<Badge>, beside: Dp, scale: Float) {
+    val colors = LocalColors.current
+    val fit = fitting(LocalContext.current, badges, (LocalSize.current.width - beside) / 2, scale, colors.face(colors.medium))
+    if (fit.isEmpty()) return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        for (b in fit) {
+            Spacer(GlanceModifier.width(BADGE_SPACE))
+            Text(
+                b.text,
+                GlanceModifier.background(colors.badgeGround(b.color)).cornerRadius(5.dp).padding(horizontal = 6.dp * scale, vertical = 1.dp),
+                style = TextStyle(color = colors.badge(b.color), fontSize = 12.sp * scale, fontWeight = colors.medium, fontFamily = colors.font),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private val BADGE_SPACE = 6.dp
+
+/** Of `badges`, those that fit in `room` in their order, as drawn in `face`, each with its space before; five at most,
+ * a row drawing ten. */
+private fun fitting(context: Context, badges: List<Badge>, room: Dp, scale: Float, face: Typeface): List<Badge> {
+    var left = room
+    val fit = mutableListOf<Badge>()
+    for (b in badges.take(5)) {
+        left -= taken(context, b.text, BADGE_SPACE + 12.dp * scale, scale, face)
+        if (left < 0.dp) break
+        fit += b
+    }
+    return fit
+}
+
+/** What text `text`, should there be one, takes of a line drawn at 12sp × `scale` in `face`, `space` before it: as wide
+ * as a TextView makes itself, in whole pixels. */
+internal fun taken(context: Context, text: String?, space: Dp, scale: Float, face: Typeface): Dp {
+    if (text == null) return 0.dp
+    val metrics = context.resources.displayMetrics
+    val paint = Paint().apply {
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f * scale, metrics)
+        typeface = face
+    }
+    return space + (ceil(paint.measureText(text)) / metrics.density).dp
 }
 
 /** The circle at the start of a task's row, drawn over the start of what opens it, in the colours of
@@ -324,7 +390,7 @@ class CompleteAction : ActionCallback {
 }
 
 /** How long a task ticked off stays in the list, as in the app (`apps/web/src/views/marks.tsx`). */
-private const val LINGER_MS = 900L
+private const val LINGER_MS = 1200L
 
 /** Runs `fetch`, telling the user should it fail. */
 internal suspend fun refreshing(context: Context, fetch: suspend () -> Unit) {

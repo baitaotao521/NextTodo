@@ -3,7 +3,7 @@
 // first shown, being large and not needed to start (`lazyMarkdown`).
 
 import { File as FileIcon } from "lucide-react";
-import { Children, isValidElement, type ReactNode } from "react";
+import { Children, isValidElement, type MouseEvent, type ReactNode } from "react";
 import Markdown, { type Components, defaultUrlTransform, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Attachment } from "../api/types/Attachment";
@@ -37,6 +37,17 @@ export function own(children: ReactNode): ReactNode[] {
     else parts[parts.length - 1].push(c);
   }
   return parts.map((p, i) => (i % 2 || p.every((c) => typeof c === "string" && !c.trim()) ? p : <div key={i} className="ck-own">{p}</div>));
+}
+
+/** Whether click `e` on a checklist item was in the margin beside its own words, not beside a list in it. */
+function beside(e: MouseEvent<HTMLLIElement>) {
+  return (
+    e.target === e.currentTarget &&
+    [...e.currentTarget.children].some((c) => {
+      const r = c.getBoundingClientRect();
+      return c.classList.contains("ck-own") && e.clientY >= r.top && e.clientY < r.bottom;
+    })
+  );
 }
 
 /** Of the syntax tree, what turning line breaks into breaks needs. */
@@ -203,8 +214,8 @@ export function Description({
               {...props}
               className={`ck${checked ? " on" : ""}`}
               onClick={(e) => {
-                // The box ticks it; the text is for editing, as the rest.
-                if (!onChange || !(e.target instanceof Element && e.target.closest(".box"))) return;
+                // The box ticks it, and the margin beside its words; the words are for editing, as the rest.
+                if (!onChange || !(e.target instanceof Element && (e.target.closest(".box") || beside(e)))) return;
                 e.stopPropagation();
                 onChange(toggleLine(source, line));
               }}

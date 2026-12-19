@@ -1,6 +1,6 @@
 # FAQ
 
-The questions asked most in the QQ group. Each answer comes first; follow the links for the steps.
+The questions asked most in the QQ group and on GitHub. Each answer comes first; follow the links for the steps.
 
 ## Download and install
 
@@ -39,13 +39,25 @@ Yes, though it isn't on the App Store: install it with SideStore, signed with yo
 
 Yes. Phones and tablets on HarmonyOS 5 or later (HarmonyOS NEXT) have a HarmonyOS app. It isn't on AppGallery: a sideloading tool signs and installs it with your own Huawei account, see [HarmonyOS](./install#harmonyos). Huawei phones on HarmonyOS 4 and earlier take the Android installer: follow the [Android](./install#android) steps.
 
+### On HarmonyOS, installing says the app identity in pack.info doesn't match the HAP's manifest {#harmony-identity}
+
+The package is from before 1.1. Download `NextTodo-harmony.hap` of 1.1 or later and install it again as in [HarmonyOS](./install#harmonyos).
+
 ### The Android app opens blank, or says “The system WebView needs updating”? {#webview}
 
 NextTodo's pages are shown by the phone's Android System WebView, which must be version 99 or later; phones without Google's services often keep the version they shipped with. Search for “Android System WebView” in the app store and update it (if it isn't there, update the phone's system), then open NextTodo again.
 
+### On Android, installing says the package contains no certificates {#apk-certificates}
+
+The package didn't download completely. Delete it, download `NextTodo-android.apk` again and install it; if it keeps coming down incomplete, download it in another browser.
+
 ### Does it work on Linux? {#linux}
 
-Yes. For x86_64 computers there are deb, rpm and AppImage installers, and for ARM64 ones a deb and an rpm, see [Linux](./install#linux). `nexttodo-linux-x64` and `nexttodo-linux-arm64` on the release page are the command line, and `nexttodo-server-linux-*.tar.gz` the [server](./server#no-docker); neither is the app.
+Yes. For x86_64 computers there are deb, rpm and AppImage installers, and for ARM64 ones a deb and an rpm, see [Linux](./install#linux). The deb and the rpm use the system's WebKitGTK 4.1, which Ubuntu 22.04, Debian 12, Fedora 38, UOS V25, deepin 23 and later have; older systems such as UOS 20 lack it and can't install them, but can use the [web version](./install#web). `nexttodo-linux-x64` and `nexttodo-linux-arm64` on the release page are the command line, and `nexttodo-server-linux-*.tar.gz` the [server](./server#no-docker); neither is the app.
+
+### Is there a portable version for Windows? {#portable}
+
+No. System notifications, and coming back to the app from the browser, rely on what the installer registers with Windows, and updates install a new setup package too. Double-clicked, the installer installs for you only and needs no administrator rights; see [Windows](./install#windows).
 
 ## The two ways to use it, and syncing
 
@@ -88,7 +100,9 @@ This drive overwrites files that are already there. When several devices sync at
 
 ### What happens to a second device's data when it turns on cloud drive sync? {#second-device}
 
-When the drive already has data, the device turning it on later asks first, then replaces all its data with the drive's; the two aren't merged. So turn it on first on the device with the most data, then have the others join.
+When the drive already has data, the device turning it on later asks first, then replaces all its data with the drive's; the two aren't merged: tasks depend on each other, and two copies changed apart can't be made into one. So turn it on first on the device with the most data, then have the others join.
+
+When both devices already have many tasks, copy the tasks on the device joining later as text or take screenshots before turning it on, then hand them to [AI organizing](./ai) to add them again.
 
 ### Does cloud drive sync happen by itself? {#auto-sync}
 
@@ -98,10 +112,19 @@ Yes. Changes reach other devices within tens of seconds, and the app syncs once 
 
 For tasks alone, yes. The free plan limits requests and monthly traffic, and several devices together stay within it; attachments and images use the most traffic.
 
-### Can I use Baidu Netdisk or OneDrive? {#other-drives}
+### Can I use Baidu Netdisk, OneDrive, Google Drive or Dropbox? {#other-drives}
 
-No. A drive must support WebDAV or S3 to sync through, like Nutstore (WebDAV), object storage like Qiniu (S3), or WebDAV on a NAS. See [Sync through a cloud drive](./local#drive) for what to fill in.
+Not directly. A drive must support WebDAV or S3 to sync through, like Nutstore (WebDAV), object storage like Qiniu (S3), or WebDAV on a NAS; outside China there are Koofr (WebDAV) and object storage like AWS S3 and Cloudflare R2 (S3). Turning sync on checks first whether the drive works; see [Sync through a cloud drive](./local#drive) for what to fill in.
 
+If you want your data in one of those drives:
+
+- Just a backup: in "Settings → Local mode", tap "Backup" and save the file in the drive's synced folder on your computer. With a server, tap your account at the top of Settings, then "Export backup"; an admin can also have the server upload its daily snapshot to a WebDAV or S3 drive, see [Backup](./server#backup).
+- Sync between devices: [OpenList](https://github.com/OpenListTeam/OpenList) can serve these drives over WebDAV for you to fill in, but it needs a computer or NAS that stays on to run it.
+
+
+### Can I sync through Tencent Cloud COS? {#cos}
+
+Yes, as S3; see [Tencent Cloud COS](./local#cos) for what to fill in.
 
 ### WebDAV on a NAS behind a tunnel or reverse proxy says "The drive refused the request (HTTP 415)" {#webdav-proxy}
 
@@ -173,11 +196,43 @@ A repeating task stays in Next with its next due date. To keep it out until it's
 
 To focus on the next few days, you can also tap the title of the "Later" group to fold that group. Which groups are folded is remembered on this device.
 
+### How do I set up a meeting, with a start and an end? {#meetings}
+
+Set the start time to when it begins and the due time to when it ends, on the same day: on the calendar's timeline it's a block from start to end, and so it is in the system calendar and calendar subscriptions; with the start on another day, it's drawn at the due time alone. Before its start it isn't in Next; for what's coming, use the calendar's Week or Timeline. For reminders, pick "At start", "15 min before start" and the like, which go by the start time.
+
+### How do I archive finished projects? {#archive}
+
+Make an "Archive" folder, choose "Hide from Next" in its menu, drag finished projects' folders into it, and fold it up. Tasks left undone in them stay out of Next, and you can still open and search them.
+
 ### I want to see what's coming up in the next few days {#upcoming}
 
 Next lists only what you can do now. For the next few days, see the [calendar](./basics#calendar): tasks sit on the days they're due, including those whose start time hasn't come and those waiting for prerequisites, in gray.
 
+### Stopping a repeating task for a while {#pause}
+
+Choose "Pause" in its menu or details: it stays in its folder, greyed out, out of Next and the calendar, with no reminders. "Resume" picks it up again, the next time from today if its due date has passed; see [Pausing](./basics#pause).
+
+### Throwaway tasks: I don't want them in "Done" once done {#no-record}
+
+Delete them instead of completing them. On phones, set swiping left or right to "Delete" in "Swiping tasks" in "Settings → Lists and adding", and a swipe deletes. Deleted tasks stay in History for 90 days, so a mistake can be undone; see [Can I get a deleted task back?](#restore)
+
 ## Reminders
+
+### How many reminders can a task have? {#several-reminders}
+
+Up to 100, more than you'll need. In the details, tap the reminders chip ("+" then "Reminders" when none is set); the menu takes several picks: common ones by the due time and by the start time, and "Custom…" for the rest: minutes, hours or days before, or a time some days before (up to 30 days either way), or a time on a set day. Make the ones you use often default reminders in "Settings → Reminders": setting a due or start time adds the ones counted from it. See [Due dates and reminders](./basics#due-dates-and-reminders).
+
+### Can a reminder come again if I don't deal with it? {#remind-again}
+
+Yes. In the phone and computer apps, turn on "Remind again if not handled" in "Settings → Reminders": a reminder that pops up and isn't dealt with comes again every 5, 10 or 30 minutes, at most 5 more times; opening the notification, completing the task or snoozing it ends that. HarmonyOS differs; see [Reminders on HarmonyOS are easy to miss](#harmonyos-alerts).
+
+### When is the daily digest sent? {#digest}
+
+"Daily digest" is a built-in plugin, off by default: turn it on in "Settings → Plugins", and change its time in "Settings → Reminders" (21:00 by default). At that time, if any tasks due today or overdue are still open, one notification lists them; with all of them done, none comes.
+
+### Can it remind me by location? {#location}
+
+Not for now. Reminding you on arriving at or leaving a place keeps the phone locating itself in the background, which drains the battery, and needs location access set to "Allow all the time". To see what's for a place once you're there: tag the tasks #office, #supermarket and so on, tick the tag in the filter of "Next", keep it with "Save", and switch to it with one tap when you arrive; see [Tags](./basics#tags).
 
 ### On Android, notifications come on time but silently, without popping up at the top of the screen {#silent}
 
@@ -192,7 +247,7 @@ When these notifications are turned down or silenced, the row says "“Reminders
 
 ### In Android's notification settings, how do "Reminders" and "Reminders (with the card)" differ? {#two-channels}
 
-Both are NextTodo's reminders. With "Pop-up reminders" on, a card pops up at the bottom of the screen on time, and the notification then goes through "Reminders (with the card)": it sounds and vibrates as usual, but no banner pops up at the top, so the same reminder doesn't show twice. The two can have different sounds.
+Both are NextTodo's reminders. With "Pop-up reminders" on, a card pops up at the bottom of the screen on time, and the notification then goes through "Reminders (with the card)": it sounds and vibrates as usual, but no banner pops up at the top, so the same reminder doesn't show twice. The two can have different sounds. Plugins' notifications come in "Plugin notifications" and "Plugin notifications (with the card)" the same way.
 
 ### On Android, reminders stop soon after the app goes to the background {#background}
 
@@ -200,12 +255,17 @@ On time, the system wakes the app to send a reminder. When the system freezes th
 
 1. In the app's "Settings → System", tap "Open settings" on the "Autostart and battery" row.
 2. Allow autostart, and set the battery saver to "No restrictions". On Xiaomi, Redmi and other HyperOS phones, autostart alone, or adding the app to the battery optimization whitelist alone, isn't enough.
+3. If reminders still come late or not at all (on OPPO and OnePlus phones, say), turn on "Alarm mode" in "Settings → Reminders": reminders are set as alarms, which usually come on time more reliably, though the status bar may show an alarm icon.
 
 When the server you're connected to can send email, you can also turn on [email reminders](./basics#email) in "Settings → Reminders → Email", to see them in your inbox even if the phone stayed quiet.
 
 ### No reminders on the computer {#desktop-reminders}
 
 The computer app must be running. Closing its window is fine: it's still in the menu bar or tray; after "Quit" in the icon's right-click menu, it no longer reminds you. To have it run when you log in, turn on "Launch at login" in "Settings → System". The web version doesn't pop up reminders; [email reminders](./basics#email) can stand in.
+
+### Can I get reminders on my watch? {#watch}
+
+Yes. A watch shows the notifications your phone passes on: allow NextTodo in the notification settings of the watch's companion app (Huawei Health, Mi Fitness, Wear OS and the like); with an iPhone and an Apple Watch, turn NextTodo's notifications on in the iPhone's Watch app.
 
 ### Can the HarmonyOS app send reminders by email, QQ or DingTalk? {#harmonyos-push}
 
@@ -218,6 +278,8 @@ On HarmonyOS, reminders come from the system Calendar and look the way its notif
 - tick banners (横幅通知), so they pop up at the top of the screen;
 - turn silent notifications (静默通知) off, pick a ringtone (铃声) and turn vibration (振动) on;
 - to keep them at the top of the shade, set priority notifications (优先通知).
+
+If you might not feel it in your pocket, turn on "Remind again if not handled" in NextTodo's "Settings → Reminders": after its time a reminder comes 3 more times at the interval you pick, and stops once the task is completed.
 
 HarmonyOS doesn't let sideloaded apps set alarms, and Calendar has no option to make an event ring like one, so a reminder can't keep ringing until you dismiss it.
 
@@ -232,6 +294,10 @@ No, and you don't need a server either: it works in local mode too. It uses an A
 ### How do AI and "Agents" differ? {#ai-vs-agent}
 
 AI is a feature in the app: write a passage, and the model you set up turns it into tasks. Agents are AI coding assistants on your computer like Claude Code and Codex, managing your tasks through the command line or MCP; see [Connect agents](./agent). If you don't use such tools, you can ignore "Agents" in the settings.
+
+### Can AI change tasks I already have? {#ai-edit}
+
+Yes, with "AI organize": open the folder, tap the wand button before "…" by its title, and write what to change, say "Move the weekly meeting to Thursday and delete Buy milk". Once you tap "Organize", AI suggests first and changes them only once you confirm; with "Apply when done" ticked, it changes them as soon as it's done. See [Organize existing tasks](./ai#tidy). ✦ in the quick add bar is AI adding, which only makes new tasks.
 
 ### I set up AI on the computer. Can I use it on my phone? {#ai-other-devices}
 
@@ -255,6 +321,8 @@ Used on the device, the app reaches the model itself; connected to a server, the
 
 They can't be imported directly. Copy the lists as text, or take screenshots, and hand them to [AI](./ai) a batch at a time: it fills in due times, repeats and dependencies. For screenshots, the model must read images ("Read images" on in the setup).
 
+With many tasks from years of use, export a CSV file from TickTick on the web, then hand it to an [agent connected to NextTodo](./agent) with "Read and write" access on a computer (WorkBuddy, Claude Code and the like) to read and add in batches, without AI's limit of 10,000 characters at a time.
+
 From Outlook, Google Calendar and others that export .ics files, open the exported file in a text editor and copy its contents to AI a part at a time: up to 10,000 characters each time, in several goes for many events. Where nothing can be exported (like a phone's own calendar), take screenshots of the event list and hand them over.
 
 ### Can I add tasks straight from WeChat? {#wechat}
@@ -271,7 +339,7 @@ Without AI, common phrasings in the add box such as "report tomorrow 3pm", "meet
 
 ### Can I make a process a template to reuse? {#template}
 
-Yes. Put the process's tasks and dependencies in a folder; to use it, tap "…" at the top of the folder page and choose "Copy…" under "More" to copy it with its subfolders, attachments and dependencies, then rename the copy; see [Folders](./basics#folders).
+Yes. Put the process's tasks and dependencies in a folder; to use it, tap "…" at the top of the folder page and choose "Copy…" under "More" to copy it with its subfolders, attachments and dependencies, then rename the copy; see [Folders](./basics#folders). The template itself isn't to do: tick "Hide from Next" under "More" in its "…" menu, and its tasks stay out of Next, unless you pick the folder in Next's filter.
 
 ### Can I make subtasks? {#subtasks}
 
@@ -280,11 +348,37 @@ There are no separate subtasks; pick what fits:
 - A few small steps, ticked off as they're done: write them in the description as a checklist. Lines starting with `- [ ] ` can be ticked right there.
 - Steps that each need their own due date, reminders or assignee: make them tasks and link them in order, and Next shows only the step you can do now, see [Set dependencies](./basics#set-dependencies). Many steps can go in a folder of their own.
 
+### Can folders have folders inside? {#nested-folders}
+
+Yes, as many levels as you like. Right-click a folder, or tap its "…", and choose "New subfolder" to make one inside it.
+
+### Can new tasks be due today or tomorrow by default? {#default-due}
+
+There's no such default: tasks added without a due date are mostly "when I get to it", and due today or tomorrow by default they'd all be overdue in a day or two. For one due today or tomorrow, put the day in the title, like "report tomorrow"; see [A time I typed in the add box wasn't picked up](#typed-time). Or pick the day in the calendar and add it there.
+
+### Can I add tasks by voice? {#voice}
+
+Use your keyboard's voice input to say it into the add box, then tap the arrow at its right, and it's a task. Saying several things in one go? First tap ✦ in the add box to switch to AI add (with a model set up first), and when you're done tap the arrow to hand it to the AI, which splits it into tasks; see [AI](./ai).
+
+### Can I add and complete tasks from Raycast or Alfred? {#launchers}
+
+Yes, with the command line: first [install the command line](./agent#cli), then create a "Read and write" token at the bottom of the "Connect an agent" dialog and set the environment variables the page shows; see [Clients that only speak MCP](./agent#mcp). Then call it from a Raycast Script Command or an Alfred Workflow: `nexttodo add` adds, `nexttodo next` lists what you can do now, `nexttodo done` completes.
+
 ## Servers
+
+### Pulling the Docker image is slow or times out {#slow-pull}
+
+Most likely the server can't reach GHCR (`ghcr.io`). Pull from a GHCR mirror in mainland China instead, or from Docker Hub (`juniexd/nexttodo`, which a NAS with a registry mirror set up speeds up); see [Start NextTodo](./server#start). Or skip Docker and run the server program directly; see [Without Docker](./server#no-docker).
 
 ### Can a NAS at home be the server? Do I need a domain? {#nas}
 
 Yes. Any NAS that runs Docker, like Synology, will do: follow [Deploy a server](./server), or [this section](./server#nas-gui) when deploying in the NAS's Docker app. Used only on your home network, or in a mesh network like Tailscale or ZeroTier, it needs no domain: write the NAS's IP and port in the app, see [Plain HTTP](./server#http). To reach it directly from the internet, better give it a domain and an HTTPS certificate.
+
+### The browser opens it, but the app says the server's HTTPS certificate is invalid {#certificate}
+
+Most likely the certificate chain is incomplete: the server sends only the site's own certificate, without the intermediate one. Browsers usually fill it in; some apps can't. Switch the reverse proxy's certificate to the full chain (fullchain); how to check and fix it is in [Check](./server#check). Older versions of the app say they can't reach the server instead.
+
+Other causes: the certificate has expired, it's for another name than the address written in the app (say, it's for a domain and the app has the IP), or it's self-signed. Used only on your local network, the server can also do [plain HTTP](./server#http).
 
 ### create-admin didn't ask for a password and failed {#create-admin}
 
@@ -330,6 +424,10 @@ Next and Agenda can shrink to 1 cell. A widget is placed at its default size: on
 
 To keep a few countdowns in a small widget: give those tasks one tag, then place a Next widget, and in "Settings → Widgets" have it show only that tag with "Due date" set to "Days left". Then shrink it to 2×2.
 
+### Too many all-day tasks for a widget {#many-all-day}
+
+Use the "Agenda" or "Week" widget, which lists each day's tasks; the "Timeline" widget can be made taller to fit more.
+
 ### Where does the Agenda widget get its events? {#agenda-widget}
 
 They're the tasks with due dates, listed by day: overdue first, then the 7 days from today. There's nothing else to add: a task due in those days shows there.
@@ -354,6 +452,16 @@ Yes. Make a subscription link in "Settings → System → Calendar subscription"
 
 The subscription comes from the server you're connected to, which must be running and reachable. In local mode it's the address of the computer's "Let other devices connect": while that computer sleeps, the app is closed or it's on another network, the calendar app can't read it, and its next refresh after that works again. The calendar app must also be on the same network as the computer.
 
+Outlook and Google Calendar read it from Microsoft's and Google's servers, not from your computer or phone: the address must open over HTTPS from the internet. A LAN address or a local mode address can't be read by them: the subscription keeps failing, and "Calendar subscription" in NextTodo keeps showing "Never read". To use them, run a [server](./server) reachable over HTTPS from outside; a local mode address is for calendars on the same network only, such as Apple Calendar.
+
+### The calendar is full of repeating tasks {#calendar-repeats}
+
+Tasks repeating every day or week are drawn on NextTodo's calendar each time. To see only the current time, tap the filter button in the calendar's title row and turn off "Later times of repeating tasks"; to hide what's done too, turn off "Done tasks". Both are kept on this device and apply to NextTodo's calendar only: a calendar app subscribed to yours still lists the later times.
+
+### Can I get a deleted task back? {#restore}
+
+Yes. Tap "Undo" on the bar after deleting; missed it? Go to "Settings → History", switch to "Deleted" at the top, and undo that change there; see [History](./basics#log). History keeps 90 days and lists the last 7 at first: for older ones tap "Show changes older than 7 days" at the bottom, then "Load more" if it's not there yet.
+
 ### Can important tasks be marked on the calendar? {#calendar-marks}
 
 Yes. Give them one tag (say #important), open it in "Settings → Tags" and turn on "Mark in the month view": on the day such a task is due, the tag's name shows under the date in the month view.
@@ -362,10 +470,43 @@ Yes. Give them one tag (say #important), open it in "Settings → Tags" and turn
 
 A backup is a `.tar` file with all tasks, folders, attachments and history, which the app's "Restore" puts back whole; see [Backup](./local#backup). It isn't text for people to read, and it doesn't include the AI setup.
 
+### Where are attachments stored on my computer? {#attachment-files}
+
+With a server, attachments are stored on the server in `data/files/`; see [the server's backups](./server#backup). In local mode, they're in the app's data folder on this device:
+
+| System | Location |
+|---|---|
+| macOS | `~/Library/Application Support/cn.juniexd.nexttodo/local/db/files/` |
+| Windows | `%APPDATA%\cn.juniexd.nexttodo\local\db\files\` |
+| Linux | `~/.local/share/cn.juniexd.nexttodo/local/db/files/` |
+| Phones | In the app's private storage, out of sight |
+
+The files are named by ID, without their original names or extensions, which live in the database, so they aren't meant to be browsed. To get an attachment out, use "Save to…" in its "…" menu ("Download" in a browser); to back up, use the app's [backup](./local#backup): copying this folder alone can't be restored.
+
 ### Completing a task on the computer makes no sound {#done-sound}
 
 The sound when done is off by default, and set on each device: turned on on the phone, it also needs picking under "Sound when done" in "Settings → Lists and adding" on the computer. Tasks completed from notifications, reminder cards and widgets make no sound.
 
 ### Installing a plugin says "Can't reach GitHub" {#plugin-github}
 
-Community plugins and installs from GitHub are downloaded by the server (in local mode, by this device), so they fail when the server can't reach GitHub. On a device that can open GitHub, go to the plugin's repository, download `plugin.zip` of the latest version under Releases, and use "Install from file" in "Settings → Plugins → Add plugin". Plugins installed from a file don't update by themselves: download new versions the same way and use "Update from file" on the plugin's page; see [Using plugins](./using-plugins).
+Community plugins and installs from GitHub are downloaded by the server (in local mode, by this device), so they fail when the server can't reach GitHub. With a server, no proxy on your phone or computer helps; in local mode, NextTodo on this device must be able to reach GitHub. On a device that can open GitHub, go to the plugin's repository, download `plugin.zip` of the latest version under Releases, and use "Install from file" in "Settings → Plugins → Add plugin". Plugins installed from a file don't update by themselves: download new versions the same way and use "Update from file" on the plugin's page; see [Using plugins](./using-plugins).
+
+### Every change shows a bar with "Undo": can I turn it off? {#undo-notice}
+
+Yes. Turn off "Notice" under "Undo" in "Settings → Lists and adding", and undo from History instead; changes agents make still show it. See [Undo](./basics#undo).
+
+### Swiping a task does nothing {#swipe}
+
+By default swiping does nothing, so that it can't be done by mistake. In "Settings → Lists and adding → Swiping tasks", choose what swiping left and right does: Done, Reschedule, Move to, More or Delete.
+
+### Can I keep notes and memos? {#notes}
+
+NextTodo itself has no separate notes. Make a "Memos" folder and tick "Hide from Next" under "More" in its "…" menu; keep one task per note there, with the text in its description, in Markdown; see [Concepts](./basics#concepts). For an interface made for notes, a [plugin](./plugins) can do it.
+
+### For a daily or weekly report, can I see what I got done? {#recap}
+
+Yes. Turn on the built-in plugin "Recap" in "Settings → Plugins", and the "Done" page gets a "List"/"Recap" switch: in "Recap", see for a day, week, month, quarter, year or a span of your own what was completed and what is overdue, and copy it as text.
+
+### How do I keep track of something done several times a day, like drinking water? {#times-a-day}
+
+With the "Habits" plugin: install it from Community plugins in "Settings → Plugins → Add plugin", and make a habit of a number of times a day: each tap adds one, enough makes the day count, and the count starts over the next day; see [Use plugins](./using-plugins).

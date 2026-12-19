@@ -1,7 +1,8 @@
 //! What a change did, entity by entity, before and after.
 
 use super::{
-    AiJob, Attachment, Completion, Dependency, Device, Folder, Person, Plugin, PluginBadge, PluginData, Prefs, ReminderHandle, Share, Task,
+    AiJob, Attachment, Completion, Dependency, Device, Folder, Person, Plugin, PluginBadge, PluginData, PluginMark, Prefs, ReminderHandle,
+    Share, Task,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -31,15 +32,39 @@ pub enum Effect {
     PluginData(Change<PluginData>),
     /// A badge of one of the user's plugins, seen by the user alone.
     PluginBadge(Change<PluginBadge>),
+    /// A mark of one of the user's plugins on a day, seen by the user alone.
+    PluginMark(Change<PluginMark>),
     /// How the user last handled a task's reminder, seen by the user alone.
     ReminderHandle(Change<ReminderHandle>),
 }
 
 impl Effect {
+    /// The change that takes this one back: what it made, deleted; what it deleted, made; before and after
+    /// the other way round.
+    pub fn reversed(self) -> Self {
+        match self {
+            Self::Folder(c) => Self::Folder(c.reversed()),
+            Self::Task(c) => Self::Task(c.reversed()),
+            Self::Dependency(l) => Self::Dependency(l.reversed()),
+            Self::Completion(l) => Self::Completion(l.reversed()),
+            Self::Attachment(c) => Self::Attachment(c.reversed()),
+            Self::AiJob(c) => Self::AiJob(c.reversed()),
+            Self::Share(c) => Self::Share(c.reversed()),
+            Self::Person(c) => Self::Person(c.reversed()),
+            Self::Prefs(Updated { before, after }) => Self::Prefs(Updated { before: after, after: before }),
+            Self::Device(c) => Self::Device(c.reversed()),
+            Self::Plugin(c) => Self::Plugin(c.reversed()),
+            Self::PluginData(c) => Self::PluginData(c.reversed()),
+            Self::PluginBadge(c) => Self::PluginBadge(c.reversed()),
+            Self::PluginMark(c) => Self::PluginMark(c.reversed()),
+            Self::ReminderHandle(c) => Self::ReminderHandle(c.reversed()),
+        }
+    }
+
     pub fn completion_edit<'a>(before: &'a Self, after: &'a Self) -> Option<(&'a Completion, &'a Completion)> {
         match (before, after) {
             (Self::Completion(Link::Removed(b)), Self::Completion(Link::Added(a)))
-                if b.task_id == a.task_id && b.due == a.due && b.again == a.again && b.done != a.done =>
+                if b.task_id == a.task_id && b.due == a.due && b.again == a.again && (b.done != a.done || b.deleted != a.deleted) =>
             {
                 Some((b, a))
             }
@@ -57,6 +82,16 @@ pub enum Change<T: Clone> {
     Deleted(T),
 }
 
+impl<T: Clone> Change<T> {
+    fn reversed(self) -> Self {
+        match self {
+            Self::Created(t) => Self::Deleted(t),
+            Self::Updated { before, after } => Self::Updated { before: after, after: before },
+            Self::Deleted(t) => Self::Created(t),
+        }
+    }
+}
+
 /// What is only ever changed, never made or deleted.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct Updated<T> {
@@ -71,6 +106,15 @@ pub struct Updated<T> {
 pub enum Link<T: Clone> {
     Added(T),
     Removed(T),
+}
+
+impl<T: Clone> Link<T> {
+    fn reversed(self) -> Self {
+        match self {
+            Self::Added(t) => Self::Removed(t),
+            Self::Removed(t) => Self::Added(t),
+        }
+    }
 }
 
 /// How `Change` and `Link` look in JSON: `before` is `null` for a creation, `after` for a deletion.

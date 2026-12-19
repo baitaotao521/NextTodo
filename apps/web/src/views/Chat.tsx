@@ -6,7 +6,7 @@ import { ChevronDown, CircleAlert, File as FileIcon, Folder as FolderIcon, Image
 import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError, api, apiStream } from "../api/http";
-import type { AiAsk } from "../api/types/AiAsk";
+import type { AiChatAsk } from "../api/types/AiChatAsk";
 import type { AiChatId } from "../api/types/AiChatId";
 import type { AiChatSummary } from "../api/types/AiChatSummary";
 import type { AiMessage } from "../api/types/AiMessage";
@@ -218,7 +218,7 @@ export function AiChat({ folder }: { folder: FolderId | null }) {
     let answer = "";
     let messageId: string | undefined;
     let jobId: string | null = null;
-    let ask: AiAsk | null = null;
+    let ask: AiChatAsk | null = null;
     let answerChatId = chatId;
     try {
       const res = await apiStream(
@@ -482,7 +482,7 @@ export function AiChat({ folder }: { folder: FolderId | null }) {
 }
 
 /** The question a reply asks, with its suggested choices: picking one says it back. */
-function AskOptions({ ask, busy, onPick }: { ask: AiAsk; busy: boolean; onPick(option: string): void }) {
+function AskOptions({ ask, busy, onPick }: { ask: AiChatAsk; busy: boolean; onPick(option: string): void }) {
   return (
     <section className="chat-ask" aria-label="AI 想确认">
       <p className="chat-ask-q">{ask.question}</p>

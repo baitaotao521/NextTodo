@@ -1,7 +1,7 @@
-// What goes into a plugin's frame (docs/design/plugins.md#运行): its HTML file, with NextTodo's content
+// What goes into a plugin's frame (docs/design/plugins/runtime.md): its HTML file, with NextTodo's content
 // security policy, look, `nt` and components put in before anything of its own.
 
-import type { Context } from "./api";
+import { AUTH_REDIRECT, type Context } from "./api";
 import client from "./client.ts?script";
 import components from "./components.ts?script";
 import css from "./frame.css?raw";
@@ -30,7 +30,7 @@ const attribute = (value: string) => value.replaceAll("&", "&amp;").replaceAll('
 /** The frame's document: `html`, the plugin's file, after what NextTodo puts first, before anything of
  * the file's: the head the parser makes for it takes the file's `<html>` and `<head>` in. */
 export function srcdoc(html: string, { network, context, look }: { network: string[]; context: Context; look: Look }): string {
-  const start: Start = { context, look };
+  const start: Start = { context, look, redirect: AUTH_REDIRECT };
   return (
     "<!doctype html>" +
     `<meta http-equiv="Content-Security-Policy" content="${attribute(policy(network))}">` +

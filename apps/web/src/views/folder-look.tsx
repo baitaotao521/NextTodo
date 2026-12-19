@@ -56,12 +56,14 @@ import type { FolderId } from "../api/types/FolderId";
 import type { Task } from "../api/types/Task";
 import type { Board } from "../domain/board";
 import { type Hex, parseHex, roles } from "../domain/color";
-import { BLUE, FOLDER_COLORS, folderColor, hexOfColor } from "../domain/folder-color";
+import { BLUE, FOLDER_COLORS, OWN_PALETTE, type FolderPalette, folderColor, folderColors, hexOfColor } from "../domain/folder-color";
 import { useTaskColorsOn } from "../prefs";
 import { useCommit, useUndo, useView } from "../session";
+import { useFolderPalette } from "../theme";
 import { Modal, useFeedback } from "../ui/feedback";
 import { ColorPicker } from "../ui/color-picker";
 import { Swatch } from "../ui/controls";
+import { useReveal } from "../ui/reveal";
 import { Icon } from "../ui/icons";
 import { tint } from "../ui/tint";
 import { tr } from "../i18n";
@@ -114,6 +116,9 @@ const ICONS: [FolderIcon, LucideIcon, string][] = [
 
 const GLYPHS = new Map(ICONS.map(([key, icon]) => [key, icon]));
 
+/** Whether `code` is an icon folders can have, of this version. */
+export const isFolderIcon = (code: string): code is FolderIcon => GLYPHS.has(code as FolderIcon);
+
 /** The icon of a folder that looks as `look` says, `shared` with others or not. */
 const glyph = (look: Pick<Folder, "icon">, shared: boolean): LucideIcon =>
   (look.icon && GLYPHS.get(look.icon)) || (shared ? FolderUsers : FolderDefault);
@@ -123,13 +128,14 @@ const glyph = (look: Pick<Folder, "icon">, shared: boolean): LucideIcon =>
 export function useTaskColor(): (t: Task) => Hex | null {
   const { board } = useView();
   const on = useTaskColorsOn();
-  return (t) => (on ? folderColor(board, t.folder_id) : null);
+  const palette = useFolderPalette();
+  return (t) => (on ? folderColor(board, t.folder_id, palette) : null);
 }
 
-/** What gives an element of `className` folder `f`'s colour. */
-const folderTint = (board: Board, f: FolderId | null, className: string) => {
+/** What gives an element of `className` folder `f`'s colour, as `palette` has the presets. */
+const folderTint = (board: Board, f: FolderId | null, className: string, palette: FolderPalette) => {
   const color = f ? board.folder(f)?.color : null;
-  return tint(className, color ? hexOfColor(color) : null);
+  return tint(className, color ? hexOfColor(color, palette) : null);
 };
 
 /** The icon folder `f` shows: the one chosen, else a folder, with two people when it is shared; the
@@ -143,13 +149,14 @@ const folderIcon = (board: Board, f: FolderId | null): LucideIcon => {
 /** Whether folder `f` has a colour or icon chosen. */
 export const styled = (board: Board, f: FolderId | null): boolean => {
   const folder = f ? board.folder(f) : undefined;
-  return !!((folder?.color && hexOfColor(folder.color)) || folder?.icon);
+  return !!((folder?.color && hexOfColor(folder.color, OWN_PALETTE)) || folder?.icon);
 };
 
 /** Folder `f`'s icon in its colour, or the root's. */
 export function FolderGlyph({ board, id, size = 18, className = "" }: { board: Board; id: FolderId | null; size?: number; className?: string }) {
+  const palette = useFolderPalette();
   return (
-    <span {...folderTint(board, id, `folder-glyph${className && ` ${className}`}`)}>
+    <span {...folderTint(board, id, `folder-glyph${className && ` ${className}`}`, palette)}>
       <Icon of={folderIcon(board, id)} size={size} />
     </span>
   );
@@ -159,8 +166,9 @@ export function FolderGlyph({ board, id, size = 18, className = "" }: { board: B
  * the user's own colours by its `#rrggbb`. A newer server's that this version doesn't know shows by its
  * code. */
 export function LookValue({ field, code }: { field: "color" | "icon"; code: string }) {
+  const palette = useFolderPalette();
   if (field === "color") {
-    const hex = hexOfColor(code);
+    const hex = hexOfColor(code, palette);
     return (
       <span className="look-value">
         {hex && <span {...tint("look-dot", hex)} />}
@@ -182,23 +190,34 @@ export function FolderLookDialog({ board, folder: f, onClose }: { board: Board; 
   const commit = useCommit();
   const undo = useUndo();
   const { snack } = useFeedback();
-  // Only what the user picks: the rest stays as it is by then, changed meanwhile on another device, say.
-  const [picked, setPicked] = useState<{ color?: FolderColor | null; icon?: FolderIcon | null }>({});
-  const color = picked.color === undefined ? f.color : picked.color;
-  const icon = picked.icon === undefined ? f.icon : picked.icon;
-  // One of a newer version than this shows as the default, as it does elsewhere.
-  const hex = color && hexOfColor(color);
-  const own = ownColor(color);
-  const [picking, setPicking] = useState(false);
-  const setColor = (c: FolderColor | null) => setPicked((p) => ({ ...p, color: c }));
-  const setIcon = (i: FolderIcon | null) => setPicked((p) => ({ ...p, icon: i }));
-  const shared = board.sharedRoot(f.id) === f.id;
-  const save = () => {
+  // Only what the user picked: the rest stays as it is by then, changed meanwhile on another device, say.
+  const save = ({ color, icon }: Look) => {
     onClose();
     if (color === f.color && icon === f.icon) return;
     const r = commit([{ op: "folder.update", id: f.id, ...(color !== f.color && { color }), ...(icon !== f.icon && { icon }) }]);
     if (r) snack({ text: tr("已修改“{{name}}”的颜色和图标", { name: f.name }), action: tr("撤销"), onAction: () => undo(r.id) });
   };
+  return <LookDialog name={f.name} look={f} shared={board.sharedRoot(f.id) === f.id} onSave={save} onClose={onClose} />;
+}
+
+/** A colour and an icon, as folders have them. */
+export type Look = { color: FolderColor | null; icon: FolderIcon | null };
+
+/** The dialog that chooses a colour and an icon for `name`, from `look`, as folders have them, for a folder or a
+ * plugin (`nt.ui.pickLook`): `onSave` given them, `onClose` cancelled. `shared`, its default icon is a shared
+ * folder's. */
+export function LookDialog({ name, look, shared = false, onSave, onClose }: { name: string; look: Look; shared?: boolean; onSave(look: Look): void; onClose(): void }) {
+  const [picked, setPicked] = useState<Partial<Look>>({});
+  const color = picked.color === undefined ? look.color : picked.color;
+  const icon = picked.icon === undefined ? look.icon : picked.icon;
+  const palette = useFolderPalette();
+  // One of a newer version than this shows as the default, as it does elsewhere.
+  const hex = color && hexOfColor(color, palette);
+  const own = ownColor(color);
+  const [picking, setPicking] = useState(false);
+  const [custom, reveal] = useReveal<HTMLDivElement>();
+  const setColor = (c: FolderColor | null) => setPicked((p) => ({ ...p, color: c }));
+  const setIcon = (i: FolderIcon | null) => setPicked((p) => ({ ...p, icon: i }));
   const iconChoice = (value: FolderIcon | null, label: string, face: LucideIcon) => (
     <button key={String(value)} type="button" className="look-icon" aria-label={label} aria-pressed={value === icon} title={label} onClick={() => setIcon(value)}>
       <Icon of={face} />
@@ -213,7 +232,7 @@ export function FolderLookDialog({ board, folder: f, onClose }: { board: Board; 
           <button type="button" className="text-btn" onClick={onClose}>
             {tr("取消")}
           </button>
-          <button type="button" className="filled-btn" onClick={save}>
+          <button type="button" className="filled-btn" onClick={() => onSave({ color, icon })}>
             {tr("保存")}
           </button>
         </>
@@ -223,12 +242,12 @@ export function FolderLookDialog({ board, folder: f, onClose }: { board: Board; 
         <span {...tint("folder-glyph", hex)}>
           <Icon of={glyph({ icon }, shared)} size={28} />
         </span>
-        <span className="truncate">{f.name}</span>
+        <span className="truncate">{name}</span>
       </div>
       <h2 className="look-title">{tr("颜色")}</h2>
       <div className="color-choices">
         <Swatch label={tr("默认")} chosen={!hex} onChoose={() => (setColor(null), setPicking(false))} />
-        {FOLDER_COLORS.map(([key, name, hex]) => (
+        {folderColors(palette).map(([key, name, hex]) => (
           <Swatch key={key} label={name} color={hex} on={roles(hex).on} chosen={color === key} onChoose={() => (setColor(key), setPicking(false))} />
         ))}
         <Swatch
@@ -238,12 +257,17 @@ export function FolderLookDialog({ board, folder: f, onClose }: { board: Board; 
           rainbow
           chosen={own !== null}
           // From the colour there was, to change a little.
-          onChoose={() => (own ? setPicking(!picking) : (setColor(hex || BLUE), setPicking(true)))}
+          onChoose={() => {
+            if (own && picking) return setPicking(false);
+            if (!own) setColor(hex || BLUE);
+            setPicking(true);
+            reveal();
+          }}
         />
       </div>
       {/* Folded away, it keeps where it was dragged to: black or grey has no hue of its own. */}
       {own && (
-        <div hidden={!picking}>
+        <div ref={custom} hidden={!picking}>
           <ColorPicker value={own} onChange={setColor} />
         </div>
       )}

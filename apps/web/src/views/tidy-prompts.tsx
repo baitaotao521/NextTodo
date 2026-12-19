@@ -1,14 +1,14 @@
 // Quick instructions for tidying: requests kept in the account, put in by their names, and the pages
 // that change them (docs/ai.md#整理文件夹).
 
-import { ChevronRight, Pencil, Plus } from "lucide-react";
+import { ChevronRight, Pencil } from "lucide-react";
 import { useId, useState } from "react";
 import type { TidyPrompt } from "../api/types/TidyPrompt";
 import builtIn from "../../../../crates/core/src/model/tidy-prompts.json";
 import { MAX_TIDY_PROMPTS, blank, checkPromptName, checkPromptText } from "../domain/text";
 import { usePrefs, useSetPrefs } from "../session";
 import { Modal } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Icon, Plus } from "../ui/icons";
 import { language, tr } from "../i18n";
 
 /** The user's quick instructions, or until they change them, the one the app comes with, in the

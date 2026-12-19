@@ -4,7 +4,8 @@
 @keyframes push-in { from { transform: translateX(100%); box-shadow: -20px 0 40px rgba(0,0,0,.12); } }
 @keyframes pop-in { from { transform: translateX(-28%); opacity: .6; } }
 
-/* The bar's height: lower on the pages with no way back, where nothing is in it until scrolled. */
+/* The bar's height: lower on a tab's own pages, where nothing is in it until scrolled, or only a plugin's
+   way back to its levels. */
 .screen { --nav-h: calc(44px * var(--text-scale)); }
 .screen.top { --nav-h: calc(32px * var(--text-scale)); }
 .nav { position: absolute; z-index: 5; top: 0; left: 0; right: 0; height: calc(var(--nav-h) + var(--safe-top)); padding: var(--safe-top) 8px 0;
@@ -12,16 +13,18 @@
 .screen.scrolled .nav { background: var(--bar-bg); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); box-shadow: 0 .5px 0 var(--outline-variant); }
 .nav-title { font-size: 18px; font-weight: 600; opacity: 0; transition: opacity .2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 56vw; }
 .screen.scrolled .nav-title { opacity: 1; }
-.back-btn { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 8px 0 2px; color: var(--primary); font-size: 17px; justify-self: start; }
+.back-btn { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; min-height: 44px; padding: 0 8px 0 2px; color: var(--primary); font-size: 17px; justify-self: start; }
+/* One line in the bar's height: a long name of the folder above is cut short. */
+.back-btn span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .icon-btn { width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; color: var(--on-surface-variant); transition: background-color .15s, box-shadow .15s; }
 .icon-btn:active { background-color: var(--press); }
 .icon-btn.sm { width: 32px; height: 32px; }
 /* With a mouse, what lights up under it, hovered, pressed or on, is a circle of 32 round its icon; it is still
    40 to hit and to lay out. The smaller ones keep theirs. */
 @media (pointer: fine) { .icon-btn:not(.sm, .sb-fold, .fold-all, .md-tools *) { border: 4px solid transparent; background-clip: padding-box; } }
-:is(.cal-bar, .head-actions, .hero-actions) .icon-btn:is([aria-pressed="true"], .on) { background-color: var(--secondary-container); color: var(--on-secondary-container); }
+:is(.cal-bar, .head-actions, .hero-actions, .widget-list) .icon-btn:is([aria-pressed="true"], .on) { background-color: var(--secondary-container); color: var(--on-secondary-container); }
 
-.scroll { flex: 1; overflow-y: auto; padding-top: calc(var(--nav-h) + var(--safe-top)); padding-bottom: calc(var(--tabbar-h) + 84px); scroll-padding-top: calc(var(--nav-h) + var(--safe-top)); }
+.scroll { flex: 1; overflow-y: auto; padding-top: calc(var(--nav-h) + var(--safe-top)); padding-bottom: calc(var(--tabbar-h) + 84px); scroll-padding: calc(var(--nav-h) + var(--safe-top)) 0 calc(var(--tabbar-h) + 84px + 45px); }
 /* The time grid's page, and the month's with titles, keep their title row at the top, with the days
    under it. The bar is opaque at once: fading in, it would show the grid scrolled to the hour under it. */
 .screen.pinned .nav { background: var(--surface); transition: none; }
@@ -48,17 +51,17 @@
 .sync-line { display: flex; align-items: center; gap: 5px; max-width: calc(100% - 32px); margin: -6px 16px 0; padding: 6px 0; font-size: 13px; color: var(--outline); }
 .sync-line > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sync-line svg { flex: none; }
-.sync-line.warn { color: var(--warn); }
+/* Held up, the reason is written out whole, the icon by its first line: it says what to do. */
+.sync-line.warn { align-items: flex-start; color: var(--warn); }
+.sync-line.warn > span { white-space: normal; }
+.sync-line.warn svg { margin-top: calc((13px * var(--leading) - 14px) / 2); }
 .avatar { width: 36px; height: 36px; border-radius: 18px; background: var(--primary); color: var(--on-primary); font-weight: 600; font-size: 15px; display: grid; place-items: center; margin-bottom: 4px; }
-.tab .avatar { width: 26px; height: 26px; font-size: 12px; margin: 0; }
-/* Drawn as the other tabs' icons are till its tab is the one on: filled, it looked chosen. */
-.tab:not(.on) .avatar { width: 22px; height: 22px; font-size: 11px; background: none; color: inherit; box-shadow: inset 0 0 0 1.7px currentColor; }
 
 /* ---------- tab bar ---------- */
 .tabbar { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; min-height: var(--tabbar-h); padding-bottom: var(--safe-bottom);
   display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--bar-bg); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); box-shadow: 0 -.5px 0 var(--outline-variant); }
 .tab { min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); }
-.tab-ic { width: 56px; height: 30px; border-radius: 15px; display: grid; place-items: center; transition: background .25s; }
+.tab-ic { width: 56px; height: 30px; border-radius: 15px; display: grid; place-items: center; transition: background calc(.25s * var(--pace)); }
 .tab.on { color: var(--on-surface); }
 .tab.on .tab-ic { background: var(--secondary-container); color: var(--on-secondary-container); }
 /* On one line, as `--tabbar-h` has room for under the quick add, the largest text on a narrow phone too;
@@ -72,6 +75,29 @@
 .batch-bar .tab:disabled { opacity: .38; }
 .nav .batch-title { font-size: 18px; font-weight: 600; white-space: nowrap; }
 .nav .batch-all { justify-self: end; }
+
+/* The plugins' pages in a grid over the tab bar, a menu with a dialog's corners (docs/ui/plugins.md#插件网格);
+   `--grid-x` its room on each side, which views/PluginGrid.tsx grows it from the item by. */
+.grid-scrim { position: absolute; z-index: 59; inset: 0; background: rgba(0, 0, 0, .16); }
+.grid-scrim[data-state="open"] { animation: fade calc(.18s * var(--pace)); }
+.grid-scrim[data-state="closed"] { animation: fade-out calc(.12s * var(--pace)) var(--ease-exit) forwards; }
+.menu.plugin-grid { --grid-x: 12px; position: absolute; left: var(--grid-x); right: var(--grid-x); bottom: calc(var(--tabbar-h) + 8px); min-width: 0; max-height: 60%;
+  display: flex; flex-direction: column; overflow: hidden; padding: 4px 8px 8px; border-radius: 28px; }
+.plugin-grid-head { display: flex; align-items: center; justify-content: space-between; padding-left: 12px; }
+.plugin-grid-title { font-size: 13px; font-weight: 600; color: var(--on-surface-variant); }
+.plugin-tiles { min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(25%, 76px), 1fr)); }
+.plugin-tile { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 2px 10px; font-size: 12px; color: var(--on-surface); }
+.plugin-tile-ic { width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center; background: var(--group-bg); transition: background-color .15s; }
+.plugin-tile:is(.on, [data-pointed]) .plugin-tile-ic { background: var(--secondary-container); color: var(--on-secondary-container); }
+.plugin-tile.on .plugin-tile-title { color: var(--primary); }
+.plugin-tile > :not(.plugin-tile-ic) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-tile-sub { margin-top: -4px; font-size: 11px; color: var(--on-surface-variant); }
+.plugin-tiles.reordering > .plugin-tile { transition: transform .2s var(--ease); }
+.plugin-tile[data-lifted] { visibility: hidden; }
+/* A copy of the tile lifted follows the finger over the panel, a little bigger. */
+.tile-ghost { position: fixed; z-index: 61; margin: 0; pointer-events: none; scale: 1.08; animation: tile-lift .15s var(--ease); }
+.tile-ghost .plugin-tile-ic { box-shadow: var(--shadow-3); }
+@keyframes tile-lift { from { scale: 1; } }
 
 /* Android's quick add card: a sheet at the bottom, the app it is over showing dimmed above it. */
 .in-card, .in-card body, .app.card { background: transparent; }

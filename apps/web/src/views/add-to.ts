@@ -21,11 +21,11 @@ export function fixedAddTo(board: Board): FolderId | null | undefined {
   return to ? to.folder : undefined;
 }
 
-/** The folder picked on `page`, or else the one fixed, if it is still there and the user can add to it;
- * undefined for the bar's own default. */
+/** The folder picked on `page`, or else the one fixed, if it is still there, in the folder tree, and the user
+ * can add to it; undefined for the bar's own default. */
 export function useAddTo(board: Board, page: FilterPage): FolderId | null | undefined {
   const last = parse(useSyncExternalStore(onKept, () => localStorage.getItem(picked(page, board.me))));
-  return [last, fixedAddTo(board)].find((f) => f !== undefined && board.hasFolder(f) && board.editable(f));
+  return [last, fixedAddTo(board)].find((f) => f !== undefined && board.inTree(f) && board.editable(f));
 }
 
 export const pickAddTo = (user: string, page: FilterPage, f: FolderId | null) => keep(picked(page, user), JSON.stringify(f));

@@ -4,6 +4,7 @@
 
 import { type ReactNode, createContext, useCallback, useEffect, useRef, useState } from "react";
 import { useBack } from "./back";
+import { useKeyboardUp } from "./keyboard";
 import { useLeave } from "./leave";
 
 /** Opens the panel fully, where there is one: half open, its lower part is off screen, and what is
@@ -138,6 +139,30 @@ export function Sheet({ label, full: opensFull = false, onClose, children }: { l
       el.removeEventListener("touchend", onTouchEnd);
     };
   }, [opensFull]);
+
+  // Typed in a plugin's frame, whose fields tell no focus here, it opens fully as for the description: as the
+  // keyboard comes up there, or as the focus moves there with the keyboard up, which the page hears of as the focus
+  // leaves where it was, or, from another frame, as the frame says it moved (plugins/client.ts).
+  const keyboard = useKeyboardUp();
+  useEffect(() => {
+    if (!keyboard) return;
+    const el = sheet.current!;
+    const check = () => {
+      const a = document.activeElement;
+      if (a instanceof HTMLIFrameElement && el.contains(a)) setFull(true);
+    };
+    check();
+    const settled = () => setTimeout(check);
+    const heard = (e: MessageEvent<{ nt?: unknown } | null>) => e.data?.nt === "active" && settled();
+    el.addEventListener("focusout", settled);
+    addEventListener("blur", settled);
+    addEventListener("message", heard);
+    return () => {
+      el.removeEventListener("focusout", settled);
+      removeEventListener("blur", settled);
+      removeEventListener("message", heard);
+    };
+  }, [keyboard]);
 
   const mode = full ? "full" : "half";
   const openFully = useCallback(() => setFull(true), []);

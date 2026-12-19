@@ -1,4 +1,4 @@
-// What `nt.format.markdown` gives (docs/design/plugins.md#主题变量和组件): Markdown as NextTodo shows a
+// What `nt.format.markdown` gives (docs/design/plugins/theme.md): Markdown as NextTodo shows a
 // description, by its rules (ui/Markdown.tsx), as HTML with no raw HTML or script in it. Only links to web
 // pages stay links, which a frame opens with `nt.ui.openUrl`; a picture is what it says, frames loading none
 // but from where they ask. A checklist item carries its line, for `<nt-markdown checkable>` to tick it.

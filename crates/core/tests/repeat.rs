@@ -49,7 +49,7 @@ fn repeats_as_the_fixtures_say() {
         assert_eq!(c.repeat.next(&c.due, &c.today), c.next, "{}", c.name);
         if let (Some(start), Some(next)) = (&c.start, &c.next) {
             let at = c.time.clone().map(|time| DueAt { time, remind_before: vec![] });
-            let due = Due { date: c.due.clone(), at, remind_on: vec![], repeat: Some(c.repeat.clone()) };
+            let due = Due { date: c.due.clone(), at, remind_on: vec![], repeat: Some(c.repeat.clone()), from: None };
             assert_eq!(Some(due.next_start(start, c.start_time.as_ref(), next)), c.next_start, "{}", c.name);
         }
     }

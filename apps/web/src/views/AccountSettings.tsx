@@ -1,7 +1,7 @@
 // The account's settings (docs/ui/settings.md): the display name, the password, the devices signed in, signing out, and backups;
 // connected to a desktop in local mode, the devices and signing out (docs/local/lan.md#和别的功能).
 
-import { ChevronRight, Monitor, Plus } from "lucide-react";
+import { ChevronRight, Monitor } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { v7 as uuidv7 } from "uuid";
 import { ApiError, OFFLINE, api, fetchExport, native } from "../api/http";
@@ -14,7 +14,7 @@ import { isoDate } from "../domain/dates";
 import { checkDisplayName, checkUsername } from "../domain/text";
 import { useCommit, useSession, useUndo, useView } from "../session";
 import { Modal, forUser, useFailure, useFeedback } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Icon, Plus } from "../ui/icons";
 import { readBackup, sendImport, uploadBackup } from "../transfer";
 import { saveFile } from "./attachments";
 import { TokenRow, useTokens, used } from "./tokens";

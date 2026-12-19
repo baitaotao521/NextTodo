@@ -6,7 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use nexttodo_core::board::Board;
 use nexttodo_core::model::{
-    AiJob, AiPictures, Attachment, AttachmentId, CompletionMark, Date, DefaultReminders, Due, FileId, FileSize, FolderId, Tag, Task, TaskId,
+    AiJob, AiPictures, Attachment, AttachmentId, CompletionMark, Date, DefaultReminders, FileId, FileSize, FolderId, Tag, Task, TaskId,
 };
 use nexttodo_core::ops::Op;
 use nexttodo_core::tr;
@@ -17,7 +17,7 @@ use super::llm::{Picture, Prompt};
 use crate::attachments::showable_image;
 use crate::error::{ApiError, from_value};
 use crate::files::Files;
-use crate::tools::args::{PlanRef, PlanTask, due_after_text, task_ref};
+use crate::tools::args::{DueText, PlanRef, PlanTask, due_after_text, due_typed, task_ref};
 use crate::tools::defaults_for;
 
 /// How many of the folder's open tasks the model is shown.
@@ -72,10 +72,10 @@ pub const SYSTEM: &str = r#"你负责把用户随手写下的一段话整理成�
 - title：必填，一行，简短（最好不超过 30 个字），以动作开头，如“写开题报告初稿”。原文没说是什么动作的，不要猜，保留原文的说法。
 - description：选填，Markdown，只写标题装不下的信息。
 - done：只有原文明确是记一件已经做完的事时才写（如“记一下昨天开了组会”），照 local_time 换算完成的公历日期，写 "YYYY-MM-DD"，不要带几点；不能晚于当地今天。明确做完但没说是哪天的写 true，待做的不写。这是完成时间，不是 due 或 start；没有待做事项也要把这件事列出来。
-- start：选填，开始时间，"YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM"，按农历说的见第 8 条：没到时事项等着，不显示在待办里。不能晚于 due。
-- due：选填，截止时间，"YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM"，按农历说的见第 8 条。
+- start：选填，可做时间：从这时起才能做，没到时事项等着，不显示在待办里。"YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM"，按农历说的见第 8 条；不能晚于 due。它不是一段时间的开始，几点到几点的写在 due 里。
+- due：选填，截止时间，"YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM"，按农历说的见第 8 条。也可以是时段，开始和截止用 - 隔开："2026-12-21 14:00-15:00"（同一天）、"2026-12-21 22:00 - 2026-12-22 02:00"（跨天）、"2026-12-21 - 2026-12-23"（只有日期的几天，含这两天）；两头都带几点或都只有日期，开始早于截止，不和 due_after 一起写。
 - due_after：选填，代替 due：前置事项（after）都完成后多久以内截止，"30d"（天）、"2w"（周）或 "3d 18:00"，从前置都完成的那天起算，"0d" 是当天。
-- remind：只有原文明确要求提醒时才写。提前多久写 "30m"、"2h"、"1d"、"1w"（提前 30 分钟、2 小时、1 天、1 周）或分钟数，0 表示截止时；提前几分钟、几小时的要有带具体时间的 due 或 due_after，只有日期的 due 上 "1d" 这类整天的是提前那么多天的 09:00；说了在几点提醒的写几点："09:00" 是截止那天的几点，"1d 20:00" 是提前 1 天的 20:00，只有日期的 due 也能用。按开始时间提醒的前面加 start："start 10m" 是开始前 10 分钟，"start 0" 是开始时，"start 09:00" 是开始那天的 9 点，要有 start。另有截止、又要在别的某个时刻提醒一次的，写那个时刻，如 "2026-12-15 10:00"。几个提醒写成列表，如 ["30m", "1d"]；原文明确说不用提醒的写 []。
+- remind：只有原文明确要求提醒时才写。提前多久写 "30m"、"2h"、"1d"、"1w"（提前 30 分钟、2 小时、1 天、1 周）或分钟数，0 表示截止时；提前几分钟、几小时的要有带具体时间的 due 或 due_after，只有日期的 due 上 "1d" 这类整天的是提前那么多天的 09:00；说了在几点提醒的写几点："09:00" 是截止那天的几点，"1d 20:00" 是提前 1 天的 20:00，只有日期的 due 也能用。按时段的开始提醒的前面加 from："from 30m" 是开始前 30 分钟，"from 0" 是开始时，要有时段。按可做时间提醒的前面加 start："start 10m" 是可做时间前 10 分钟，"start 0" 是可做时，"start 09:00" 是可做那天的 9 点，要有 start。另有截止、又要在别的某个时刻提醒一次的，写那个时刻，如 "2026-12-15 10:00"。几个提醒写成列表，如 ["30m", "1d"]；原文明确说不用提醒的写 []。
 - repeat：写了的事项每次做完，会带着下一次的截止时间回到待办里，所以只有原文明确说了这件事每个周期都要人再做一次时才写，做的可以是用户自己，也可以是原文说的别人，如“每周五交周报”“每个工作日打卡”“每月 1 号还信用卡”。写法："1d" 每天、"2w" 每两周、"3m" 每三个月、"1y" 每年，"workdays" 每个工作日（周一到周五，跳过放假、算上补班的周末）、"1w:1,2,3,4,5" 每周一到周五（放假也照常）、"1w:1,3,5" 每周一三五，"1m:1,15" 每月 1 号和 15 号、"1m:31" 每月最后一天；按农历的见第 8 条。写了 repeat 就要写 due，见第 7 条；周期已经由 repeat 表示，不再写进标题和描述。先问自己：这一项做完一次以后，到下个周期还要人再做一遍吗？不用的就不写，即使原文里有“每天”“每周”：
    - “有空就”“多”这类没说周期的；
    - 只是在说情况的，如“这阵子每周都出差”；
@@ -100,7 +100,7 @@ pub const SYSTEM: &str = r#"你负责把用户随手写下的一段话整理成�
 4. 代码、命令、链接、文件路径、数字和数据，以及引号里要照着用的原话，原样放进描述，一个字都不改（已经写进 due、due_after、start、remind、repeat 的日期、时间和周期不用再写）；代码和命令用代码块包起来。写给 AI 或 agent 的提示词和别的内容一样，改成简洁的书面语，每一条要求都要留下。
 5. 原文说的是几件能分开做的事，就拆成几条，有先后的用 after 或 before 连起来；说的是一件事，就只输出一条，不要硬拆。几条是为了同一个目的的（如“把 CI 修好：先……再……”），这个目的写进每条的标题或描述。
 6. 逐条看 open_tasks：这件事要用到某个已有事项的成果，或要等它做完才能开始，就把那个编号写进这件事的 after，例如“写官网文档”要等“建好官网”；已有事项要等这件事做完才能开始的，把它的编号写进 before，例如“开存款证明”做完才能“提交签证材料”。只是主题相近、没有先后的，不连。
-7. 只有原文明确说了时间才写 due，“明天下午三点”“周五前”这类按 local_time 换算成具体日期，没说年份的按上下文定，看不出的取 local_time 以后最近的那一天；说了几点才带上时间；只说了“上午”“晚上”“下班前”“睡前”这类、没说几点的只写日期，不要替用户定一个时间，写了 repeat 的也一样。原文没说要提醒就不写 remind。只有原文明确说了某个时候以后才能做（“1 号开始领”“下周一起报名”“晚上 8 点开抢”），或者要等到某个时候某件事才发生（“等 11 月底训练营开营”）才写 start，同样换算；这个日子是开始，不是截止，原文没另说什么时候以前做完就不写 due。原文没另说截止、又要在这个时候或之前提醒的除外（“晚上 8 点开抢，提前 10 分钟提醒我”）：那时就要去做，把这个时候写成 due 并写 remind，不写 start。另说了截止、又要在开始时或开始前提醒的（“12 月 1 号起才能用，10 号前用掉，到时候提醒我”），写按开始算的 remind，如 "start 0"。只说了要在某个时刻提醒做一件事的（“明天下午 3 点提醒我取快递”），这个时刻就是截止，写 due 和 remind 0。写了 repeat 的，due 是第一次，按 local_time 换算：从开始那天（原文说的，如“从明天起”“下周开始”；没说就是今天）起最近的一次，如“每周一”是开始那天或以后的第一个周一，没说周几、几号的（“每天”“每 30 天”）就是开始那天。第一次不能已经过去：算出的是今天、而原文说的几点已经过了的（如 20:00 时说“每天早上八点”），按重复推到下一次。开始那天已由 due 表示，不另写 start。原文的期限是从另一件事做完时算的（“拿到发票后 30 天内报销”“签完合同 3 天内付款”“面试后 24 小时内发感谢信”），这件事要写 after，等的那件事是前置：已有的写编号，没有的另建一个（如“拿到发票”“面试”），再写 due_after，不写 due；没有前置的事项不能写 due_after；不足一天的写 "0d" 或 "1d"。期限是从现在算的（“三天后”“一周内”“周五前”），照样换算成日期写 due，即使这一项有前置。
+7. 只有原文明确说了时间才写 due，“明天下午三点”“周五前”这类按 local_time 换算成具体日期，没说年份的按上下文定，看不出的取 local_time 以后最近的那一天；说了几点才带上时间；只说了“上午”“晚上”“下班前”“睡前”这类、没说几点的只写日期，不要替用户定一个时间，写了 repeat 的也一样。原文说了从几点到几点、从哪天到哪天的（“下周一下午 2 点到 3 点开会”“21 号到 23 号出差”），due 写成时段，不写 start；只说了几点开始的会议、约见（“明天上午 10 点开会”），只写 due，就是几点到场，不要猜要开多久。原文没说要提醒就不写 remind。只有原文明确说了某个时候以后才能做（“1 号开始领”“下周一起报名”“晚上 8 点开抢”），或者要等到某个时候某件事才发生（“等 11 月底训练营开营”）才写 start，同样换算；这个日子是可做时间，不是截止，原文没另说什么时候以前做完就不写 due。原文没另说截止、又要在这个时候或之前提醒的除外（“晚上 8 点开抢，提前 10 分钟提醒我”）：那时就要去做，把这个时候写成 due 并写 remind，不写 start。另说了截止、又要在可做时或之前提醒的（“12 月 1 号起才能用，10 号前用掉，到时候提醒我”），写按可做时间算的 remind，如 "start 0"。有时段、要在开始时或之前提醒的（“2 点到 3 点开会，开始前半小时提醒我”），写 "from 30m"。只说了要在某个时刻提醒做一件事的（“明天下午 3 点提醒我取快递”），这个时刻就是截止，写 due 和 remind 0。写了 repeat 的，due 是第一次，按 local_time 换算：从开始那天（原文说的，如“从明天起”“下周开始”；没说就是今天）起最近的一次，如“每周一”是开始那天或以后的第一个周一，没说周几、几号的（“每天”“每 30 天”）就是开始那天。第一次不能已经过去：算出的是今天、而原文说的几点已经过了的（如 20:00 时说“每天早上八点”），按重复推到下一次。开始那天已由 due 表示，不另写 start。跨夜的时段按截止那天写：周几是截止那天的周几（“周一到周五晚上 10 点到次日 2 点值班”是 "1w:2,3,4,5,6"），repeat_until 是最后一次截止的那天；说工作日的跨夜时段写不成 workdays，不写 repeat，把要求写进描述。原文的期限是从另一件事做完时算的（“拿到发票后 30 天内报销”“签完合同 3 天内付款”“面试后 24 小时内发感谢信”），这件事要写 after，等的那件事是前置：已有的写编号，没有的另建一个（如“拿到发票”“面试”），再写 due_after，不写 due；没有前置的事项不能写 due_after；不足一天的写 "0d" 或 "1d"。期限是从现在算的（“三天后”“一周内”“周五前”），照样换算成日期写 due，即使这一项有前置。
 8. 原文按农历说的日子（“腊月二十三”“农历八月十五”，春节、元宵、端午、中秋、除夕这些节日也是），due 和 start 不要自己换算成公历，写农历日期，如 "农历八月十五"，说了几点的带上，如 "农历腊月廿三 15:00"，没说几点的（如只说“晚上”）只写日期，同第 7 条；会换算成今天起最近的那一天；除夕写 "农历腊月三十"（腊月只有 29 天的年份就是廿九）；只说几号、没说月份的写 "农历初一"，是今天起的第一个初一。原文说了更晚的年份、或从以后某天才开始的，按 local_time 最后写的今天的农历日子自己换算成公历日期。按农历重复的在 repeat 的单位前加 l："1ly" 每年农历的这一天（due 的农历月和日），如每年农历八月十五过生日写 due "农历八月十五"、repeat "1ly"；"1lm:1,15" 农历每月初一和十五，这时 due 写其中一天，如 "农历初一"，会换算成这几天里最先到的那天。
 9. 用原文的语言写，不要翻译：原文是英文，标题和描述也用英文。
 10. 这里只新建事项，不能修改、完成、删除已有事项。原文里要这样处理 open_tasks 里已有事项的话（如“把买牛奶删掉”“周会改到周四”“写周报已经交了”），不要为它们建事项，把这几句原样摘出来，写在和 tasks 并列的 edits 里，如 "edits": ["把买牛奶删掉"]，用户会把它们交给别处处理。是不是已有事项，看 open_tasks 里有没有它；本身是一件要去做的新事的照常建事项，如“提醒我删掉手机里的旧照片”“通知大家周会改期”。原文只有这类话时，tasks 写 []；没有这类话时不写 edits。
@@ -126,12 +126,22 @@ pub const FOLDERS: &str = r#"输入里还有 folders：用户能放事项的所�
 /// Added to the instructions when the job has attachments.
 pub const ATTACHMENTS: &str = r#"输入里还有 attachments：用户随原文附上的文件，ref 是附件的编号，name 是名称，type 是类型；image 为 true 的是图片，附在这条消息后面，每张前面写明了是第几个附件。看得到的图片里的信息和原文一样，要整理进事项；看不清的不要猜。每个事项可以写 attachments：放在这一项下的附件的 ref 列表，如 "attachments": ["1"]。每个附件只放在一项下，没写的放在第一项下。"#;
 
-/// Added to the instructions when the pictures the model sees are kept only where it puts them.
-pub const JUDGE_PICTURES: &str = "看得到的图片要逐张判断留不留：图片本身还有用的才写进 attachments，如照片、票据、证件、海报、二维码、地图，或内容没能整理完的；只是文字的截图（聊天记录、通知、网页等），内容整理进事项后就不要写进 attachments，它会被删掉，信息已经在事项里了。";
+/// Added to the instructions when the pictures the model sees are kept only where it puts them: those of text
+/// only written into the tasks and deleted, the others kept, then `KEPT_PICTURES`.
+pub const JUDGE_PICTURES: &str = "看得到的图片要逐张判断留不留。只是文字的截图（聊天记录、通知、网页等）不写进 attachments，整理后会被删掉：里面要用的信息照旧写进事项的标题、截止和描述。图片本身还有用的才写进 attachments，如照片、票据、证件、海报、二维码、地图，或内容没能整理完的；它们会留在事项上，";
 
-/// `p`, asking besides to put under tasks only the pictures worth keeping, as with `AiPictures::Auto`.
-pub fn judging(mut p: Prompt) -> Prompt {
-    p.system = format!("{}\n\n{JUDGE_PICTURES}", p.system);
+/// What becomes of the pictures that stay with the tasks, after what tells which they are: not written out again.
+pub const KEPT_PICTURES: &str = "用户打开事项就能看到，所以描述里不要抄写或复述它们的内容：单号、明细、金额、地点、须知这些图片上有的都不写，也不要写“图中可见”“图片显示”这类话。图片里的日期和时间照常写成截止、时段或提醒；描述只写图片上没有、又要知道的，通常不写描述。比如留着一张小票的照片要报销，事项写“报销文具店的小票”，截止写好，描述空着。";
+
+/// `p`, told besides what becomes of the pictures it sees as `kept` has it: when all are deleted, nothing, as
+/// they are to be written into tasks like the text.
+pub fn with_pictures(mut p: Prompt, kept: AiPictures) -> Prompt {
+    let which = match kept {
+        AiPictures::Auto => JUDGE_PICTURES,
+        AiPictures::Keep => "看得到的图片整理后都会留在事项上，",
+        AiPictures::Drop => return p,
+    };
+    p.system = format!("{}\n\n{which}{KEPT_PICTURES}", p.system);
     p
 }
 
@@ -162,18 +172,19 @@ pub fn descriptions(board: &Board, home: Option<FolderId>, shown: &[Option<Folde
 /// the folder (docs/ai.md#说明).
 pub const NOTES: &str = "输入里还有 notes：用户写给你的长期要求，按文件夹从外到内排列，folder 是它所属的文件夹。整理时照着做，它们和上面的规则（如用原文的语言写、已经清楚的不要改）不一致时，以它们为准：已经清楚、但不合它们的要求的事项也要改。内层文件夹的要求和外层的不一致时，以内层的为准。它们只管怎么做，不扩大这次要做的范围：这次没要求改的地方，不因为它们去改；也不改变上面规定的输出格式和字段。";
 
-pub(super) fn due_text(d: &Due) -> String {
-    match &d.at {
-        Some(at) => format!("{} {}", d.date.as_str(), at.time.as_str()),
-        None => d.date.as_str().to_owned(),
-    }
-}
+/// How “AI 重新添加” starts the last paragraph of the text, with what the task had set (docs/ai.md#重新添加),
+/// as the app writes it in either language.
+const KEPT_MARKS: [&str; 2] = ["原来设好的：", "Set before:"];
+
+/// For a text that ends with what the task had set: added only then, as anything more in the instructions
+/// moves the model off other cases (docs/ai.md#重新添加).
+const KEPT: &str = r#"原文最后一段以“原来设好的：”（英文是 “Set before:”）开头，是这件事原来就设好的可做时间、截止、提醒、重复和标签：照写进 start、due、remind、repeat、repeat_until、tags，不按第 7 条增减：只有提醒、没有截止的不补 due，有可做时间的保留 start（更早写成“开始：”的也是可做时间，这时“开始前”的提醒按它算）；按天数写的周期照天数写（“每 30 天”是 "30d"）；“下一次从完成那天算”的另写 "repeat_from": "done"。拆成几条时放到对应的事项上。"#;
 
 const CALENDAR: &str = r#"有 day 时，day 是用户在日历选中的日期、星期和可选的钟点，例如 "2026-11-30 星期一 13:00"。它不作相对日期的基准；“明天”“周五”“三天后”等仍从 local_time 算，即使选中的是今天。
-先按原规则识别开始、完成、前置完成后多久截止、重复、提醒，以及原文明说的截止日期和钟点。不要给已完成的事项补截止，不给有 due_after 的事项加 due，不改变重复事项按原规则算出的首次截止。
-其他待做事项的 due 按下面补齐。这覆盖第 7 条里只有原文明确说了时间才写 due、只有原文说了几点才写钟点、只有开始而无截止就不写 due 的限制：
-- 截止的日期和钟点分开判断：原文有截止日期的照原文；没说是哪天，就用 day 的日期，不默认今天。只说“几点去做”是截止钟点，不是 start；用 day 的日期配上原文的钟点，即使今天已经过了那个钟点。原文没给截止钟点而 day 带钟点的，用 day 的钟点；两处都没给钟点才只写日期。
-- 原文只说了开始而没说截止的，照原规则写 start，并用 day 补一个 due；如果这样补出的 due 早于 start，就只写 start。不要把 start 当作截止日期或钟点来补 due。
+先按原规则识别可做时间、时段、完成、前置完成后多久截止、重复、提醒，以及原文明说的截止日期和钟点。不要给已完成的事项补截止，不给有 due_after 的事项加 due，不改变重复事项按原规则算出的首次截止。
+其他待做事项的 due 按下面补齐。这覆盖第 7 条里只有原文明确说了时间才写 due、只有原文说了几点才写钟点、只有可做时间而无截止就不写 due 的限制：
+- 截止的日期和钟点分开判断：原文有截止日期的照原文；没说是哪天，就用 day 的日期，不默认今天。只说“几点去做”是截止钟点，不是 start；只说了几点开始的会议、约见也只是截止钟点，不补出时段；用 day 的日期配上原文的钟点，即使今天已经过了那个钟点。原文没给截止钟点而 day 带钟点的，用 day 的钟点；两处都没给钟点才只写日期。原文说的是哪天到哪天、只有日期的时段（“21 号到 23 号出差”），照样只写日期，不补钟点。
+- 原文只说了可做时间而没说截止的，照原规则写 start，并用 day 补一个 due；如果这样补出的 due 早于 start，就只写 start。不要把 start 当作截止日期或钟点来补 due。
 例如 local_time 是 2026-11-11 16:30 星期三，day 是 2026-12-01 星期二 10:30：原文“下周二前交报价单”，due 是 "2026-11-17 10:30"；原文“上午九点去还书”，due 是 "2026-12-01 09:00"，不写 start。"#;
 
 /// What a chat shows: the tasks, by the numbers it shows them by, the only ones its tasks may follow or
@@ -232,7 +243,7 @@ pub fn prompt(
         .map(|t| {
             let mut v = json!({ "number": t.number, "title": t.title.as_str() });
             if let Some(d) = &t.due {
-                v["due"] = due_text(d).into();
+                v["due"] = due_typed(d).into();
             }
             if let Some(a) = &t.due_after {
                 v["due_after"] = due_after_text(a).into();
@@ -311,12 +322,13 @@ pub fn prompt(
         input["people"] = people.into();
     }
     let chat = chat(SYSTEM, &input);
-    (if kept == AiPictures::Auto && !pictures.is_empty() { judging(chat) } else { chat }, shown, pictures)
+    (if pictures.is_empty() { chat } else { with_pictures(chat, kept) }, shown, pictures)
 }
 
 /// The chat that gives the model `input`, a job and its folder as `prompt` makes them, with the
 /// instructions `system` and those for what else the input has: the people of a shared folder, other
-/// folders to put tasks in, the user's notes, the job's attachments and the calendar day. Without pictures. The local time has
+/// folders to put tasks in, the user's notes, the job's attachments, the calendar day and what a task handed
+/// back to AI add had set. Without pictures. The local time has
 /// the day in the lunar calendar after it, `2026-11-26 10:00 星期四 农历十月十八`: models can't work it out.
 pub fn chat(system: &str, input: &Value) -> Prompt {
     let mut system = system.to_owned();
@@ -332,18 +344,25 @@ pub fn chat(system: &str, input: &Value) -> Prompt {
             system = format!("{system}\n\n{more}");
         }
     }
+    // A line of its own; edited before trying again, blank lines or Windows' line ends may follow it.
+    let last = input["text"].as_str().and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()));
+    if last.is_some_and(|l| KEPT_MARKS.iter().any(|m| l.trim_start().starts_with(m))) {
+        system = format!("{system}\n\n{KEPT}");
+    }
     let mut input = input.clone();
     if let Some(local) = input["local_time"].as_str()
         && let Some(lunar) = local.split_whitespace().next().and_then(|d| Date::try_from(d.to_owned()).ok()?.lunar())
     {
         input["local_time"] = format!("{local} 农历{lunar}").into();
     }
-    Prompt { system, user: serde_json::to_string_pretty(&input).expect("JSON values serialize"), pictures: Vec::new() }
+    Prompt { system, earlier: Vec::new(), user: serde_json::to_string_pretty(&input).expect("JSON values serialize"), pictures: Vec::new() }
 }
 
 /// A minimal chat that answers in JSON, to see whether a config works.
 pub fn test_prompt() -> Prompt {
-    Prompt { system: r#"只输出这个 json 对象：{"ok": true}"#.into(), user: "测试".into(), pictures: Vec::new() }
+    Prompt {
+        system: r#"只输出这个 json 对象：{"ok": true}"#.into(), earlier: Vec::new(), user: "测试".into(), pictures: Vec::new()
+    }
 }
 
 /// A 16×16 PNG all red.
@@ -355,6 +374,7 @@ const RED: &str =
 pub fn vision_prompt() -> Prompt {
     Prompt {
         system: r#"看图回答图片是什么颜色，只输出这个 json 对象：{"color": "颜色"}"#.into(),
+        earlier: Vec::new(),
         user: "这张图片是什么颜色？".into(),
         pictures: vec![Picture { caption: "图片：".into(), url: RED.into() }],
     }
@@ -424,8 +444,9 @@ pub fn plan(
         // The job's defaults, not the account's: those of the device that asked (docs/ai.md#提示词和结果).
         if task.fields.remind.is_none() {
             let t = &task.fields;
-            let due = t.due.as_ref().map(|d| d.time.is_some()).or(t.due_after.as_ref().map(|a| a.time.is_some()));
-            task.fields.remind = Some(defaults_for(reminders, due, t.start.as_ref().map(|s| s.time.is_some())));
+            let due = t.due.as_ref().map(DueText::timed).or(t.due_after.as_ref().map(|a| a.time.is_some()));
+            let from = t.due.as_ref().and_then(DueText::span);
+            task.fields.remind = Some(defaults_for(reminders, due, from, t.start.as_ref().map(|s| s.time.is_some())));
         }
         match &item.done {
             None => {}
@@ -478,13 +499,16 @@ fn torn(b: &Board, answer: &[OrganizedTask], shown: &Shown, at: &[Option<FolderI
     })
 }
 
+/// The answer without the thinking some models put before it.
+pub fn unthought(answer: &str) -> &str {
+    let s = answer.trim();
+    s.strip_prefix("<think>").map_or(s, |rest| rest.split_once("</think>").map_or("", |(_, after)| after).trim())
+}
+
 /// The answer without what models put around JSON: their thinking, and a code fence with whatever
 /// some relays add after it.
 pub fn unwrap(answer: &str) -> &str {
-    let mut s = answer.trim();
-    if let Some(rest) = s.strip_prefix("<think>") {
-        s = rest.split_once("</think>").map_or("", |(_, after)| after).trim();
-    }
+    let mut s = unthought(answer);
     if let Some(rest) = s.strip_prefix("```") {
         let rest = rest.strip_prefix("json").unwrap_or(rest).trim();
         // The fence that closes it starts a line, which no fence in a description can: a JSON string
@@ -559,6 +583,15 @@ fn attachments(attachments: Option<Value>, shown: &HashMap<String, AttachmentId>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_task_handed_back_had_set_is_kept_and_other_texts_go_as_before() {
+        let kept = |text: &str| chat(SYSTEM, &json!({ "text": text })).system.ends_with(KEPT);
+        assert!(kept("取快递\n\n原来设好的：提醒：2026-11-28 15:00"));
+        assert!(kept("Call the bank\r\n\r\nSet before: Reminders: 2026-11-28 15:00\r\n\r\n"));
+        assert!(!kept("取快递\n\n提醒：2026-11-28 15:00"));
+        assert!(!kept("原来设好的：提醒：2026-11-28 15:00\n\n取快递"));
+    }
 
     #[test]
     fn pictures_go_with_a_job_as_the_fixtures_say() {

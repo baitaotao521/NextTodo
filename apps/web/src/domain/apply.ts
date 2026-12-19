@@ -27,8 +27,10 @@ import type { FileId } from "../api/types/FileId";
 import type { Package } from "../api/types/Package";
 import type { Plugin } from "../api/types/Plugin";
 import type { PluginBadge } from "../api/types/PluginBadge";
+import type { PluginMark } from "../api/types/PluginMark";
 import type { ReminderHandle } from "../api/types/ReminderHandle";
 import type { PluginData } from "../api/types/PluginData";
+import type { PluginFolder } from "../api/types/PluginFolder";
 import type { PluginId } from "../api/types/PluginId";
 import type { Prefs } from "../api/types/Prefs";
 import type { Previous } from "../api/types/Previous";
@@ -41,11 +43,12 @@ import type { Snapshot } from "../api/types/Snapshot";
 import type { Task } from "../api/types/Task";
 import type { TaskId } from "../api/types/TaskId";
 import { type Board, type Now, cmp, compareCompletion, comesRound, holdsUp } from "./board";
+import { copyName } from "./copy";
 import { MAX_TAG_STYLES, MAX_TAGS, renamedStyles } from "./tags";
 import { MAX_REMINDERS, startInOrder, timesInOrder } from "./dates";
 import { lunarDate } from "./lunar";
-import { BUILT_INS, builtIn, defaultOn } from "./plugins";
-import { movedOn, nextDue, nextStart, occurrence, plus, shifted } from "./repeat";
+import { BUILT_INS, builtIn, defaultOn, fenced, namedAmong, outOfTree, placesIn, showsIn } from "./plugins";
+import { moveTo, movedOn, nextDue, nextStart, occurrence, plus, shifted } from "./repeat";
 import { UserError, tr } from "../i18n";
 
 /** What a `task.update` changes. */
@@ -73,6 +76,8 @@ export interface Data {
   pluginData: Map<string, PluginData>;
   /** By `badgeKey`. */
   badges: Map<string, PluginBadge>;
+  /** By `markKey`. */
+  marks: Map<string, PluginMark>;
   handles: Map<TaskId, ReminderHandle>;
 }
 
@@ -81,19 +86,24 @@ export const MAX_OPS = 1000;
 
 /** The most a plugin keeps, as `PLUGIN_DATA_MAX` in crates/core/src/model/plugin.rs has it and counts it. */
 const PLUGIN_DATA_MAX = 1 << 20;
+
+/** The most days a plugin marks, as `MARKS_MAX` in crates/core/src/model/plugin.rs has it. */
+const MARKS_MAX = 2000;
 const bytes = (s: string) => new TextEncoder().encode(s).length;
-const dataSize = (d: PluginData) => bytes(d.key) + bytes(JSON.stringify(d.value));
+export const dataSize = (d: { key: string; value: unknown }) => bytes(d.key) + bytes(JSON.stringify(d.value));
 
 // Plugin ids have no spaces.
 export const dataKey = (plugin: PluginId, key: string) => `${plugin} ${key}`;
 export const badgeKey = (plugin: PluginId, task: TaskId) => `${plugin} ${task}`;
+export const markKey = (plugin: PluginId, day: string) => `${plugin} ${day}`;
 
 const depKey = (before: TaskId, after: TaskId) => `${before}>${after}`;
 export const completionKey = (c: Pick<Completion, "task_id" | "due" | "again">) => `${c.task_id} ${c.due} ${c.again}`;
 
 function completionReplacement(previous: Effect | undefined, next: Effect): Completion | undefined {
   if (previous?.kind !== "completion" || !previous.before || previous.after || next.kind !== "completion" || next.before || !next.after) return;
-  if (completionKey(previous.before) === completionKey(next.after) && previous.before.done !== next.after.done) return previous.before;
+  const [b, a] = [previous.before, next.after];
+  if (completionKey(b) === completionKey(a) && (b.done !== a.done || !b.deleted !== !a.deleted)) return b;
 }
 
 export function fromSnapshot(s: Base): Data {
@@ -111,6 +121,7 @@ export function fromSnapshot(s: Base): Data {
     plugins: new Map(s.plugins.map((p) => [p.id, p])),
     pluginData: new Map(s.plugin_data.map((d) => [dataKey(d.plugin, d.key), d])),
     badges: new Map(s.plugin_badges.map((b) => [badgeKey(b.plugin, b.task), b])),
+    marks: new Map(s.plugin_marks.map((m) => [markKey(m.plugin, m.day), m])),
     handles: new Map(s.reminder_handles.map((h) => [h.task, h])),
   };
 }
@@ -130,6 +141,7 @@ export function toSnapshot(d: Data): Base {
     plugins: [...d.plugins.values()],
     plugin_data: [...d.pluginData.values()],
     plugin_badges: [...d.badges.values()],
+    plugin_marks: [...d.marks.values()],
     reminder_handles: [...d.handles.values()],
   };
 }
@@ -149,6 +161,7 @@ export function copy(d: Data): Data {
     plugins: new Map(d.plugins),
     pluginData: new Map(d.pluginData),
     badges: new Map(d.badges),
+    marks: new Map(d.marks),
     handles: new Map(d.handles),
   };
 }
@@ -241,6 +254,12 @@ function set(d: Data, e: Effect, side: "before" | "after") {
       else d.badges.delete(badgeKey(was.plugin, was.task));
       return;
     }
+    case "plugin_mark": {
+      const [was, v] = [(e.before ?? e.after)!, e[side]];
+      if (v) d.marks.set(markKey(was.plugin, was.day), v);
+      else d.marks.delete(markKey(was.plugin, was.day));
+      return;
+    }
     case "reminder_handle": {
       const [was, v] = [(e.before ?? e.after)!, e[side]];
       if (v) d.handles.set(was.task, v);
@@ -254,7 +273,6 @@ export class Rejected extends UserError {
   constructor(
     readonly code: string,
     message: string,
-    readonly field?: string,
   ) {
     super(message);
   }
@@ -263,6 +281,8 @@ export class Rejected extends UserError {
 export interface Context {
   /** The user making the change. */
   me: string;
+  /** The plugin making it, which may change its own folders (docs/design/plugins/folders.md). */
+  plugin?: PluginId;
   now: number;
   /** The day and time on the device that made it. */
   local: Now;
@@ -270,6 +290,12 @@ export interface Context {
   effectsOf(id: MutationId): Effect[] | undefined;
   /** What the changes after mutation `id`, up to the one being made, did, as far as this copy knows. */
   effectsAfter(id: MutationId): Effect[][];
+  /** The plugin that made mutation `id`, if one did, as far as this copy knows, and where in what it did what
+   * went on in plugins' hidden folders is, as `hiddenIn` had it then. */
+  pluginOf(id: MutationId): { plugin: PluginId; hidden: number[] } | null;
+  /** Of the changes before this one, the one to undo to take back the last time `t` was done (`lastDone`), its
+   * records as `record` has them now. */
+  lastDone(t: Task, record: (c: Completion) => Completion | undefined): MutationId | undefined;
 }
 
 /** The day and time on the device that made `m`, as the server takes them (`mutate::local`): as given
@@ -302,6 +328,8 @@ interface Space {
   members: string[];
   /** Those of the members who can only view it. */
   viewers: string[];
+  /** The plugin whose hidden folder it is in (docs/design/plugins/folders.md). */
+  hidden: PluginId | null;
 }
 
 const sees = (space: Space, user: string) => space.owner === user || space.members.includes(user);
@@ -315,6 +343,8 @@ function checkAssignees(space: Space, users: string[]) {
 }
 
 class Applier {
+  /** Writing what the rules give, which plugins' folders bar to no one (docs/design/plugins/folders.md). */
+  private unbarred = false;
   readonly effects: Effect[] = [];
   /** How many tasks the change makes in each folder with no place given. */
   private readonly unplaced = new Map<FolderId | null, number>();
@@ -345,6 +375,10 @@ class Applier {
       case "folder.create": {
         if (this.d.folders.has(op.id)) throw new Rejected("conflict", tr("文件夹 ID 已存在"));
         const parent = op.parent_id ?? null;
+        const by = this.cx.plugin;
+        if (op.access && !by) throw new Rejected("forbidden", tr("只有插件能有自己的文件夹"));
+        if (op.show && !op.access) throw unownedShow();
+        if (op.show && op.access === "hidden") throw hiddenShow();
         if (parent) this.folder(parent);
         const keys = [...this.d.folders.values()].filter((f) => f.parent_id === parent).map((f) => f.sort_key);
         const sort_key = op.sort_key ?? lastKey(keys);
@@ -359,6 +393,7 @@ class Applier {
           created_at: now,
           updated_at: now,
           ...(op.sort_by && { sort_by: op.sort_by }),
+          ...(op.access && by && { plugin: { id: by, access: op.access, ...(op.show && { show: placesIn(op.show) }) } }),
         });
         return;
       }
@@ -372,6 +407,15 @@ class Applier {
         if (op.color !== undefined) f.color = op.color;
         if (op.icon !== undefined) f.icon = op.icon;
         if (op.description !== undefined) f.description = op.description;
+        if (op.show !== undefined) {
+          // As in mutate/ops.rs: not another's, shared.
+          if (!f.plugin || f.plugin.id !== this.cx.plugin || this.ownerIn(f.id) !== this.cx.me) throw unownedShow();
+          if (op.show && f.plugin.access === "hidden") throw hiddenShow();
+          const { show: _, ...plugin } = f.plugin;
+          f.plugin = { ...plugin, ...(op.show && { show: placesIn(op.show) }) };
+          // As in mutate/ops.rs: in the folder tree or out of it as it was made.
+          if (outOfTree(f) !== outOfTree(before)) throw new Rejected("invalid", tr("插件的文件夹在不在文件夹树里显示，建好就不能改"));
+        }
         this.updateFolder(before, f);
         return;
       }
@@ -384,8 +428,8 @@ class Applier {
         if (op.due && op.due_after) throw bothDue();
         if (op.done_at !== undefined) {
           checkDoneAt(op.done_at, now);
-          if (!op.done) throw new Rejected("invalid", tr("新建事项时，仅标为完成的事项可指定完成时间"), "done_at");
-          if (op.due?.repeat) throw new Rejected("invalid", tr("重复的事项须修改完成记录中的日期"), "done_at");
+          if (!op.done) throw new Rejected("invalid", tr("新建事项时，仅标为完成的事项可指定完成时间"));
+          if (op.due?.repeat) throw new Rejected("invalid", tr("重复的事项须修改完成记录中的日期"));
         }
         const folder = op.folder_id ?? null;
         if (folder) this.folder(folder);
@@ -452,7 +496,7 @@ class Applier {
         // (docs/design/repeat.md#暂停).
         if (!t.due?.repeat) t.paused = undefined;
         if (op.paused !== undefined) {
-          if (op.paused && (!t.due?.repeat || t.done_at !== null)) throw new Rejected("invalid", tr("只有待办的重复事项能暂停"), "paused");
+          if (op.paused && (!t.due?.repeat || t.done_at !== null)) throw new Rejected("invalid", tr("只有待办的重复事项能暂停"));
           t.paused = op.paused || undefined;
         }
         if (op.sort_key !== undefined) t.sort_key = op.sort_key;
@@ -464,9 +508,9 @@ class Applier {
         if (op.tag?.length || op.untag?.length) t.tags = listed(retag(t.tags ?? [], op.tag ?? [], op.untag ?? []));
         if (op.done_at !== undefined) {
           checkDoneAt(op.done_at, now);
-          if (t.due?.repeat) throw new Rejected("invalid", tr("重复的事项须修改完成记录中的日期"), "done_at");
+          if (t.due?.repeat) throw new Rejected("invalid", tr("重复的事项须修改完成记录中的日期"));
           if (op.done === false || (op.done !== true && t.done_at === null)) {
-            throw new Rejected("invalid", tr("仅已结束或标为完成的事项可指定完成时间"), "done_at");
+            throw new Rejected("invalid", tr("仅已结束或标为完成的事项可指定完成时间"));
           }
         }
         let record: Completion | undefined;
@@ -474,7 +518,7 @@ class Applier {
         // (docs/api.md#改动).
         const time = occurrence(before);
         const behind = !!op.occurrence && (!!t.paused || (!!time && (op.occurrence.due !== time.due || op.occurrence.completions !== time.completions)));
-        if (op.done && t.paused && !op.occurrence) throw new Rejected("invalid", tr("“{{title}}”已暂停，请先恢复", { title: t.title }), "done");
+        if (op.done && t.paused && !op.occurrence) throw new Rejected("invalid", tr("“{{title}}”已暂停，请先恢复", { title: t.title }));
         // Done once given up, it was done after all, ending when it did; not a time of a repeating one
         // a list behind showed, which giving it up ended (docs/api.md#改动).
         if (op.done && t.dropped) {
@@ -490,7 +534,8 @@ class Applier {
             record = { task_id: t.id, due: t.due.date, done: op.today, again: this.nextAgain(t.id, t.due.date) };
             const date = nextDue(repeat, t.due.date, op.today);
             if (date) {
-              // The start date keeps as far before it, at the same time (docs/design/dates.md#开始时间).
+              // When it can be done from keeps as far before it, at the same time
+              // (docs/design/dates.md#可做时间); the span moves with it.
               if (t.start) t.start = nextStart(t.due, t.start, t.start_time, date);
               t.due = movedOn(t.due, date);
             } else {
@@ -524,9 +569,9 @@ class Applier {
       case "completion.update": {
         const before = this.task(op.task_id);
         const old = this.d.completions.get(completionKey(op));
-        if (!old) throw new Rejected("not_found", tr("该完成记录不存在"));
-        if (op.done < "1970-01-01") throw new Rejected("invalid", tr("完成日期不能早于 1970-01-01"), "done");
-        if (op.done > this.cx.local.today) throw new Rejected("invalid", tr("完成日期不能晚于今天"), "done");
+        if (!old || old.deleted) throw new Rejected("not_found", tr("该完成记录不存在"));
+        if (op.done < "1970-01-01") throw new Rejected("invalid", tr("完成日期不能早于 1970-01-01"));
+        if (op.done > this.cx.local.today) throw new Rejected("invalid", tr("完成日期不能晚于今天"));
         if (op.done === old.done) return;
         const others = [...this.d.completions.values()].filter((c) => c.task_id === op.task_id && c !== old);
         const latest = !others.some((c) => compareCompletion(c, old) > 0);
@@ -539,18 +584,46 @@ class Applier {
           const date = next ?? op.due;
           if (t.start) t.start = shifted(t.start, t.due.date, date);
           if (next) {
-            t.due = { ...t.due, date };
+            t.due = moveTo(t.due, date);
           } else {
             const { repeat, ...due } = t.due;
-            t.due = { ...due, date };
+            t.due = moveTo(due, date);
             t.done_at = now;
           }
         }
         this.updateTask(before, t);
         return;
       }
+      case "completion.delete":
+      case "completion.restore": {
+        // The record alone: how often the task was done stays as doing it and undoing that left it, which undoing
+        // goes by; what is shown leaves deleted records out (`Board.completionsOf`, docs/design/repeat.md#重复).
+        const deleted = op.op === "completion.delete";
+        this.task(op.task_id);
+        const old = this.d.completions.get(completionKey(op));
+        if (!old) throw new Rejected("not_found", tr("该完成记录不存在"));
+        if (!!old.deleted === deleted) return;
+        this.deleteCompletion(old);
+        const { deleted: _, ...kept } = old;
+        this.recordCompletion(deleted ? { ...kept, deleted } : kept);
+        return;
+      }
+      case "completion.undo": {
+        const t = this.task(op.task_id);
+        const id = this.cx.lastDone(t, (c) => this.d.completions.get(completionKey(c)));
+        if (!id) throw new Rejected("conflict", tr("“{{title}}”没有能撤销的那次完成", { title: t.title }));
+        // As "undo".
+        const unbarred = this.unbarred;
+        this.unbarred = this.cx.pluginOf(id) === null;
+        this.undo(id);
+        this.unbarred = unbarred;
+        return;
+      }
       case "dep.add":
         if (op.before === op.after) throw new Rejected("invalid", tr("事项不能依赖自己"));
+        if (this.space(this.task(op.before).folder_id).hidden !== this.space(this.task(op.after).folder_id).hidden) {
+          throw new Rejected("invalid", tr("插件 hidden 的文件夹里的事项只能和这个插件 hidden 的文件夹里的事项相连"));
+        }
         if (!this.together(op.before, op.after)) {
           throw new Rejected("invalid", tr("只能连接同一处的事项：私人事项之间，或同一个共享文件夹中的事项之间"));
         }
@@ -558,6 +631,7 @@ class Applier {
         this.createDependency({ before: op.before, after: op.after, created_at: now });
         return;
       case "dep.remove": {
+        this.task(op.before);
         const dep = this.d.deps.get(depKey(op.before, op.after));
         if (!dep) throw new Rejected("not_found", tr("该依赖不存在"));
         this.deleteDependency(dep);
@@ -584,9 +658,16 @@ class Applier {
       }
       case "attachment.update": {
         const before = this.attachment(op.id);
+        if (op.task_id !== undefined && op.job_id !== undefined) {
+          throw new Rejected("invalid", tr("附件只能改属一个事项或一条 AI 整理请求：task_id 和 job_id 只能指定一个"));
+        }
         const a = { ...before };
         if (op.name !== undefined) a.name = op.name;
         if (op.task_id !== undefined) [a.task_id, a.job_id] = [op.task_id, null];
+        if (op.job_id !== undefined) {
+          if (this.job(op.job_id).state === "running") throw new Rejected("conflict", tr("正在整理，请稍后再修改"));
+          [a.task_id, a.job_id] = [null, op.job_id];
+        }
         this.updateAttachment(before, a);
         return;
       }
@@ -745,6 +826,22 @@ class Applier {
         this.setPlugin(was, { ...was, id: op.plugin, on, package: package_ });
         return;
       }
+      case "plugin.scope": {
+        if (builtIn(op.plugin)) throw new Rejected("invalid", tr("内置插件没有可读写的范围"));
+        const was = this.d.plugins.get(op.plugin);
+        if (!was) throw new Rejected("not_found", tr("未安装该插件"));
+        const { scope: _, ...rest } = was;
+        this.setPlugin(was, op.folders ? { ...rest, scope: op.folders } : rest);
+        return;
+      }
+      case "plugin.auto_update": {
+        if (builtIn(op.plugin) || op.plugin.startsWith("file/")) throw new Rejected("invalid", tr("只有从 GitHub 安装的插件会自动更新"));
+        const was = this.d.plugins.get(op.plugin);
+        if (!was) throw new Rejected("not_found", tr("未安装该插件"));
+        const { auto_update: _, ...rest } = was;
+        this.setPlugin(was, op.on ? rest : { ...rest, auto_update: false });
+        return;
+      }
       case "plugin.install": {
         // Whether its file is there and is the user's, its id the one its name or where it was downloaded from
         // gives, and the release it is, only the server knows.
@@ -770,7 +867,7 @@ class Applier {
                 // Not one the blocklist has, which going back would turn on again.
                 ...(had && !had.blocked && { previous: this.previous(op.plugin, had) }),
               };
-        const after = { id: op.plugin, on, package: package_ };
+        const after = { id: op.plugin, on, package: package_, ...(was?.scope && { scope: was.scope }), ...(was?.auto_update === false && { auto_update: false }) };
         if (on !== "none") this.notBlocked(after);
         this.setPlugin(was, after);
         return;
@@ -781,7 +878,7 @@ class Applier {
         if (!was || !had) throw new Rejected("not_found", tr("未安装该插件"));
         const previous = had.previous;
         if (!previous) throw new Rejected("conflict", tr("该插件无可退回的版本"));
-        if (op.generation === had.generation) throw new Rejected("invalid", tr("generation 须为新生成的 ID"), "generation");
+        if (op.generation === had.generation) throw new Rejected("invalid", tr("generation 须为新生成的 ID"));
         const data = new Map(Object.entries(previous.data));
         for (const d of [...this.d.pluginData.values()]) {
           if (d.plugin === op.plugin && !data.has(d.key)) this.push({ kind: "plugin_data", before: d, after: null });
@@ -800,6 +897,15 @@ class Applier {
           const before = this.d.badges.get(badgeKey(op.plugin, task));
           const after: PluginBadge = { plugin: op.plugin, task, ...badge };
           if (!same(before, after)) this.push({ kind: "plugin_badge", before: before ?? null, after });
+        }
+        const marks = previous.marks ?? {};
+        for (const m of [...this.d.marks.values()]) {
+          if (m.plugin === op.plugin && !(m.day in marks)) this.push({ kind: "plugin_mark", before: m, after: null });
+        }
+        for (const [day, mark] of Object.entries(marks)) {
+          const before = this.d.marks.get(markKey(op.plugin, day));
+          const after: PluginMark = { plugin: op.plugin, day, ...mark };
+          if (!same(before, after)) this.push({ kind: "plugin_mark", before: before ?? null, after });
         }
         const package_: Package = {
           manifest: previous.manifest,
@@ -820,8 +926,24 @@ class Applier {
       case "plugin.remove": {
         if (builtIn(op.plugin)) throw new Rejected("invalid", tr("内置插件不可删除，可停用"));
         for (const b of [...this.d.badges.values()]) if (b.plugin === op.plugin) this.push({ kind: "plugin_badge", before: b, after: null });
+        for (const m of [...this.d.marks.values()]) if (m.plugin === op.plugin) this.push({ kind: "plugin_mark", before: m, after: null });
         // Kept from a removal before, the data goes now unless kept again.
         if (!op.keep_data) for (const d of [...this.d.pluginData.values()]) if (d.plugin === op.plugin) this.push({ kind: "plugin_data", before: d, after: null });
+        // Its hidden folders go with its data, the others stay as the user's own: as the rules have it, which
+        // plugins' folders bar nothing to.
+        const unbarred = this.unbarred;
+        this.unbarred = true;
+        // By ID, as the server goes through them, to name copies alike.
+        const theirs = [...this.d.folders.values()].filter((f) => f.plugin?.id === op.plugin && this.ownerIn(f.id) === this.cx.me);
+        for (const { id } of theirs.sort((x, y) => cmp(x.id, y.id))) {
+          const f = this.d.folders.get(id);
+          if (f?.plugin?.access === "hidden") {
+            if (!op.keep_data) this.deleteFolder(id);
+          } else if (f) {
+            this.updateFolder(f, this.disowned(f));
+          }
+        }
+        this.unbarred = unbarred;
         const was = this.d.plugins.get(op.plugin);
         if (was) this.push({ kind: "plugin", before: was, after: null });
         return;
@@ -836,7 +958,7 @@ class Applier {
         const after: PluginData = { plugin: op.plugin, key: op.key, value: op.value };
         const others = [...this.d.pluginData.values()].filter((d) => d.plugin === op.plugin && d.key !== op.key);
         if (others.reduce((n, d) => n + dataSize(d), dataSize(after)) > PLUGIN_DATA_MAX) {
-          throw new Rejected("invalid", tr("插件的数据不可超过 1 MB"), "value");
+          throw new Rejected("invalid", tr("插件的数据不可超过 1 MB"));
         }
         if (!same(was, after)) this.push({ kind: "plugin_data", before: was ?? null, after });
         return;
@@ -851,13 +973,30 @@ class Applier {
           return;
         }
         const text = op.badge.text.trim();
-        if (!text || [...text].length > 8 || /[\n\r]/.test(text)) throw new Rejected("invalid", tr("小标签的文字应为 1 到 8 个字，仅一行"), "badge");
-        const after: PluginBadge = { plugin: op.plugin, task: op.task, text, color: op.badge.color };
+        if (!text || [...text].length > 8 || /[\n\r]/.test(text)) throw new Rejected("invalid", tr("小标签的文字应为 1 到 8 个字，仅一行"));
+        const { place, rank } = op.badge;
+        const after: PluginBadge = { plugin: op.plugin, task: op.task, text, color: op.badge.color, ...(place && { place }), ...(rank !== undefined && { rank }) };
         if (!same(was, after)) this.push({ kind: "plugin_badge", before: was ?? null, after });
         return;
       }
+      case "plugin.mark": {
+        this.installed(op.plugin, op.generation);
+        const was = this.d.marks.get(markKey(op.plugin, op.day));
+        if (!op.mark) {
+          if (was) this.push({ kind: "plugin_mark", before: was, after: null });
+          return;
+        }
+        const text = op.mark.text.trim();
+        if (!text || [...text].length > 4 || /[\n\r]/.test(text)) throw new Rejected("invalid", tr("日历上的标记应为 1 到 4 个字，仅一行"));
+        if (!was && [...this.d.marks.values()].filter((m) => m.plugin === op.plugin).length >= MARKS_MAX) {
+          throw new Rejected("invalid", tr("每个插件最多标记 2000 天"));
+        }
+        const after: PluginMark = { plugin: op.plugin, day: op.day, text, color: op.mark.color };
+        if (!same(was, after)) this.push({ kind: "plugin_mark", before: was ?? null, after });
+        return;
+      }
       case "reminder.handle": {
-        if (op.until !== undefined && op.until <= op.at) throw new Rejected("invalid", tr("推迟到的时刻要晚于提醒的时刻"), "until");
+        if (op.until !== undefined && op.until <= op.at) throw new Rejected("invalid", tr("推迟到的时刻要晚于提醒的时刻"));
         const t = this.d.tasks.get(op.task);
         if (!t) throw new Rejected("not_found", tr("事项不存在"));
         // Ended, it has none to handle, nor once reopened.
@@ -867,22 +1006,29 @@ class Applier {
         if (!same(was, after)) this.push({ kind: "reminder_handle", before: was ?? null, after });
         return;
       }
-      case "undo":
+      case "undo": {
+        // As `Cx::undo`: a change not by a plugin went into plugins' view-only and hidden folders only as the
+        // rules have it, and so does undoing it.
+        const unbarred = this.unbarred;
+        this.unbarred = this.cx.pluginOf(op.mutation) === null;
         this.undo(op.mutation);
+        this.unbarred = unbarred;
         return;
+      }
     }
   }
 
   /** Plugin `id`'s version `k` as it is now, with its data and badges, to go back to. */
   private previous(id: PluginId, k: Package): Previous {
     const data = Object.fromEntries([...this.d.pluginData.values()].filter((d) => d.plugin === id).map((d) => [d.key, d.value]));
-    const badges = Object.fromEntries([...this.d.badges.values()].filter((b) => b.plugin === id).map((b) => [b.task, { text: b.text, color: b.color }]));
-    return { manifest: k.manifest, file: k.file, size: k.size, ...(k.release && { release: k.release }), data, badges };
+    const badges = Object.fromEntries([...this.d.badges.values()].filter((b) => b.plugin === id).map(({ plugin: _, task, ...badge }) => [task, badge]));
+    const marks = Object.fromEntries([...this.d.marks.values()].filter((m) => m.plugin === id).map((m) => [m.day, { text: m.text, color: m.color }]));
+    return { manifest: k.manifest, file: k.file, size: k.size, ...(k.release && { release: k.release }), data, badges, marks };
   }
 
   /** Checks that plugin `p` may be turned on: the blocklist has not its version. */
   private notBlocked(p: Plugin | undefined) {
-    if (p?.package?.blocked) throw new Rejected("invalid", tr("该插件在停用名单上，无法启用"), "on");
+    if (p?.package?.blocked) throw new Rejected("invalid", tr("该插件在停用名单上，无法启用"));
   }
 
   /** Checks that plugin `id` is installed, its data that of `generation`. */
@@ -921,7 +1067,7 @@ class Applier {
     if (to === tag) return;
     for (const t of [...this.d.tasks.values()]) {
       const root = this.root(t.folder_id);
-      if (!t.tags?.includes(tag) || (root && this.d.shares.get(root)!.viewers.includes(this.cx.me))) continue;
+      if (!t.tags?.includes(tag) || (root && this.d.shares.get(root)!.viewers.includes(this.cx.me)) || this.barred(t.folder_id)) continue;
       this.updateTask(t, { ...t, tags: listed(renamed(t.tags, tag, to)) });
     }
     const was = this.d.prefs;
@@ -937,7 +1083,13 @@ class Applier {
   /** Whether tasks `a` and `b` are in the same place, where they can be linked: both private, or in
    * the same shared folder. */
   private together(a: TaskId, b: TaskId): boolean {
-    return this.root(this.task(a).folder_id) === this.root(this.task(b).folder_id);
+    // As `Space` has it: the same shared folder, and the same plugin's hidden folders or none.
+    const at = (t: TaskId) => {
+      const f = this.task(t).folder_id;
+      const area = this.area(f);
+      return [this.root(f), area?.access === "hidden" ? area.id : null];
+    };
+    return same(at(a), at(b));
   }
 
   /** The shared folder `f` is in, or is. */
@@ -946,13 +1098,53 @@ class Applier {
     return null;
   }
 
+  /** Whose folder `f` is: the owner of the shared folder it is in, else the user's. */
+  private ownerIn(f: FolderId | null): string {
+    const root = this.root(f);
+    return (root === null ? undefined : this.d.shares.get(root)?.owner) ?? this.cx.me;
+  }
+
   /** Where what is in folder `f` is, to be changed: not where the user can only view it, which every
    * change of anything finds out by (docs/design/sharing.md). */
   private space(f: FolderId | null): Space {
     const root = this.root(f);
     const share = root ? this.d.shares.get(root)! : undefined;
     if (share?.viewers.includes(this.cx.me)) throw new Rejected("forbidden", tr("只能查看该共享文件夹，不能修改"));
-    return { owner: share?.owner ?? this.cx.me, root, members: share?.members ?? [], viewers: share?.viewers ?? [] };
+    if (this.barred(f) === "view") throw new Rejected("forbidden", tr("只能查看插件的文件夹，不能修改"));
+    const area = this.area(f);
+    const hidden = area?.access === "hidden" ? area.id : null;
+    return { owner: share?.owner ?? this.cx.me, root, members: share?.members ?? [], viewers: share?.viewers ?? [], hidden };
+  }
+
+  private area(f: FolderId | null): PluginFolder | undefined {
+    return areaIn(this.d, f);
+  }
+
+  /** As `Cx::area_of`: the plugin's fenced folder what is in folder `f`, as it is to be, is in. */
+  private areaOf(f: Folder): PluginFolder | undefined {
+    return f.parent_id === null ? lockedArea(f) : this.area(f.parent_id);
+  }
+
+  /** What the one making the change can't do in folder `f`, another than the plugin whose folder it is:
+   * change it, in a view-only one, or see it, in a hidden one. */
+  private barred(f: FolderId | null): "view" | "hidden" | undefined {
+    if (this.unbarred) return undefined;
+    const area = this.area(f);
+    return area && area.access !== "edit" && area.id !== this.cx.plugin ? area.access : undefined;
+  }
+
+  /** Folder `f` as it comes back, as `Cx::unclaimed` has it: a plugin's, the plugin removed since, as the
+   * user's own; but a hidden one. Someone else's, as the server knows their plugins. */
+  private unclaimed(f: Folder): Folder {
+    if (!f.plugin || f.plugin.access === "hidden" || this.d.plugins.get(f.plugin.id)?.package || this.ownerIn(f.parent_id) !== this.cx.me) return f;
+    return this.disowned(f);
+  }
+
+  /** As `Cx::disowned`: plugin folder `f` as the user's own, its plugin gone; one out of the folder tree, its
+   * name apart from the user's, takes one free among them. */
+  private disowned(f: Folder): Folder {
+    const { plugin: _, ...own } = f;
+    return namedAmong(f) ? { ...own, name: copyName(f.name, (n) => this.nameTaken(own, n)) } : own;
   }
 
   /** The folders in the subtree rooted at `id`, it first, each before its subfolders. */
@@ -969,14 +1161,14 @@ class Applier {
 
   private folder(id: FolderId): Folder {
     const f = this.d.folders.get(id);
-    if (!f) throw new Rejected("not_found", tr("文件夹不存在"));
+    if (!f || this.barred(id) === "hidden") throw new Rejected("not_found", tr("文件夹不存在"));
     this.space(id);
     return f;
   }
 
   private task(id: TaskId): Task {
     const t = this.d.tasks.get(id);
-    if (!t) throw new Rejected("not_found", tr("事项不存在"));
+    if (!t || this.barred(t.folder_id) === "hidden") throw new Rejected("not_found", tr("事项不存在"));
     this.space(t.folder_id);
     return t;
   }
@@ -988,7 +1180,7 @@ class Applier {
   }
 
   private attachment(id: AttachmentId): Attachment {
-    const a = this.d.attachments.get(id);
+    const a = this.seenAttachment(id);
     if (!a) throw new Rejected("not_found", tr("附件不存在"));
     return a;
   }
@@ -1029,12 +1221,19 @@ class Applier {
   }
 
   private createJob(j: AiJob) {
+    this.jobTarget(j.folder_id);
     this.push({ kind: "ai_job", before: null, after: j });
   }
 
   private updateJob(before: AiJob, after: AiJob) {
     if (same(before, after)) return;
+    if (after.folder_id !== before.folder_id) this.jobTarget(after.folder_id);
     this.push({ kind: "ai_job", before, after: { ...after, updated_at: this.cx.now } });
+  }
+
+  /** As `Cx::job_target`: AI's results don't go in a plugin's hidden folder. */
+  private jobTarget(f: FolderId | null) {
+    if (this.area(f)?.access === "hidden") throw new Rejected("invalid", tr("AI 整理不能用在插件隐藏的文件夹里"));
   }
 
   private push(e: Effect) {
@@ -1075,24 +1274,39 @@ class Applier {
       const t = this.d.tasks.get(id);
       if (!t?.due_after) continue;
       const holding = [...this.d.deps.values()].filter((dep) => dep.after === id && holdsUp(this.d.tasks.get(dep.before)!, local));
+      // As the rules have it, in a plugin's view-only folder too.
+      const unbarred = this.unbarred;
+      this.unbarred = true;
       if (!t.unlocked_on && !holding.length) this.updateTask(t, { ...t, unlocked_on: local.today });
       else if (t.unlocked_on && holding.some((dep) => held.has(depKey(dep.before, id)) && !comesRound(this.d.tasks.get(dep.before)!))) {
         this.updateTask(t, { ...t, unlocked_on: undefined });
       }
+      this.unbarred = unbarred;
     }
+  }
+
+  /** Whether another folder beside `f`, among the names it is to be unique among, is called `name`. */
+  private nameTaken(f: Folder, name: string) {
+    return [...this.d.folders.values()].some((o) => {
+      // Folders others share are at the top of no tree of the user's.
+      const elsewhere = this.d.shares.get(o.id)?.owner !== undefined && this.d.shares.get(o.id)!.owner !== this.cx.me;
+      return o.id !== f.id && o.parent_id === f.parent_id && o.name === name && !elsewhere && namedAmong(o) === namedAmong(f);
+    });
   }
 
   private checkName(f: Folder) {
-    for (const o of this.d.folders.values()) {
-      // Folders others share are at the top of no tree of the user's.
-      const elsewhere = this.d.shares.get(o.id)?.owner !== undefined && this.d.shares.get(o.id)!.owner !== this.cx.me;
-      if (o.id !== f.id && o.parent_id === f.parent_id && o.name === f.name && !elsewhere) {
-        throw new Rejected("conflict", tr("同一层级已有名为“{{name}}”的文件夹", { name: f.name }));
-      }
-    }
+    if (this.nameTaken(f, f.name)) throw new Rejected("conflict", tr("同一层级已有名为“{{name}}”的文件夹", { name: f.name }));
+  }
+
+  /** As `Cx::placed`: a plugin's fenced folder at the root, and none in one. */
+  private placed(f: Folder) {
+    if (!f.plugin || f.parent_id === null) return;
+    if (lockedArea(f)) throw atRoot();
+    if (this.area(f.parent_id)) throw nested();
   }
 
   private createFolder(f: Folder) {
+    this.placed(f);
     this.space(f.parent_id);
     this.checkName(f);
     this.push({ kind: "folder", before: null, after: f });
@@ -1121,6 +1335,8 @@ class Applier {
       if (there.root && this.subtree(before.id).some((f) => this.d.shares.has(f.id))) {
         throw new Rejected("invalid", tr("共享的文件夹不能移入另一个共享的文件夹"));
       }
+      this.placed(after);
+      stays(this.areaOf(before), this.areaOf(after));
       // A shared folder takes its space along.
       if (!shared) to = there;
     }
@@ -1206,6 +1422,7 @@ class Applier {
     checkTask(after);
     if (after.folder_id !== before.folder_id && after.folder_id !== null) this.folder(after.folder_id);
     const [from, to] = [this.space(before.folder_id), this.space(after.folder_id)];
+    if (after.folder_id !== before.folder_id) stays(this.area(before.folder_id), this.area(after.folder_id));
     if (from.root !== to.root) {
       for (const dep of [...this.d.deps.values()]) if (dep.before === before.id || dep.after === before.id) this.deleteDependency(dep);
     }
@@ -1242,7 +1459,6 @@ class Applier {
   }
 
   private deleteDependency(dep: Dependency) {
-    this.task(dep.before);
     this.push({ kind: "dependency", before: dep, after: null });
   }
 
@@ -1264,11 +1480,21 @@ class Applier {
     this.push({ kind: "completion", before: c, after: null });
   }
 
-  /** Shares the user's folder `root` with `user` too. The first time, its tasks lose their
-   * dependencies on those outside it. */
+  /** Shares the user's folder `root` with `user` too, if it can be, checked as `Cx::add_member` does.
+   * The first time, its tasks lose their dependencies on those outside it. */
   private addMember(root: FolderId, user: string) {
+    const space = this.space(root);
+    const area = this.area(root);
+    if (area && !showsIn(area, "tree")) throw new Rejected("invalid", tr("插件隐藏或不在文件夹树里显示的文件夹不能共享"));
+    if (space.root !== null && space.root !== root) throw new Rejected("invalid", tr("共享的文件夹中的文件夹不能再共享"));
     const share = this.d.shares.get(root);
-    if (!share) this.cutOff(root);
+    if (!share) {
+      const { name } = this.d.folders.get(root)!;
+      if (this.subtree(root).some((f) => this.d.shares.has(f.id))) throw new Rejected("invalid", tr("“{{name}}”中已有共享的文件夹，不能再共享", { name }));
+      const named = (s: Share) => s.owner === this.cx.me && this.d.folders.get(s.folder_id)!.name === name;
+      if ([...this.d.shares.values()].some(named)) throw new Rejected("conflict", tr("已共享过名为“{{name}}”的文件夹，请先改名", { name }));
+      this.cutOff(root);
+    }
     const members = [...(share?.members ?? []), user].sort();
     this.push({ kind: "share", before: share ?? null, after: { folder_id: root, owner: this.cx.me, members, viewers: share?.viewers ?? [] } });
   }
@@ -1327,14 +1553,36 @@ class Applier {
   /** How often task `task` was done, as each change since changed it, in order, up to this one so
    * far: `rest`, what came after in mutation `id`, then the mutations after it. */
   private completionsSince(id: MutationId, task: TaskId, rest: Effect[]) {
-    return [rest, ...this.cx.effectsAfter(id), this.effects]
-      .flat()
-      .flatMap((e) => (e.kind === "task" && e.before && e.after?.id === task && !same(e.before.completions, e.after.completions) ? [[e.before.completions, e.after.completions] as [Task["completions"], Task["completions"]]] : []));
+    return [rest, ...this.cx.effectsAfter(id), this.effects].flatMap((batch) => countChanges(batch, task));
   }
 
   /** Restores what a mutation changed, newest change first, as the server does: removed entities
    * come back unchanged; changes whose target is already gone or back are skipped; bringing
    * something back into a folder or onto a task that is gone fails. */
+
+  /** As `Cx::visible_task`: task `id`, unless it is gone or in a plugin's hidden folder this change doesn't see;
+   * in one the user can only view, turned down. */
+  private seenTask(id: TaskId): Task | undefined {
+    const t = this.d.tasks.get(id);
+    if (!t || this.barred(t.folder_id) === "hidden") return;
+    this.space(t.folder_id);
+    return t;
+  }
+
+  /** As `Cx::visible_folder`: folder `id`, as `seenTask` has tasks. */
+  private seenFolder(id: FolderId): Folder | undefined {
+    const f = this.d.folders.get(id);
+    if (!f || this.barred(id) === "hidden") return;
+    this.space(id);
+    return f;
+  }
+
+  /** As `Cx::visible_attachment`: attachment `id`, as `seenTask` has its task. */
+  private seenAttachment(id: AttachmentId): Attachment | undefined {
+    const a = this.d.attachments.get(id);
+    return a && (a.task_id === null ? this.d.jobs.has(a.job_id!) : this.seenTask(a.task_id)) ? a : undefined;
+  }
+
   private undo(id: MutationId) {
     const effects = this.cx.effectsOf(id);
     if (!effects) throw new Rejected("not_found", tr("待撤销的改动不存在或已过期"));
@@ -1356,17 +1604,22 @@ class Applier {
     // time done again before a time kept a record each had its earlier record taken out after the
     // count went up.
     const counted = new Set(effects.flatMap((e) => (e.kind === "task" && e.before && e.after && !same(e.before.completions, e.after.completions) ? [e.before.id] : [])));
+    // Made by it, a task goes with its records: whatever they are now.
+    const madeTasks = new Set(effects.flatMap((e) => (e.kind === "task" && !e.before && e.after ? [e.after.id] : [])));
     const edited = new Set(effects.flatMap((e, i) => {
       const record = completionReplacement(effects[i - 1], e);
       return record ? [record.task_id] : [];
     }));
     let skip: number | undefined;
+    // As `Cx::undo`: undone by others than the plugin that made it, what went on in its hidden folders stays.
+    const by = this.cx.pluginOf(id);
+    const unseen = new Set(by && by.plugin !== this.cx.plugin ? by.hidden : []);
     for (const [i, e] of [...effects.entries()].reverse()) {
-      if (i === skip) continue;
+      if (i === skip || unseen.has(i)) continue;
       if (e.kind === "folder") {
         if (!e.before) {
           const id = e.after!.id;
-          if (this.d.folders.has(id)) {
+          if (this.seenFolder(id)) {
             if (onlyFoldersOf(id, new Set([id]))) this.deleteFolder(id);
             else made.push(id);
           }
@@ -1378,14 +1631,20 @@ class Applier {
           if (f.parent_id !== null && !this.d.folders.has(f.parent_id)) {
             throw new Rejected("not_found", tr("文件夹“{{name}}”原所在的文件夹已删除", { name: f.name }));
           }
-          this.createFolder({ ...f, updated_at: now });
+          this.createFolder({ ...this.unclaimed(f), updated_at: now });
         } else {
-          const cur = this.d.folders.get(e.before.id);
-          if (cur) this.updateFolder(cur, restore(cur, e.before, e.after, ["parent_id", "name", "sort_key", "sort_by", "color", "icon", "description"]));
+          const cur = this.seenFolder(e.before.id);
+          if (cur) {
+            const restored = restore(cur, e.before, e.after, ["parent_id", "name", "sort_key", "sort_by", "color", "icon", "description"]);
+            // Where it shows, which its plugin set, while it is as that left it: not one made again with its ID
+            // since, nor one whose plugin is gone; a plugin's folder made the user's stays theirs.
+            const shown = !!e.before.plugin && !!e.after.plugin && !same(e.before.plugin, e.after.plugin) && same(cur.plugin, e.after.plugin);
+            this.updateFolder(cur, shown ? { ...restored, plugin: e.before.plugin } : restored);
+          }
         }
       } else if (e.kind === "task") {
         if (!e.before) {
-          if (this.d.tasks.has(e.after!.id)) this.deleteTask(e.after!.id);
+          if (this.seenTask(e.after!.id)) this.deleteTask(e.after!.id);
         } else if (!e.after) {
           const t = e.before;
           if (this.d.tasks.has(t.id)) continue;
@@ -1395,7 +1654,7 @@ class Applier {
           counted.add(t.id);
           this.createTask({ ...t, updated_at: now, updated_by: this.cx.me, updated_via: null });
         } else {
-          const cur = this.d.tasks.get(e.before.id);
+          const cur = this.seenTask(e.before.id);
           const fields = ["folder_id", "title", "description", "done_at", "dropped", "paused", "start", "start_time", "start_reminders", "remind_at", "due_after", "unlocked_on", "completions", "sort_key"] as const;
           const { before, after } = e;
           // A date correction may reschedule a repeat even when its summary stays the same.
@@ -1403,7 +1662,8 @@ class Applier {
           if (
             cur &&
             (moved || !same(before.completions, after.completions)) &&
-            (!same(cur.completions, after.completions) || !stillLast(before.completions, after.completions, this.completionsSince(id, cur.id, effects.slice(i + 1))))
+            (!same(cur.completions, after.completions) ||
+              !stillLast(before.completions, after.completions, this.completionsSince(id, cur.id, effects.slice(i + 1))))
           ) {
             throw new Rejected("conflict", tr("“{{title}}”此后又完成或撤销过，请先撤销之后的那次", { title: cur.title }));
           }
@@ -1415,10 +1675,10 @@ class Applier {
             restored.start_time = restored.start ? restored.start_time : undefined;
             // A due date `due_after` gave is given again.
             const set = (t: Task) => (t.due_after ? null : t.due);
-            this.updateTask(cur, {
+            const undone: Task = {
               ...restored,
-              // A time without its date, which was cleared since, goes too, and reminders by the start
-              // with nothing to go by; so does the day prerequisites were done, without a due date
+              // A time without its date, which was cleared since, goes too, and reminders by when it can be done
+              // from with nothing to go by; so does the day prerequisites were done, without a due date
               // counting from it, and giving up one open since.
               start_reminders: fitStart(restored),
               unlocked_on: restored.due_after ? restored.unlocked_on : undefined,
@@ -1426,12 +1686,19 @@ class Applier {
               due: restoreDue(set(cur), set(e.before), set(e.after)),
               assignees: restorePeople(cur.assignees, e.before.assignees, e.after.assignees),
               tags: listed(restoreTags(cur.tags ?? [], e.before.tags ?? [], e.after.tags ?? [])),
-            });
+            };
+            // Set back part by part, the times may no longer fit together (docs/design/history.md).
+            try {
+              checkTimes(undone);
+            } catch (e) {
+              throw e instanceof Rejected ? new Rejected("conflict", tr("之后又改了时间，无法撤销")) : e;
+            }
+            this.updateTask(cur, undone);
           }
         }
       } else if (e.kind === "attachment") {
         if (!e.before) {
-          const cur = this.d.attachments.get(e.after!.id);
+          const cur = this.seenAttachment(e.after!.id);
           if (cur) this.deleteAttachment(cur);
         } else if (!e.after) {
           const a = e.before;
@@ -1442,7 +1709,7 @@ class Applier {
           }
           this.createAttachment(a);
         } else {
-          const cur = this.d.attachments.get(e.before.id);
+          const cur = this.seenAttachment(e.before.id);
           // What it belongs to is one thing, in two fields, as the server has it.
           const moved = e.before.task_id !== e.after.task_id || e.before.job_id !== e.after.job_id;
           const holder = moved ? { task_id: e.before.task_id, job_id: e.before.job_id } : {};
@@ -1455,7 +1722,7 @@ class Applier {
           if (this.d.jobs.has(e.after!.id)) this.deleteJob(this.job(e.after!.id));
         } else if (!e.after) {
           if (!this.d.jobs.has(e.before.id)) this.jobBack(e.before);
-        } else if (e.after.state === "failed" && (e.before.to_tidy || e.after.to_tidy)) {
+        } else if (e.after.state === "failed" && (e.before.to_tidy || e.after.to_tidy) && e.before.folder_id === e.after.folder_id) {
           // Left for tidying with the tasks organizing added, or that undone, failed either way (not a
           // retry): as it was, while as it was left, if brought back since; back if gone, deleted or
           // handed to tidying (docs/ai.md#添加).
@@ -1499,7 +1766,7 @@ class Applier {
         };
         checkStyles(prefs, "conflict");
         if (!same(cur, prefs)) this.push({ kind: "prefs", before: cur, after: prefs });
-      } else if (e.kind === "person" || e.kind === "device" || e.kind === "plugin" || e.kind === "plugin_data" || e.kind === "plugin_badge" || e.kind === "reminder_handle") {
+      } else if (e.kind === "person" || e.kind === "device" || e.kind === "plugin" || e.kind === "plugin_data" || e.kind === "plugin_badge" || e.kind === "plugin_mark" || e.kind === "reminder_handle") {
         continue;
       } else if (e.kind === "completion") {
         const cur = this.d.completions.get(completionKey((e.before ?? e.after)!));
@@ -1507,18 +1774,18 @@ class Applier {
           const added = e.after!;
           const replaced = completionReplacement(effects[i - 1], e);
           if (replaced) skip = i - 1;
-          if (cur) {
-            if (replaced && cur.done !== added.done) throw new Rejected("conflict", tr("该完成记录此后又被修改，请先撤销之后的改动"));
+          if (cur && this.seenTask(cur.task_id)) {
+            if (!madeTasks.has(cur.task_id) && !sameRecord(cur, added)) throw new Rejected("conflict", tr("该完成记录此后又被修改，请先撤销之后的改动"));
             this.deleteCompletion(cur);
             if (replaced) this.recordCompletion(replaced);
           }
-        } else if (!cur && counted.has(e.before.task_id) && this.d.tasks.has(e.before.task_id)) this.recordCompletion(e.before);
+        } else if (!cur && counted.has(e.before.task_id) && this.seenTask(e.before.task_id)) this.recordCompletion(e.before);
       } else if (!e.before) {
         const dep = this.d.deps.get(depKey(e.after!.before, e.after!.after));
-        if (dep) this.deleteDependency(dep);
+        if (dep && this.seenTask(dep.before)) this.deleteDependency(dep);
       } else if (!e.after) {
         const dep = e.before;
-        if (!this.d.tasks.has(dep.before) || !this.d.tasks.has(dep.after)) {
+        if (!this.seenTask(dep.before) || !this.seenTask(dep.after)) {
           throw new Rejected("not_found", tr("待恢复的依赖所关联的事项已删除"));
         }
         // Moved apart since, they can't be linked again.
@@ -1588,20 +1855,88 @@ export const newKeys = (keys: string[], n: number, prefs: Prefs | undefined): st
 export const newTaskKeys = (board: Board, folder: FolderId | null, n: number): string[] =>
   newKeys(board.contents(folder).map((t) => t.sort_key), n, board.snapshot.prefs);
 
+/** How `effects`, one change, took how often task `id` was done, in order: before each change of it and after. */
+function countChanges(effects: Effect[], id: TaskId): [Task["completions"], Task["completions"]][] {
+  return effects.flatMap((e): [Task["completions"], Task["completions"]][] =>
+    e.kind === "task" && e.before && e.after?.id === id && !same(e.before.completions, e.after.completions) ? [[e.before.completions, e.after.completions]] : [],
+  );
+}
+
 /** Whether a change that took how often a task was done from `before` to `after` is still the last
  * that counts, as `later`, how changes since took it, have it: each since took back the one before it
  * that still counted, or counted itself (docs/design/history.md). As `still_last` in
  * crates/server/src/mutate/undo.rs; both are checked against fixtures/undo-done.json. */
 export function stillLast<T>(before: T, after: T, later: [T, T][]): boolean {
-  const changes: [T, T][] = [[before, after], ...later];
+  const counting = stillCounting([[before, after], ...later]);
+  return counting.length === 1 && counting[0] === 0;
+}
+
+/** Which of `changes`, in order, still count: those no change after took back. */
+function stillCounting<T>(changes: [T, T][]): number[] {
   const counting: number[] = [];
   changes.forEach(([b, a], i) => {
     const top = counting.at(-1);
     if (top !== undefined && same(changes[top], [a, b])) counting.pop();
     else counting.push(i);
   });
-  return counting.length === 1 && counting[0] === 0;
+  return counting;
 }
+
+/** The change of `log` (in order, with what each did) whose undoing takes back the last time task `t` was done,
+ * as "撤销上一次完成" (docs/ui/dialogs.md) and `completion.undo` do: the last that did it once more and still
+ * counts, as undoing checks it, of that task alone, as undoing one of several done together would take back what
+ * was done to the others since, too; not one that made the task, undoing which deletes it. Once the task is done
+ * for good, only the one that did that: taking back an earlier time would not bring it back to repeating. What of
+ * a change undoing it leaves (`unseen`: in another plugin's hidden folders) is no other change. The records it
+ * left are as it left them, which `record` gives now: else undoing it fails. */
+export function lastDone(
+  log: [MutationId, Effect[]][],
+  t: Task,
+  unseen: (id: MutationId) => number[],
+  record: (c: Completion) => Completion | undefined,
+): MutationId | undefined {
+  if (t.done_at === null ? t.due?.repeat === undefined : t.dropped) return;
+  const changes = log.flatMap(([id, effects]) => countChanges(effects, t.id).map((c) => ({ id, effects, c })));
+  const last = stillCounting(changes.map(({ c }) => c)).at(-1);
+  if (last === undefined) return;
+  const { id, effects, c: [was, now] } = changes[last];
+  const its = (e: Effect) =>
+    (e.kind === "task" && e.before && e.after?.id === t.id) ||
+    (e.kind === "completion" && (e.before ?? e.after)!.task_id === t.id) ||
+    (e.kind === "reminder_handle" && (e.before ?? e.after)!.task === t.id);
+  const left = unseen(id);
+  if ((now?.count ?? 0) <= (was?.count ?? 0) || !same(now, t.completions) || !effects.every((e, i) => left.includes(i) || its(e))) return;
+  const records = new Map<string, Completion | null>();
+  for (const e of effects) if (e.kind === "completion" && (e.before ?? e.after)!.task_id === t.id) records.set(completionKey((e.before ?? e.after)!), e.after);
+  if (![...records.values()].every((c) => !c || sameRecord(record(c), c))) return;
+  return t.done_at === null || id === doneBy(log, t.id) ? id : undefined;
+}
+
+/** The change of `log` that marked task `task` done as it is now, the last of its being done and reopened that
+ * still counts: undoing reopening it takes that back, as undoing the last time it was done takes that back, told
+ * apart by how often it was done changing with it; changing when it was done changes it with the one that marked
+ * it done then. */
+function doneBy(log: [MutationId, Effect[]][], task: TaskId): MutationId | undefined {
+  const turns: { id: MutationId; was: number | null; now: number | null; counted: boolean }[] = [];
+  for (const [id, effects] of log) {
+    for (const e of effects) {
+      if (e.kind !== "task" || !e.before || e.after?.id !== task) continue;
+      const [was, now, counted] = [e.before.done_at, e.after.done_at, !same(e.before.completions, e.after.completions)];
+      const top = turns.at(-1);
+      if (was !== null && now !== null) {
+        if (top?.now === was) top.now = now;
+      } else if (was !== now) {
+        if (top && top.was === now && top.now === was && top.counted === counted) turns.pop();
+        else turns.push({ id, was, now, counted });
+      }
+    }
+  }
+  const top = turns.at(-1);
+  return top?.was === null ? top.id : undefined;
+}
+
+/** Whether record `now` is still as `was`: there, on the same day, deleted or not alike. */
+const sameRecord = (now: Completion | undefined, was: Completion) => now?.done === was.done && !now.deleted === !was.deleted;
 
 /** `cur` with the fields that changed from `before` to `after` set back to `before`, so that undoing
  * a change leaves later changes to other fields alone. */
@@ -1612,15 +1947,17 @@ function restore<T extends object>(cur: T, before: T, after: T, fields: readonly
 }
 
 /** `cur`'s due date with what changed from `before` to `after` set back, part by part: the date, the
- * time with the reminders, and the repeat, the day this time was moved from going with the date under
- * the same repeat. Undoing moving a repeating task on so keeps reminders or a
- * repeat changed since, or cleared since with the due date; without a date to go on, the other parts
- * have nothing to come back to. */
+ * time with the reminders, the start of its span with the reminders by it, and the repeat, the day this
+ * time was moved from going with the date under the same repeat. Undoing moving a repeating task on so
+ * keeps reminders or a repeat changed since, or cleared since with the due date; without a date to go on,
+ * the other parts have nothing to come back to. The parts may not fit together, changed since
+ * (`checkTimes`). As `restore_due` in Rust. */
 function restoreDue(cur: Due | null, before: Due | null, after: Due | null): Due | null {
   if (!before || !after) return same(before, after) ? cur : before;
   const date = before.date !== after.date ? before.date : cur?.date;
   if (!date) return null;
   const at = before.time !== after.time || !same(before.reminders, after.reminders) ? before : cur;
+  const from = !same(before.from, after.from) ? before.from : cur?.from;
   const rule = (d: Due | null): Repeat | undefined => {
     if (!d?.repeat) return undefined;
     const { moved_from: _, ...r } = d.repeat;
@@ -1637,6 +1974,7 @@ function restoreDue(cur: Due | null, before: Due | null, after: Due | null): Due
     ...(at?.time && { time: at.time }),
     ...(at?.reminders && { reminders: at.reminders }),
     ...(repeat && { repeat }),
+    ...(from && { from }),
   };
 }
 
@@ -1652,8 +1990,8 @@ function checkStyles(prefs: Prefs, code: "invalid" | "conflict") {
 }
 
 function checkDoneAt(at: number, now: number) {
-  if (at < 0) throw new Rejected("invalid", tr("完成时间不能早于 1970-01-01"), "done_at");
-  if (at > now) throw new Rejected("invalid", tr("完成时间不能晚于当前时间"), "done_at");
+  if (at < 0) throw new Rejected("invalid", tr("完成时间不能早于 1970-01-01"));
+  if (at > now) throw new Rejected("invalid", tr("完成时间不能晚于当前时间"));
 }
 
 const bothDue = () => new Rejected("invalid", tr("due 和 due_after 只能指定一个：截止日期，或前置完成后几天内"));
@@ -1671,14 +2009,14 @@ export function dueAfter(t: Task): Task {
 /** The due date `days` after `on`, the day the prerequisites were all done, or after `start` if later. */
 export const dueAfterOn = (on: string, start: string | null, days: number) => plus(start && start > on ? start : on, days);
 
-/** Reminders by a start at `time` as given, as the server keeps them. */
+/** Reminders by when it can be done from, at `time`, as given, as the server keeps them. */
 function byStart(time: string | undefined, given: Remind[]): Remind[] | undefined {
-  if (time === undefined && given.some((r) => "before" in r)) throw new Rejected("invalid", tr("提前多久的提醒需要具体的开始时间"));
+  if (time === undefined && given.some((r) => "before" in r)) throw new Rejected("invalid", tr("提前多久的提醒需要具体的可做时间"));
   return listed(startInOrder(given));
 }
 
-/** `t`'s reminders by the start that still have something to go by: none without a start, those so long
- * before only with its time (docs/design/dates.md#提醒). */
+/** `t`'s reminders by when it can be done from that still have something to go by: none without that, those
+ * so long before only with its time (docs/design/dates.md#提醒). */
 const fitStart = (t: Task) => listed((t.start_reminders ?? []).filter((r) => t.start && (t.start_time || "days" in r)));
 
 /** A list as the server has it: none when empty. */
@@ -1688,25 +2026,41 @@ const listed = <T>(l: T[]) => (l.length ? l : undefined);
 function checkTask(t: Task) {
   if (t.done_at !== null && t.due?.repeat) throw new Rejected("invalid", (t.dropped ? tr("“{{title}}”已放弃，无法设置重复，请先重新打开", { title: t.title }) : tr("“{{title}}”已完成，无法设置重复，请先重新打开", { title: t.title })));
   checkRepeat(t.title, t.due);
-  const reminders = ((t.due_after ?? t.due)?.reminders?.length ?? 0) + (t.start_reminders?.length ?? 0) + (t.remind_at?.length ?? 0);
+  if ((t.tags?.length ?? 0) > MAX_TAGS) throw new Rejected("invalid", tr("“{{title}}”的标签最多 {{MAX_TAGS}} 个", { title: t.title, MAX_TAGS }));
+  const reminders =
+    ((t.due_after ?? t.due)?.reminders?.length ?? 0) + (t.due?.from?.reminders?.length ?? 0) + (t.start_reminders?.length ?? 0) + (t.remind_at?.length ?? 0);
   if (reminders > MAX_REMINDERS) throw new Rejected("invalid", tr("“{{title}}”的提醒最多 {{MAX_REMINDERS}} 个", { title: t.title, MAX_REMINDERS }));
-  if ((t.tags?.length ?? 0) > MAX_TAGS) throw new Rejected("invalid", tr("“{{title}}”的标签最多 {{MAX_TAGS}} 个", { title: t.title, MAX_TAGS }), "tags");
+  // Some time before needs a time of day to count back from, as `Due` in Rust has it.
+  const untimed = (d: { time?: string; reminders?: Remind[] } | undefined) => d && !d.time && d.reminders?.some((r) => "before" in r);
+  if (untimed(t.due_after ?? t.due ?? undefined)) throw new Rejected("invalid", tr("提前多久的提醒需要具体的截止时间"));
+  if (untimed(t.due?.from)) throw new Rejected("invalid", tr("提前多久的提醒需要具体的开始时间"));
   if (!t.start) {
-    if (t.start_time) throw new Rejected("invalid", tr("设置开始时刻须先有开始日期"));
-    if (t.start_reminders) throw new Rejected("invalid", tr("按开始时间算的提醒需要开始时间"));
-    return;
+    if (t.start_time) throw new Rejected("invalid", tr("可做时间要先有日期才能设几点"));
+    if (t.start_reminders) throw new Rejected("invalid", tr("按可做时间算的提醒需要先设可做时间"));
   }
-  // Due the day they are done, it may come to be due the day it starts (docs/design/dates.md#前置完成后的截止).
-  if (t.due_after?.days === 0 && t.due_after.time && t.start_time && t.start_time > t.due_after.time) {
-    throw new Rejected("invalid", tr("“{{title}}”的开始时间不能晚于截止时间", { title: t.title }));
-  }
-  if (t.due && t.start > t.due.date) throw new Rejected("invalid", tr("“{{title}}”的开始日期不能晚于截止日期", { title: t.title }));
-  if (t.due?.time && t.start_time && t.start === t.due.date && t.start_time > t.due.time) {
-    throw new Rejected("invalid", tr("“{{title}}”的开始时间不能晚于截止时间", { title: t.title }));
-  }
+  checkTimes(t);
 }
 
-/** Equal as data: entities and their fields are plain JSON. */
+/** That `t`'s span starts before it is due, and it has none while due some days after its prerequisites
+ * (docs/design/dates.md#时段), and it can be done from no later than it is due, a due date without a time lasting
+ * all day (docs/design/dates.md#可做时间). As `check_times` in Rust. */
+function checkTimes(t: Task) {
+  const from = t.due?.from;
+  if (t.due && from) {
+    if (t.due_after) throw new Rejected("invalid", tr("前置完成后截止的不能设开始"));
+    if (!from.time !== !t.due.time) throw new Rejected("invalid", tr("“{{title}}”：{{problem}}", { title: t.title, problem: tr("开始和截止要么都有几点，要么都只有日期") }));
+    if (from.date > t.due.date || (from.date === t.due.date && (from.time ?? "") >= (t.due.time ?? ""))) {
+      throw new Rejected("invalid", tr("“{{title}}”：{{problem}}", { title: t.title, problem: tr("开始要早于截止") }));
+    }
+  }
+  if (!t.start) return;
+  const late = () => new Rejected("invalid", tr("“{{title}}”的可做时间不能晚于截止", { title: t.title }));
+  // Due the day they are done, it may come to be due the day it can be done from (docs/design/dates.md#前置完成后的截止).
+  if (t.due_after?.days === 0 && t.due_after.time && t.start_time && t.start_time > t.due_after.time) throw late();
+  if (t.due && t.start > t.due.date) throw late();
+  if (t.due?.time && t.start_time && t.start === t.due.date && t.start_time > t.due.time) throw late();
+}
+
 /** Job `j` as it was before what is undone: what was being organized, failed, as what came of it was
  * thrown away or is undone now; its suggestions to look at, not to be taken again. */
 function was(j: AiJob, now: number): AiJob {
@@ -1735,6 +2089,78 @@ function putBack<T>(now: T[] | undefined, before: T[] | undefined, after: T[] | 
   return same(back, now ?? []) ? now : back;
 }
 
-function same(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+/** The plugin's fenced folder `f` is, or is in, as in store::plugin_area: one at the root
+ * (docs/design/plugins/folders.md). */
+function areaIn(d: Data, f: FolderId | null): PluginFolder | undefined {
+  if (f === null) return undefined;
+  let root = d.folders.get(f)!;
+  while (root.parent_id !== null) root = d.folders.get(root.parent_id)!;
+  return lockedArea(root);
 }
+
+/** The plugin's, `f` being its fenced folder. */
+function lockedArea(f: Folder): PluginFolder | undefined {
+  return f.plugin && fenced(f.plugin) ? f.plugin : undefined;
+}
+
+/** As `Cx::stays`: what is in a plugin's fenced folder stays in it, and nothing comes in from outside. */
+function stays(was: PluginFolder | undefined, is: PluginFolder | undefined) {
+  if (!same(was, is)) throw new Rejected("invalid", tr("不能移进或移出插件 view、hidden 或不在文件夹树里显示的文件夹"));
+}
+
+const atRoot = () => new Rejected("invalid", tr("插件 view、hidden 或不在文件夹树里显示的文件夹只能在根目录"));
+const nested = () => new Rejected("invalid", tr("插件 view、hidden 或不在文件夹树里显示的文件夹里不能再有插件的文件夹"));
+/** As `ops::unowned_show`. */
+const unownedShow = () => new Rejected("invalid", tr("只有插件自己的文件夹能设置 show，且只有这个插件能改"));
+const hiddenShow = () => new Rejected("invalid", tr("hidden 的文件夹不显示在任何地方，不能设置 show"));
+
+/** As `mutate::hidden`: where in `effects`, made in `d` as it is now, what went on in plugins' hidden folders is,
+ * what was deleted known by what they say of it. */
+export function hiddenIn(d: Data, effects: Effect[]): number[] {
+  const gone = new Map(effects.flatMap((e) => (e.kind === "folder" && e.before && !e.after ? [[e.before.id, e.before]] : [])));
+  const tasks = new Map(effects.flatMap((e) => (e.kind === "task" ? [[(e.after ?? e.before)!.id, (e.after ?? e.before)!]] : [])));
+  const folder = (f: FolderId | null): boolean => {
+    for (let at = f; at !== null; ) {
+      const g = gone.get(at);
+      if (!g) return areaIn(d, at)?.access === "hidden";
+      if (g.plugin?.access === "hidden") return true;
+      at = g.parent_id;
+    }
+    return false;
+  };
+  const placed = (f: Folder) => f.plugin?.access === "hidden" || folder(f.parent_id);
+  const task = (id: TaskId) => {
+    const t = tasks.get(id) ?? d.tasks.get(id);
+    return t !== undefined && folder(t.folder_id);
+  };
+  const hidden = (e: Effect): boolean => {
+    switch (e.kind) {
+      case "folder":
+        return e.before && e.after ? placed(e.before) && placed(e.after) : placed((e.before ?? e.after)!);
+      case "task":
+        return e.before && e.after ? folder(e.before.folder_id) && folder(e.after.folder_id) : folder((e.before ?? e.after)!.folder_id);
+      case "dependency":
+        return task((e.before ?? e.after)!.before) && task((e.before ?? e.after)!.after);
+      case "completion":
+        return task((e.before ?? e.after)!.task_id);
+      case "attachment": {
+        const a = (e.after ?? e.before)!;
+        return a.task_id !== null && task(a.task_id);
+      }
+      case "plugin_badge":
+      case "reminder_handle":
+        return task((e.after ?? e.before)!.task);
+      default:
+        return false;
+    }
+  };
+  return effects.flatMap((e, i) => (hidden(e) ? [i] : []));
+}
+
+/** Equal as data: entities and their fields are plain JSON, their keys in whatever order they were given, as the
+ * server compares them. */
+export function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
+}
+
+const sorted = (_: string, v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => cmp(x, y))) : v);

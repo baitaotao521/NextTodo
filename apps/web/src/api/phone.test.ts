@@ -1,10 +1,12 @@
 // The phone apps send writes by CapacitorHttp, which cannot be cancelled (docs/android.md): the request's
-// deadline still ends the wait.
+// deadline still ends the wait. One the server does not answer, the app asks whether its certificate
+// is why (docs/web.md#出错).
 
 import { afterEach, expect, test, vi } from "vitest";
 import { ApiError, OFFLINE, api, setServer } from "./http";
 
 const request = vi.hoisted(() => vi.fn());
+const certificateInvalid = vi.hoisted(() => vi.fn());
 
 vi.mock("@capacitor/core", async (actual) => {
   const core = await actual<typeof import("@capacitor/core")>();
@@ -12,6 +14,7 @@ vi.mock("@capacitor/core", async (actual) => {
     ...core,
     Capacitor: { ...core.Capacitor, isNativePlatform: () => true, getPlatform: () => "android" },
     CapacitorHttp: { request },
+    registerPlugin: () => ({ certificateInvalid }),
   };
 });
 
@@ -28,4 +31,26 @@ test("a write the server takes too long to answer is given up on, and its late a
   const error = await said;
   expect(error).toBeInstanceOf(ApiError);
   expect((error as ApiError).code).toBe(OFFLINE);
+});
+
+test.each([
+  [true, "服务器的 HTTPS 证书无效，请检查服务器的证书配置"],
+  [false, "无法连接服务器，请检查网络后重试"],
+])("a request the server does not answer says whether its certificate failed (%s)", async (invalid, said) => {
+  request.mockRejectedValue(new Error("SSLHandshakeException"));
+  certificateInvalid.mockResolvedValue({ invalid });
+  setServer("https://todo.example.com");
+  const error = await api("POST", "/auth/login", { username: "alice" }).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({ code: OFFLINE, message: said });
+});
+
+test("asking about the certificate ends with the request's deadline", async () => {
+  vi.useFakeTimers();
+  request.mockRejectedValue(new Error("SSLHandshakeException"));
+  certificateInvalid.mockReturnValue(new Promise(() => {}));
+  setServer("https://todo.example.com");
+  const said = api("POST", "/auth/login", { username: "alice" }).catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(await said).toMatchObject({ code: OFFLINE, message: "无法连接服务器，请检查网络后重试" });
 });

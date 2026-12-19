@@ -3,14 +3,15 @@
 //! The web app has a TypeScript twin of this module; both are checked against `fixtures/board.json`.
 
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::model::{
-    AiJob, Attachment, BuiltIn, Completion, Date, Dependency, Device, Due, Enabled, Folder, FolderId, Holder, Person, Plugin, PluginBadge,
-    PluginData, Prefs, ReminderHandle, Share, SortBy, SortKey, Task, TaskId, Time,
+    Access, AiJob, Attachment, BuiltIn, Completion, Completions, Date, Dependency, Device, Due, Enabled, Folder, FolderId, Holder, Person,
+    Plugin, PluginBadge, PluginData, PluginId, PluginMark, Prefs, ReminderHandle, Share, Show, SortBy, SortKey, Task, TaskId, Time,
 };
 use crate::tr;
 
@@ -48,17 +49,47 @@ pub struct Snapshot {
     /// The user's plugins' badges on the tasks the user sees.
     #[serde(default)]
     pub plugin_badges: Vec<PluginBadge>,
+    /// The user's plugins' marks on days in the calendar.
+    #[serde(default)]
+    pub plugin_marks: Vec<PluginMark>,
     /// How the user last handled each task's reminders, of the tasks the user sees; none from a server
     /// before it kept them.
     #[serde(default)]
     pub reminder_handles: Vec<ReminderHandle>,
 }
 
+impl Snapshot {
+    /// What the user and their agents see of it: without plugins' hidden folders and all in them
+    /// (docs/design/plugins/folders.md).
+    pub fn shown(mut self) -> Self {
+        let mut hidden: HashSet<FolderId> = HashSet::new();
+        let mut found: Vec<FolderId> =
+            self.folders.iter().filter(|f| f.plugin.as_ref().is_some_and(|p| p.access == Access::Hidden)).map(|f| f.id).collect();
+        while let Some(id) = found.pop() {
+            if hidden.insert(id) {
+                found.extend(self.folders.iter().filter(|f| f.parent_id == Some(id)).map(|f| f.id));
+            }
+        }
+        if hidden.is_empty() {
+            return self;
+        }
+        self.folders.retain(|f| !hidden.contains(&f.id));
+        let gone: HashSet<TaskId> = self.tasks.iter().filter(|t| t.folder_id.is_some_and(|f| hidden.contains(&f))).map(|t| t.id).collect();
+        self.tasks.retain(|t| !gone.contains(&t.id));
+        self.dependencies.retain(|d| !gone.contains(&d.before) && !gone.contains(&d.after));
+        self.completions.retain(|c| !gone.contains(&c.task_id));
+        self.attachments.retain(|a| !matches!(a.holder, Holder::Task(t) if gone.contains(&t)));
+        self.plugin_badges.retain(|b| !gone.contains(&b.task));
+        self.reminder_handles.retain(|h| !gone.contains(&h.task));
+        self
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// Not done, every prerequisite done, and the start time come.
+    /// Not done, every prerequisite done, and the time it can be done from come.
     Ready,
-    /// Not done: the prerequisites not done yet, and whether the start time is still to come.
+    /// Not done: the prerequisites not done yet, and whether the time it can be done from is still to come.
     Waiting {
         on: usize,
         not_started: bool,
@@ -71,7 +102,7 @@ pub enum Status {
 }
 
 /// When a board is as of: the user's today, and the time of day there when known. Without the time,
-/// all of today has come: start times that day count as come (docs/design/dates.md#开始时间).
+/// all of today has come: times that day it can be done from count as come (docs/design/dates.md#可做时间).
 #[derive(Clone, Debug)]
 pub struct Now {
     pub today: Date,
@@ -87,7 +118,7 @@ impl Now {
         Now { today: Date::utc(ms), time: Some(time) }
     }
 
-    /// Whether a start on `date`, at `time` or else at the start of the day, is still to come.
+    /// Whether a moment on `date`, at `time` or else at the start of the day, is still to come.
     pub fn before(&self, date: &Date, time: Option<&Time>) -> bool {
         match date.cmp(&self.today) {
             Ordering::Greater => true,
@@ -99,17 +130,32 @@ impl Now {
 
 /// When `t` is due, to sort by: a date without a time counts as the end of that day.
 fn deadline(t: &Task) -> Option<(&str, &str)> {
-    t.due.as_ref().map(|d| (d.date.as_str(), d.at.as_ref().map_or("24:00", |at| at.time.as_str())))
+    t.due.as_ref().map(|d| (d.date.as_str(), d.time().map_or("24:00", Time::as_str)))
+}
+
+/// When the tasks before `t` are to be done by: as its span starts, a date without a time counting as the
+/// start of that day, or else as it is due (docs/design/dates.md#后续的截止).
+fn to_make(t: &Task) -> Option<(&str, &str)> {
+    match t.due.as_ref()?.from.as_ref() {
+        Some(f) => Some((f.date.as_str(), f.time().map_or("00:00", Time::as_str))),
+        None => deadline(t),
+    }
 }
 
 /// When a repeating task done before holds up the tasks after it again: as its current occurrence
-/// begins, at its start or else on its due date (docs/design/repeat.md#重复).
+/// begins, when it can be done from, or else as its span starts, or on its due date (docs/design/repeat.md#重复).
 fn again(t: &Task) -> Option<(&Date, Option<&Time>)> {
     let due = t.due.as_ref().filter(|d| d.repeat.is_some() && t.done_at.is_none() && t.completions.is_some())?;
-    Some(match &t.start {
-        Some(start) => (start, t.start_time.as_ref()),
-        None => (&due.date, None),
+    Some(match (&t.start, &due.from) {
+        (Some(start), _) => (start, t.start_time.as_ref()),
+        (None, Some(from)) => (&from.date, from.time()),
+        (None, None) => (&due.date, None),
     })
+}
+
+/// When `t` is to be done by, by `due_by`: as the task after it it is to make is, or else as it is due.
+pub fn making<'a>(due_by: &HashMap<TaskId, (&'a Task, &'a Due)>, t: &'a Task) -> Option<(&'a str, &'a str)> {
+    due_by.get(&t.id).map_or_else(|| deadline(t), |&(s, _)| to_make(s))
 }
 
 /// Whether `t` repeats and has been done before: when it holds up the tasks after it, it is that its
@@ -136,6 +182,11 @@ pub struct Board<'a> {
     people: HashMap<&'a str, &'a Person>,
     /// The share each folder in a shared folder is in, the shared folder itself too.
     shared: HashMap<FolderId, &'a Share>,
+    /// The plugin each folder in a plugin's view-only folder is that of, that folder itself too.
+    viewed: HashMap<FolderId, &'a PluginId>,
+    /// Where what is in each folder in a plugin's folder shows: where all the plugin folders it is in let
+    /// it, as each one's `show` has it; nowhere in a hidden one.
+    places: HashMap<FolderId, BTreeSet<Show>>,
     /// The folders others share with the user, by who shares them and name.
     foreign: Vec<&'a Folder>,
     before: HashMap<TaskId, Vec<TaskId>>,
@@ -175,15 +226,33 @@ impl<'a> Board<'a> {
         foreign.sort_by(|a, b| (username(a), &a.name, a.id).cmp(&(username(b), &b.name, b.id)));
         let mut rank = HashMap::new();
         let mut shared = HashMap::new();
-        let mut stack: Vec<(Option<FolderId>, Option<&Share>)> = foreign.iter().rev().map(|f| (Some(f.id), None)).collect();
-        stack.push((None, None));
-        while let Some((f, within)) = stack.pop() {
+        let mut viewed = HashMap::new();
+        let mut places = HashMap::new();
+        let folder: HashMap<FolderId, &Folder> = s.folders.iter().map(|f| (f.id, f)).collect();
+        let mut stack: Vec<(Option<FolderId>, _, _, Option<BTreeSet<Show>>)> =
+            foreign.iter().rev().map(|f| (Some(f.id), None, None, None)).collect();
+        stack.push((None, None, None, None));
+        while let Some((f, within, plugin, shown)) = stack.pop() {
             rank.insert(f, rank.len());
             let within = f.and_then(|id| shares.get(&id).copied()).or(within);
+            let own = f.and_then(|id| folder[&id].plugin.as_ref());
+            let plugin = own.or(plugin);
+            let shown = match (shown, own.and_then(|p| if p.access == Access::Hidden { Some(BTreeSet::new()) } else { p.show.clone() })) {
+                (Some(around), Some(own)) => Some(around.intersection(&own).copied().collect()),
+                (around, own) => around.or(own),
+            };
             if let (Some(id), Some(sh)) = (f, within) {
                 shared.insert(id, sh);
             }
-            stack.extend(children.get(&f).into_iter().flatten().rev().map(|c| (Some(c.id), within)));
+            if let (Some(id), Some(p)) = (f, plugin)
+                && p.access == Access::View
+            {
+                viewed.insert(id, &p.id);
+            }
+            if let (Some(id), Some(s)) = (f, &shown) {
+                places.insert(id, s.clone());
+            }
+            stack.extend(children.get(&f).into_iter().flatten().rev().map(|c| (Some(c.id), within, plugin, shown.clone())));
         }
         let mut contents: HashMap<Option<FolderId>, Vec<&Task>> = HashMap::new();
         for t in &s.tasks {
@@ -212,9 +281,11 @@ impl<'a> Board<'a> {
             me,
             tasks: s.tasks.iter().map(|t| (t.id, t)).collect(),
             numbers,
-            folders: s.folders.iter().map(|f| (f.id, f)).collect(),
+            folders: folder,
             people,
             shared,
+            viewed,
+            places,
             foreign,
             before,
             after,
@@ -238,6 +309,19 @@ impl<'a> Board<'a> {
     /// The times repeating tasks were done.
     pub fn completions(&self) -> &'a [Completion] {
         self.completions
+    }
+
+    /// How often repeating task `t` was done and when last, as shown: its deleted records left out, which
+    /// `completions` counts, as doing it and undoing that left it (docs/design/repeat.md#重复). As `completionsOf` in
+    /// apps/web/src/domain/board.ts.
+    pub fn completions_of(&self, t: &Task) -> Option<Completions> {
+        let c = t.completions.as_ref()?;
+        let records = self.completions.iter().filter(|r| r.task_id == t.id);
+        let deleted: u32 = records.clone().filter(|r| r.deleted).map(|_| 1).sum();
+        let count = NonZeroU32::new(c.count.get().saturating_sub(deleted))?;
+        // The latest kept; none kept, those done before records were kept, on days not known.
+        let latest = records.filter(|r| !r.deleted).max_by(|a, b| (&a.done, &a.due, a.again).cmp(&(&b.done, &b.due, b.again)));
+        Some(Completions { count, last: latest.map_or_else(|| c.last.clone(), |r| r.done.clone()) })
     }
 
     /// The user's settings that go with the account.
@@ -313,13 +397,32 @@ impl<'a> Board<'a> {
     /// Whether the user is to do it: in a shared folder they can change, if it is assigned to them or to
     /// nobody.
     pub fn mine(&self, t: &Task) -> bool {
-        self.share(t.folder_id).is_none_or(|s| s.edits(self.me) && (t.assignees.is_empty() || t.assignees.iter().any(|a| a == self.me)))
+        self.viewed(t.folder_id).is_none()
+            && self
+                .share(t.folder_id)
+                .is_none_or(|s| s.edits(self.me) && (t.assignees.is_empty() || t.assignees.iter().any(|a| a == self.me)))
     }
 
-    /// Whether it is on the user's calendars: theirs to do, or in a shared folder whose others' tasks
-    /// they have not taken off them (docs/design/sharing.md).
+    /// Whether it is on the user's calendars: theirs to do, in a shared folder whose others' tasks they
+    /// have not taken off them (docs/design/sharing.md), or in a plugin's view-only folder; not in a plugin's
+    /// folder that leaves it off them.
     pub fn on_calendar(&self, t: &Task) -> bool {
-        self.mine(t) || self.share(t.folder_id).is_some_and(|s| !self.only_mine.contains(&s.folder_id))
+        (self.mine(t)
+            || self.share(t.folder_id).is_some_and(|s| !self.only_mine.contains(&s.folder_id))
+            || self.viewed(t.folder_id).is_some())
+            && self.shows(t.folder_id, Show::Calendar)
+    }
+
+    /// The plugin whose view-only folder `f` is, or is in: the user can't change what is in it
+    /// (docs/design/plugins/folders.md).
+    pub fn viewed(&self, f: Option<FolderId>) -> Option<&'a PluginId> {
+        self.viewed.get(&f?).copied()
+    }
+
+    /// Whether what is in folder `f` shows in `place`: anywhere but in a plugin's folder that leaves it out
+    /// (docs/design/plugins/folders.md).
+    pub fn shows(&self, f: Option<FolderId>, place: Show) -> bool {
+        f.and_then(|f| self.places.get(&f)).is_none_or(|s| s.contains(&place))
     }
 
     /// The folders others share with the user.
@@ -329,6 +432,12 @@ impl<'a> Board<'a> {
 
     pub fn folder(&self, id: FolderId) -> Option<&'a Folder> {
         self.folders.get(&id).copied()
+    }
+
+    /// Whether folder `f`, as kept in a setting or a filter, is still one to pick: there, and in the folder
+    /// tree, which a plugin's folder out of it, from an older device or an older backup, is not.
+    pub fn in_tree(&self, f: FolderId) -> bool {
+        self.folder(f).is_some() && self.shows(Some(f), Show::Tree)
     }
 
     /// Prerequisites of a task.
@@ -373,9 +482,10 @@ impl<'a> Board<'a> {
     fn held_again(&self, t: &Task) -> bool {
         let Some(due @ Due { date, repeat: Some(r), .. }) = &t.due else { return false };
         let Some(next) = r.next(date, &self.now.today) else { return false };
-        match &t.start {
-            Some(start) => !self.now.before(&due.next_start(start, t.start_time.as_ref(), &next), t.start_time.as_ref()),
-            None => !self.now.before(&next, None),
+        match (&t.start, &due.from) {
+            (Some(start), _) => !self.now.before(&due.next_start(start, t.start_time.as_ref(), &next), t.start_time.as_ref()),
+            (None, Some(from)) => !self.now.before(&from.date.shifted(date, &next), from.time()),
+            (None, None) => !self.now.before(&next, None),
         }
     }
 
@@ -439,13 +549,15 @@ impl<'a> Board<'a> {
         order
     }
 
-    pub fn subfolders(&self, f: Option<FolderId>) -> &[&'a Folder] {
-        self.children.get(&f).map_or(&[], Vec::as_slice)
+    /// The folders in `f` the folder tree shows.
+    pub fn subfolders(&self, f: Option<FolderId>) -> Vec<&'a Folder> {
+        self.children.get(&f).into_iter().flatten().copied().filter(|c| self.shows(Some(c.id), Show::Tree)).collect()
     }
 
-    /// Every folder, root first, each followed by its subfolders, then those shared with the user.
+    /// Every folder the folder tree shows, root first, each followed by its subfolders, then those shared
+    /// with the user.
     pub fn folder_tree(&self) -> Vec<Option<FolderId>> {
-        let mut list: Vec<_> = self.rank.keys().copied().collect();
+        let mut list: Vec<_> = self.rank.keys().copied().filter(|&f| self.shows(f, Show::Tree)).collect();
         list.sort_by_key(|f| self.rank[f]);
         list
     }
@@ -541,32 +653,35 @@ impl<'a> Board<'a> {
         list
     }
 
-    /// The user's ready tasks, as `by_due` sorts them, but by the deadline each is to make: that of
-    /// a task after it, should it be due first (`due_by`).
+    /// The user's ready tasks but those in a plugin's folder that leaves them out of 接下来, as `by_due`
+    /// sorts them, but by the deadline each is to make: that of a task after it, should it be due first
+    /// (`due_by`).
     pub fn next(&self) -> Vec<&'a Task> {
-        let mut list: Vec<&Task> = self.tasks().filter(|t| self.mine(t) && self.status(t) == Status::Ready).collect();
+        let mut list: Vec<&Task> =
+            self.tasks().filter(|t| self.mine(t) && self.status(t) == Status::Ready && self.shows(t.folder_id, Show::Next)).collect();
         let by = self.due_by();
-        self.sort_by_deadline(&mut list, |t| by.get(&t.id).map_or(t, |&(s, _)| s));
+        self.sort_by_deadline(&mut list, |t| making(&by, t));
         list
     }
 
     /// Sorts tasks with a due date first, earliest first (a date without a time counts as the end of
     /// that day), then the rest in folder order and manual order.
     pub fn by_due(&self, list: &mut [&'a Task]) {
-        self.sort_by_deadline(list, |t| t);
+        self.sort_by_deadline(list, deadline);
     }
 
-    /// As `by_due`, each by the deadline of the task `of` gives for it.
-    fn sort_by_deadline(&self, list: &mut [&'a Task], of: impl Fn(&'a Task) -> &'a Task) {
+    /// As `by_due`, each by the deadline `of` gives for it.
+    fn sort_by_deadline(&self, list: &mut [&'a Task], of: impl Fn(&'a Task) -> Option<(&'a str, &'a str)>) {
         list.sort_by_key(|&t| {
-            let due = deadline(of(t));
+            let due = of(t);
             (due.is_none(), due, self.key(t))
         });
     }
 
     /// For each task holding up open tasks after it, directly or through others holding them up, the
-    /// one of them due first, where it is due before the task itself, or the task has no deadline; of
-    /// those due at once, the first by ID (docs/design/dates.md#后续的截止).
+    /// one of them it is to be done by first (`to_make`: as its span starts, if it has one), where that is
+    /// before the task itself is due, or the task has no deadline; of those at once, the first by ID
+    /// (docs/design/dates.md#后续的截止).
     pub fn due_by(&self) -> HashMap<TaskId, (&'a Task, &'a Due)> {
         let mut first: HashMap<TaskId, (&'a Task, &'a Due)> = HashMap::new();
         // Those after a task before it.
@@ -575,16 +690,16 @@ impl<'a> Board<'a> {
             let soonest = after
                 .flat_map(|a| [a.due.as_ref().map(|d| (a, d)), first.get(&a.id).copied()])
                 .flatten()
-                .min_by_key(|&(a, _)| (deadline(a), a.id));
+                .min_by_key(|&(a, _)| (to_make(a), a.id));
             if let Some(s) = soonest {
                 first.insert(*id, s);
             }
         }
-        first.retain(|id, (s, _)| deadline(self.tasks[id]).is_none_or(|own| deadline(s) < Some(own)));
+        first.retain(|id, (s, _)| deadline(self.tasks[id]).is_none_or(|own| to_make(s) < Some(own)));
         first
     }
 
-    /// When the first open task on the user's calendars still to start does, or a repeating task holds up the
+    /// When the first open task of the user's or on their calendars still to start does, or a repeating task holds up the
     /// open tasks after it again, which may change what is ready and the deadlines those before it
     /// are to make (`due_by`): the date, and the time if it has one. Shown with what is ready, so that
     /// what shows it can be fetched again then.
@@ -593,7 +708,7 @@ impl<'a> Board<'a> {
             .tasks
             .values()
             .copied()
-            .filter(|t| t.done_at.is_none() && !t.paused && self.on_calendar(t))
+            .filter(|t| t.done_at.is_none() && !t.paused && (self.mine(t) || self.on_calendar(t)))
             .filter_map(|t| Some((t.start.as_ref()?, t.start_time.as_ref())));
         let again = self
             .after
@@ -652,7 +767,7 @@ impl<'a> Board<'a> {
         let lead = |t: &'a Task| match by {
             None => (false, None, Reverse(0)),
             Some(SortBy::Due) => {
-                let due = deadline(due_by.get(&t.id).map_or(t, |&(s, _)| s));
+                let due = making(&due_by, t);
                 (due.is_none(), due, Reverse(0))
             }
             Some(SortBy::Start) => {

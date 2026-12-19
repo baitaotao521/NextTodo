@@ -31,7 +31,7 @@ language?: Language,
 reminders?: DefaultReminders, accent?: Accent, theme?: Theme, 
 /**
  * A plugin's theme, used where it can be; where it can't, `theme`, its base when it was picked
- * (docs/design/plugins.md#主题变量和组件).
+ * (docs/design/plugins/theme.md).
  */
 plugin_theme?: PluginThemeId, week_start?: WeekStart, 
 /**

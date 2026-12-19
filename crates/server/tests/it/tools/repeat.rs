@@ -642,3 +642,49 @@ async fn a_repeat_can_be_backdated_to_the_epoch_but_not_before() {
     assert_eq!(snap["completions"][0]["done"], "1970-01-01");
     assert_eq!(snap["tasks"][0]["due"]["date"], "1970-01-02");
 }
+
+#[tokio::test]
+async fn reopening_a_task_still_repeating_takes_back_the_last_time_its_record_kept() {
+    let t = TestApp::new();
+    let s = t.admin().await;
+    t.ok(&s, "add", json!({ "title": "背单词", "due": "2026-11-10", "repeat": "1d" })).await;
+    t.ok(&s, "done", json!({ "tasks": [1], "today": "2026-11-10" })).await;
+    t.ok(&s, "done", json!({ "tasks": [1], "today": "2026-11-11" })).await;
+    // Deleted, a record is neither counted nor shown, and the due date stays; the task's own count, which apps tell
+    // the time by, too.
+    let id = t.snapshot(&s).await["tasks"][0]["id"].clone();
+    let record = |op: &str| json!([{ "op": op, "task_id": id, "due": "2026-11-11", "again": 0 }]);
+    let r = t.mutate(&s, record("completion.delete")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let shown = t.ok(&s, "show", json!({ "task": 1 })).await;
+    assert!(text(&shown).contains("完成次数：1，最近 2026-11-10"), "{}", text(&shown));
+    assert_eq!(shown["data"]["completions"], json!({ "count": 2, "last": "2026-11-11" }));
+    assert_eq!(shown["data"]["completion_records"], json!([{ "due": "2026-11-10", "done": "2026-11-10" }]));
+    assert_eq!(shown["data"]["due"]["date"], "2026-11-12");
+    let log = t.ok(&s, "log", json!({ "limit": 1 })).await;
+    assert!(text(&log).contains("修改 #1 背单词 的完成记录"), "{}", text(&log));
+    // The last time its record deleted, it is taken back once that is restored.
+    let r = t.tool(&s, "reopen", json!({ "tasks": [1] })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    let r = t.mutate(&s, record("completion.restore")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    t.ok(&s, "reopen", json!({ "tasks": [1] })).await;
+    let shown = t.ok(&s, "show", json!({ "task": 1 })).await;
+    assert_eq!(shown["data"]["completions"], json!({ "count": 1, "last": "2026-11-10" }));
+    assert_eq!(shown["data"]["due"]["date"], "2026-11-11");
+    // A date given changes the latest record kept, not a deleted one.
+    let r = t.mutate(&s, json!([{ "op": "completion.delete", "task_id": id, "due": "2026-11-10", "again": 0 }])).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = t.tool(&s, "edit", json!({ "task": 1, "done_at": "2026-11-09" })).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
+    let r = t.mutate(&s, json!([{ "op": "completion.restore", "task_id": id, "due": "2026-11-10", "again": 0 }])).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // In the history as undoing the batch that did it.
+    let log = t.ok(&s, "log", json!({ "limit": 6 })).await;
+    let log = text(&log);
+    assert!(log.contains("撤销批次 3：修改 #1 背单词") && log.contains("批次 3 · 刚刚 · 本人（测试） · 已撤销"), "{log}");
+    t.ok(&s, "reopen", json!({ "tasks": [1] })).await;
+    let shown = t.ok(&s, "show", json!({ "task": 1 })).await;
+    assert_eq!(shown["data"]["completions"], Value::Null);
+    assert_eq!(shown["data"]["due"]["date"], "2026-11-10");
+}

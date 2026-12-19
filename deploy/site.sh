@@ -9,7 +9,9 @@ app=false
 [[ ${1-} == --app ]] && app=true
 
 cd "$(dirname "$0")/.."
-if [[ -n $(git status --porcelain) ]]; then
+# Untracked files count whatever git is set to show; git failing stops this.
+changes=$(git status --porcelain --untracked-files=normal)
+if [[ -n $changes ]]; then
   echo "工作区有未提交的改动，先提交再发布" >&2
   exit 1
 fi

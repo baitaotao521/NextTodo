@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { Completion } from "../api/types/Completion";
 import type { Task } from "../api/types/Task";
 import { Board } from "./board";
-import { type Block, type Drawn, firstLook, fit, laneSpans, layOut, opensAt, type Placed, resized, slotOf, slotTime, type Span, spanOf, spansBetween, type Timed, weekBlocks } from "./timegrid";
+import { type Block, type Drawn, firstLook, fit, laneSpans, layOut, opensAt, type Placed, resized, slotOf, slotTime, type Span, spanOf, spansBetween, type Timed, timed, weekBlocks } from "./timegrid";
 import { showsAll } from "./calendar";
 
 const ME = "019a4b2c-0000-7000-8000-0000000000ee";
@@ -21,7 +21,7 @@ const board = (tasks: Task[], deps: [number, number][] = [], completions: Comple
       attachments: [],
       ai_jobs: [],
       shares: [],
-      people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [],
+      people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [],
     },
     { today: "2026-11-25", time: "10:20" },
     ME,
@@ -93,18 +93,25 @@ test("one of several in a place goes with the rest; with room for one, all go to
   expect(firstLook(looks("dropped", "ready", "overdue"))).toBe("overdue");
 });
 
-test("one starting at a time earlier on the day it is due goes from then; starting another day, or with no time, at its due time", () => {
+test("a span within a day goes from its start; one ending the next day in two pieces, none at midnight; of a day or more, or of dates, across the days", () => {
   const b = board([
-    task(1, "开会", { start: "2026-11-26", start_time: "14:00", due: { date: "2026-11-26", time: "15:10" } }),
-    task(2, "写周报", { start: "2026-11-25", start_time: "14:00", due: { date: "2026-11-26", time: "16:00" } }),
-    task(3, "取快递", { start: "2026-11-26", due: { date: "2026-11-26", time: "17:00" } }),
+    task(1, "开会", { due: { date: "2026-11-26", time: "15:10", from: { date: "2026-11-26", time: "14:00" } } }),
+    // When it can be done from draws nothing.
+    task(2, "抢票", { start: "2026-11-26", start_time: "14:00", due: { date: "2026-11-26", time: "16:00" } }),
+    task(3, "夜车", { due: { date: "2026-11-27", time: "02:00", from: { date: "2026-11-26", time: "22:00" } } }),
+    task(4, "晚班", { due: { date: "2026-11-27", time: "00:00", from: { date: "2026-11-26", time: "20:00" } } }),
+    task(5, "出差", { due: { date: "2026-11-28", from: { date: "2026-11-26" } } }),
+    task(6, "值守", { due: { date: "2026-11-27", time: "09:00", from: { date: "2026-11-26", time: "09:00" } } }),
   ]);
-  const day = weekBlocks(b, WEEK, NOW).get("2026-11-26")!;
-  expect(day.map((x) => `${x.task.title} ${x.start ?? "-"}–${x.time}`)).toEqual(["开会 14:00–15:10", "写周报 -–16:00", "取快递 -–17:00"]);
-  // Due later this time only, it starts the day before; the next time, as usual, the same day.
-  const moved = board([task(4, "例会", { start: "2026-11-23", start_time: "14:00", due: { date: "2026-11-25", time: "15:10", repeat: { every: 1, unit: "week", from: "due", moved_from: "2026-11-23" } } })]);
-  const week = weekBlocks(moved, ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"], NOW);
-  expect([week.get("2026-11-25")![0].start, week.get("2026-11-30")![0].start]).toEqual([undefined, "14:00"]);
+  const at = (x: Block) => {
+    if (!timed(x)) return `${x.task.title} ${x.across ? "横条" : "全天"}`;
+    const [from, to] = spanOf(x);
+    return `${x.task.title} ${slotTime(from)}–${to === 48 ? "24:00" : slotTime(to)}`;
+  };
+  const week = weekBlocks(b, WEEK, NOW);
+  expect(week.get("2026-11-26")!.map(at)).toEqual(["出差 横条", "值守 横条", "开会 14:00–15:30", "抢票 16:00–16:30", "晚班 20:00–24:00", "夜车 22:00–24:00"]);
+  expect(week.get("2026-11-27")!.map(at)).toEqual(["出差 横条", "夜车 00:00–02:00", "值守 横条"]);
+  expect(week.get("2026-11-28")!.map(at)).toEqual(["出差 横条"]);
 });
 
 test("a day laid out: what overlaps side by side, to its due time rounded up; with no room, together from the first start to the last end", () => {
@@ -135,7 +142,7 @@ test("the grid opens before now this week, before the first time of another, at 
 
 test("a block's edge dragged: over just the half hours dragged to, minutes kept, a start at the top of one drawn from none", () => {
   const at = (time: string, start?: string): Drawn => ({ time, ...(start && { start }) });
-  const cases: [Drawn, "top" | "bottom", number, { start: string; due: string } | null, [number, number]?][] = [
+  const cases: [Drawn, "top" | "bottom", number, ReturnType<typeof resized>, [number, number]?][] = [
     // Longer and shorter at the bottom, keeping the due time's minutes; on the hour, to the hour.
     [at("15:10", "14:00"), "bottom", 33, { start: "14:00", due: "16:10" }, [28, 33]],
     [at("15:00", "14:00"), "bottom", 32, { start: "14:00", due: "16:00" }, [28, 32]],
@@ -159,6 +166,16 @@ test("a block's edge dragged: over just the half hours dragged to, minutes kept,
     // A start at the due time, drawn from neither, keeps its minutes.
     [at("15:10", "15:10"), "bottom", 33, { start: "15:10", due: "16:10" }, [30, 33]],
     [at("15:10", "15:10"), "top", 28, { start: "14:10", due: "15:10" }, [28, 31]],
+    // Of a span ending the next day, the start of the piece it starts on, before midnight, and the end of the
+    // one it ends on, its start left as it is.
+    [{ time: "02:00", start: "22:00", part: "head" }, "top", 40, { start: "20:00", due: "02:00" }, [40, 48]],
+    [{ time: "02:00", start: "22:00", part: "head" }, "top", 47, { start: "23:30", due: "02:00" }, [47, 48]],
+    [{ time: "02:00", start: "22:00", part: "head" }, "bottom", 40, null],
+    [{ time: "02:00", part: "tail" }, "bottom", 6, { start: undefined, due: "03:00" }, [0, 6]],
+    [{ time: "02:00", part: "tail" }, "top", 2, null],
+    // Not due before it can be done from that day: it stops there.
+    [{ time: "18:00", start: "14:00", opens: "16:00" }, "bottom", 30, { start: "14:00", due: "16:00" }, [28, 32]],
+    [{ time: "18:00", start: "14:00", opens: "17:59" }, "bottom", 30, null],
   ];
   for (const [b, edge, slot, want, span] of cases) {
     const got = resized(b, edge, slot);
@@ -167,25 +184,25 @@ test("a block's edge dragged: over just the half hours dragged to, minutes kept,
   }
 });
 
-test("the spans of the days: tasks starting days before they are due, open or ended, and the times they repeat", () => {
+test("the spans across days: of dates or a day or more in the row of whole days; in the month, all ending another day than they start, open or ended, and the times they repeat", () => {
   const b = board([
-    task(1, "写方案", { start: "2026-11-20", due: { date: "2026-11-24" } }),
-    task(2, "装修", { start: "2026-11-25", due: { date: "2026-12-02" } }),
-    task(3, "当天", { start: "2026-11-26", due: { date: "2026-11-26", time: "18:00" } }),
+    task(1, "写方案", { due: { date: "2026-11-24", from: { date: "2026-11-20" } } }),
+    task(2, "装修", { due: { date: "2026-12-02", from: { date: "2026-11-25" } } }),
+    task(3, "当天", { due: { date: "2026-11-26", time: "18:00", from: { date: "2026-11-26", time: "14:00" } } }),
     // Weekly, starting two days before: the next time starts within the days, due after them.
-    task(4, "周报", { start: "2026-11-22", due: { date: "2026-11-24", repeat: { every: 1, unit: "week", from: "due" } } }),
-    task(5, "备课", { start: "2026-11-23", due: { date: "2026-11-25" }, done_at: 1 }),
-    task(6, "以后", { start: "2026-11-30", due: { date: "2026-12-03" } }),
+    task(4, "周报", { due: { date: "2026-11-24", from: { date: "2026-11-22" }, repeat: { every: 1, unit: "week", from: "due" } } }),
+    task(5, "备课", { due: { date: "2026-11-25", from: { date: "2026-11-23" } }, done_at: 1 }),
+    task(6, "以后", { due: { date: "2026-12-03", from: { date: "2026-11-30" } } }),
+    task(7, "夜车", { due: { date: "2026-11-27", time: "02:00", from: { date: "2026-11-26", time: "22:00" } } }),
+    task(8, "晚班", { due: { date: "2026-11-27", time: "00:00", from: { date: "2026-11-26", time: "20:00" } } }),
+    // When it can be done from is no span.
+    task(9, "抢票", { start: "2026-11-20", due: { date: "2026-11-26" } }),
   ]);
-  const spans = (shows = showsAll(b)) => spansBetween(b, WEEK[0], WEEK[6], NOW, shows).map((s) => `${s.block.task.title} ${s.from}→${s.to} ${s.block.look}`);
-  expect(spans()).toEqual([
-    "写方案 2026-11-20→2026-11-24 overdue",
-    "装修 2026-11-25→2026-12-02 ready",
-    "周报 2026-11-22→2026-11-24 overdue",
-    "周报 2026-11-29→2026-12-01 later",
-    "备课 2026-11-23→2026-11-25 done",
-  ]);
-  expect(spans({ ...showsAll(b), later: false, ended: false })).toEqual(["写方案 2026-11-20→2026-11-24 overdue", "装修 2026-11-25→2026-12-02 ready", "周报 2026-11-22→2026-11-24 overdue"]);
+  const spans = (month: boolean, shows = showsAll(b)) => spansBetween(b, WEEK[0], WEEK[6], NOW, shows, month).map((s) => `${s.block.task.title} ${s.from}→${s.to} ${s.block.look}`);
+  const days = ["写方案 2026-11-20→2026-11-24 overdue", "装修 2026-11-25→2026-12-02 ready", "周报 2026-11-22→2026-11-24 overdue", "周报 2026-11-29→2026-12-01 later", "备课 2026-11-23→2026-11-25 done"];
+  expect(spans(false)).toEqual(days);
+  expect(spans(true)).toEqual([...days, "夜车 2026-11-26→2026-11-27 ready"]);
+  expect(spans(false, { ...showsAll(b), later: false, ended: false })).toEqual(days.slice(0, 3));
 });
 
 test("spans in lanes, week by week: the first to start on top, the longer of those, lanes kept for those below", () => {

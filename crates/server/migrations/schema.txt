@@ -1116,6 +1116,174 @@ table reminder_handles:
         PRIMARY KEY (owner_id, task_id)
     ) STRICT, WITHOUT ROWID
 -- migration 69
+index folders_name:
+    CREATE UNIQUE INDEX folders_name ON folders (owner_id, coalesce(parent_id, ''), CASE WHEN access = 'hidden' THEN plugin ELSE '' END, name)
+table folders:
+    CREATE TABLE folders (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        parent_id TEXT REFERENCES folders (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        sort_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    , color TEXT, icon TEXT, description TEXT NOT NULL DEFAULT '', sort_by TEXT, plugin TEXT, access TEXT CHECK (access IN ('edit', 'view', 'hidden') AND plugin IS NOT NULL OR access IS NULL AND plugin IS NULL)) STRICT
+table mutations:
+    CREATE TABLE mutations (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        token_id TEXT NOT NULL,
+        actor TEXT,
+        -- all three cleared once past the retention period; the row stays so the id is still recognised
+        ops TEXT,
+        effects TEXT,
+        -- what the tool that made the change answered, given again when the same call is retried
+        reply TEXT,
+        created_at INTEGER NOT NULL
+    , plugin TEXT, hidden TEXT) STRICT
+-- migration 70
+index plugin_runs_queued:
+    CREATE INDEX plugin_runs_queued ON plugin_runs (owner_id, plugin_id, created_at) WHERE sent_at IS NULL
+index sqlite_autoindex_plugin_runs_1: no sql
+table plugin_runs:
+    CREATE TABLE plugin_runs (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        args TEXT NOT NULL,
+        agent TEXT,
+        created_at INTEGER NOT NULL,
+        sent_at INTEGER
+    ) STRICT
+-- migration 71
+table completions:
+    CREATE TABLE "completions" (
+        task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+        due_date TEXT NOT NULL,
+        again INTEGER NOT NULL CHECK (again >= 0),
+        done_on TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
+        PRIMARY KEY (task_id, due_date, again)
+    ) STRICT
+-- migration 72
+table plugins:
+    CREATE TABLE plugins (
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        "on" TEXT NOT NULL CHECK (json_valid("on")), package TEXT CHECK (package IS NULL OR json_valid(package)), scope TEXT CHECK (scope IS NULL OR json_valid(scope)),
+        PRIMARY KEY (owner_id, id)
+    ) STRICT
+-- migration 73
+table plugin_badges:
+    CREATE TABLE plugin_badges (
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL,
+        task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        color TEXT NOT NULL, place TEXT CHECK (place IN ('title')),
+        PRIMARY KEY (owner_id, plugin_id, task_id)
+    ) STRICT, WITHOUT ROWID
+-- migration 74
+table plugin_marks:
+    CREATE TABLE plugin_marks (
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL,
+        day TEXT NOT NULL,
+        text TEXT NOT NULL,
+        color TEXT NOT NULL,
+        PRIMARY KEY (owner_id, plugin_id, day)
+    ) STRICT, WITHOUT ROWID
+-- migration 75
+table plugin_badges:
+    CREATE TABLE plugin_badges (
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL,
+        task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        color TEXT NOT NULL, place TEXT CHECK (place IN ('title')), rank INTEGER,
+        PRIMARY KEY (owner_id, plugin_id, task_id)
+    ) STRICT, WITHOUT ROWID
+-- migration 76
+table plugins:
+    CREATE TABLE plugins (
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        "on" TEXT NOT NULL CHECK (json_valid("on")), package TEXT CHECK (package IS NULL OR json_valid(package)), scope TEXT CHECK (scope IS NULL OR json_valid(scope)), auto_update INTEGER NOT NULL DEFAULT 1 CHECK (auto_update IN (0, 1)),
+        PRIMARY KEY (owner_id, id)
+    ) STRICT
+-- migration 77
+table ai_usage:
+    CREATE TABLE "ai_usage" (
+        id INTEGER PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('organize', 'tidy', 'test', 'plugin')),
+        plugin TEXT CHECK ((plugin IS NOT NULL) = (kind = 'plugin')),
+        model TEXT NOT NULL,
+        error TEXT,
+        input_tokens INTEGER,
+        cached_tokens INTEGER,
+        output_tokens INTEGER,
+        reasoning_tokens INTEGER,
+        first_ms INTEGER,
+        total_ms INTEGER NOT NULL
+    ) STRICT
+-- migration 78
+index folders_name:
+    CREATE UNIQUE INDEX folders_name ON folders (owner_id, coalesce(parent_id, ''), CASE WHEN access = 'hidden' OR instr(show, '"tree"') = 0 THEN plugin ELSE '' END, name)
+table folders:
+    CREATE TABLE folders (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        parent_id TEXT REFERENCES folders (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        sort_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    , color TEXT, icon TEXT, description TEXT NOT NULL DEFAULT '', sort_by TEXT, plugin TEXT, access TEXT CHECK (access IN ('edit', 'view', 'hidden') AND plugin IS NOT NULL OR access IS NULL AND plugin IS NULL), show TEXT CHECK (show IS NULL OR (access IN ('edit', 'view') AND json_valid(show)))) STRICT
+-- migration 79
+table tokens:
+    CREATE TABLE "tokens" (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('session', 'api', 'calendar')),
+        name TEXT NOT NULL,
+        scope TEXT NOT NULL CHECK (scope IN ('read', 'write')),
+        secret_hash BLOB NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER
+    , renamed TEXT, origin TEXT) STRICT
+-- migration 80
+table tasks:
+    CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        folder_id TEXT REFERENCES folders (id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        done_at INTEGER,
+        due_date TEXT,
+        due_time TEXT CHECK (due_time IS NULL OR due_date IS NOT NULL),
+        sort_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        created_via TEXT,
+        updated_via TEXT, repeat_every INTEGER CHECK (repeat_every IS NULL OR (repeat_every BETWEEN 1 AND 365 AND due_date IS NOT NULL AND done_at IS NULL)), repeat_unit TEXT CHECK ((repeat_unit IS NULL) = (repeat_every IS NULL) AND (repeat_unit IS NULL OR repeat_unit IN ('day', 'week', 'month'))), repeat_from TEXT CHECK ((repeat_from IS NULL) = (repeat_every IS NULL) AND (repeat_from IS NULL OR repeat_from IN ('due', 'done'))), repeat_days INTEGER CHECK (repeat_days IS NULL OR (repeat_unit IS 'week' AND repeat_days BETWEEN 1 AND 127)), completion_count INTEGER CHECK (completion_count IS NULL OR completion_count >= 1), last_completed TEXT CHECK ((last_completed IS NULL) = (completion_count IS NULL)), repeat_monthdays INTEGER CHECK (repeat_monthdays IS NULL OR (repeat_unit IS 'month' AND repeat_monthdays BETWEEN 1 AND 2147483647)), start_date TEXT CHECK (start_date IS NULL OR due_date IS NULL OR start_date <= due_date), created_by TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', start_time TEXT CHECK (
+        start_time IS NULL
+        OR (start_date IS NOT NULL AND (due_date IS NULL OR due_time IS NULL OR start_date < due_date OR start_time <= due_time))
+    ), repeat_until TEXT CHECK (repeat_until IS NULL OR (repeat_every IS NOT NULL AND repeat_until >= due_date)), repeat_lunar INTEGER NOT NULL DEFAULT 0 CHECK (repeat_lunar IN (0, 1) AND (repeat_lunar = 0 OR (repeat_unit IS 'month' AND repeat_monthdays IS NOT NULL AND repeat_monthdays BETWEEN 1 AND 1073741823))), reminders TEXT CHECK (reminders IS NULL OR json_valid(reminders)), due_after TEXT CHECK (due_after IS NULL OR json_valid(due_after)), unlocked_on TEXT CHECK (unlocked_on IS NULL OR due_after IS NOT NULL), dropped INTEGER NOT NULL DEFAULT 0 CHECK (dropped IN (0, 1) AND (dropped = 0 OR done_at IS NOT NULL)), repeat_legal INTEGER NOT NULL DEFAULT 0 CHECK (repeat_legal IN (0, 1) AND (repeat_legal = 0 OR (repeat_every IS 1 AND repeat_unit IS 'week' AND repeat_days IS 31))), start_reminders TEXT CHECK (start_reminders IS NULL OR (start_date IS NOT NULL AND json_valid(start_reminders))), remind_at TEXT CHECK (remind_at IS NULL OR json_valid(remind_at)), repeat_moved_from TEXT CHECK (repeat_moved_from IS NULL OR repeat_from IS 'due'), tags TEXT CHECK (tags IS NULL OR json_valid(tags)), repeat_region TEXT CHECK (repeat_region IS NULL OR repeat_legal = 1), paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1) AND (paused = 0 OR (repeat_every IS NOT NULL AND done_at IS NULL))), due_from_date TEXT CHECK (
+        due_from_date IS NULL OR (due_date IS NOT NULL AND (due_from_date < due_date OR (due_from_date = due_date AND due_time IS NOT NULL)))
+    ), due_from_time TEXT CHECK (
+        (due_from_date IS NULL AND due_from_time IS NULL)
+        OR (due_from_date IS NOT NULL AND (due_from_time IS NULL) = (due_time IS NULL) AND (due_from_date < due_date OR due_from_time < due_time))
+    ), due_from_reminders TEXT CHECK (
+        due_from_reminders IS NULL OR (due_from_date IS NOT NULL AND json_valid(due_from_reminders))
+    ),
+        UNIQUE (owner_id, number)
+    ) STRICT
+-- migration 81
 index ai_messages_owner:
     CREATE INDEX ai_messages_owner ON ai_messages (owner_id, folder_id, created_at)
 index sqlite_autoindex_ai_messages_1: no sql
@@ -1128,7 +1296,7 @@ table ai_messages:
         content TEXT NOT NULL,
         created_at INTEGER NOT NULL
     ) STRICT
--- migration 70
+-- migration 82
 table ai_jobs:
     CREATE TABLE "ai_jobs" (
         id TEXT PRIMARY KEY,
@@ -1143,7 +1311,7 @@ table ai_jobs:
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
     , run TEXT, reminders TEXT CHECK (reminders IS NULL OR json_valid(reminders)), day TEXT CHECK (day IS NULL OR kind = 'organize'), time TEXT CHECK (time IS NULL OR day IS NOT NULL), apply INTEGER NOT NULL DEFAULT 0 CHECK (apply IN (0, 1) AND (apply = 0 OR kind = 'tidy')), to_tidy INTEGER NOT NULL DEFAULT 0 CHECK (to_tidy IN (0, 1) AND (to_tidy = 0 OR (kind = 'organize' AND state = 'failed'))), chat INTEGER NOT NULL DEFAULT 0) STRICT
--- migration 71
+-- migration 83
 table ai_messages:
     CREATE TABLE ai_messages (
         id TEXT PRIMARY KEY,
@@ -1153,7 +1321,7 @@ table ai_messages:
         content TEXT NOT NULL,
         created_at INTEGER NOT NULL
     , job_id TEXT) STRICT
--- migration 72
+-- migration 84
 table ai_messages:
     CREATE TABLE ai_messages (
         id TEXT PRIMARY KEY,
@@ -1163,7 +1331,7 @@ table ai_messages:
         content TEXT NOT NULL,
         created_at INTEGER NOT NULL
     , job_id TEXT, ask TEXT) STRICT
--- migration 73
+-- migration 85
 index ai_chats_owner:
     CREATE INDEX ai_chats_owner ON ai_chats(owner_id, folder_id, updated_at DESC)
 index sqlite_autoindex_ai_chats_1: no sql
@@ -1185,7 +1353,7 @@ table ai_messages:
         content TEXT NOT NULL,
         created_at INTEGER NOT NULL
     , job_id TEXT, ask TEXT, chat_id TEXT) STRICT
--- migration 74
+-- migration 86
 table ai_messages:
     CREATE TABLE ai_messages (
         id TEXT PRIMARY KEY,

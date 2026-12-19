@@ -16,7 +16,7 @@ use axum::http::{HeaderMap, header};
 #[cfg(not(target_family = "wasm"))]
 use axum::response::Response;
 use nexttodo_core::i18n;
-use nexttodo_core::model::{Device, Language, MutationId, Plugin, Prefs};
+use nexttodo_core::model::{ActionId, Device, Language, MutationId, Plugin, PluginId, Prefs, RunId};
 use nexttodo_core::ops::Mutation;
 use nexttodo_core::tr;
 use rusqlite::{OptionalExtension, params};
@@ -33,6 +33,7 @@ use crate::auth::{self, Auth};
 use crate::drive::{Maker, Route};
 use crate::error::{ApiError, ErrorBody, from_value};
 use crate::rt::{self, Instant};
+use crate::runs::{self, RanError, Seat};
 use crate::sync::{LogEntry, changes_since};
 use crate::{mutate, store};
 
@@ -62,6 +63,18 @@ pub enum ClientMessage {
     Mutate {
         #[ts(as = "Mutation")]
         mutation: Value,
+    },
+    /// The plugins whose actions for agents this device runs now: enabled here, and it unlocked
+    /// (docs/design/plugins/agent.md). Each says all of them, replacing the one before.
+    Runs { plugins: Vec<PluginId> },
+    /// What run `id` came to: its result, or why there is none.
+    Ran {
+        id: RunId,
+        #[serde(default)]
+        #[ts(optional, type = "unknown")]
+        result: Value,
+        #[ts(optional)]
+        error: Option<RanError>,
     },
 }
 
@@ -96,6 +109,17 @@ pub enum ServerMessage {
         error: ErrorBody,
     },
     Error(ErrorBody),
+    /// An agent asks this device to run a plugin's action, `agent` saying which token did, if one did.
+    Run {
+        id: RunId,
+        plugin: PluginId,
+        action: ActionId,
+        #[ts(type = "unknown")]
+        args: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        agent: Option<String>,
+    },
 }
 
 /// What a sync connection goes over.
@@ -204,12 +228,27 @@ pub async fn sync(
     headers: HeaderMap,
     Query(opening): Query<Opening>,
     closing: Option<Extension<Closing>>,
-) -> Response {
-    let presented = same_origin(&headers).then(|| auth::presented_secret(&headers)).flatten();
+) -> Result<Response, ApiError> {
+    // Browsers send the session cookie with a WebSocket opened by any page of the same site, so it
+    // only counts from this server's own page: the one it signed in from, which a reverse proxy can't
+    // hide, or one at the host the browser asked for. Apps sign in with a token.
+    let mut presented = auth::presented_secret(&headers);
+    if let Some(secret) = presented.clone()
+        && !same_origin(&headers)
+        && !auth::signed_in_from(&st, secret, auth::page_origin(&headers)).await?
+    {
+        tracing::warn!(
+            origin = ?headers.get(header::ORIGIN),
+            host = ?headers.get(header::HOST),
+            forwarded_host = ?headers.get("x-forwarded-host"),
+            "sync: session cookie ignored, from a page neither signed in from nor at the host"
+        );
+        presented = None;
+    }
     let mut closing = closing.map(|Extension(Closing(closing))| closing);
     let asked = opening.language.map(|code| i18n::language(&code).unwrap_or(Language::En)).or_else(|| auth::asked(&headers));
     let language = auth::language_of(None, asked, None);
-    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |mut socket| async move {
+    Ok(ws.max_message_size(MAX_MESSAGE).on_upgrade(move |mut socket| async move {
         // Whatever it waits for: a change made meanwhile goes in or not as a whole, and the client
         // sends again what it heard no answer to.
         let ended = tokio::select! {
@@ -220,12 +259,11 @@ pub async fn sync(
         if let Err(e) = ended {
             tracing::debug!(error = %e, "sync connection ended");
         }
-    })
+    }))
 }
 
-/// Browsers send the session cookie with a WebSocket opened by any page of the same site, so the
-/// cookie only counts when the page is this one, which browsers always say in `Origin`. Apps sign in
-/// with a token.
+/// Whether the page is at the host the browser asked for, which a reverse proxy may pass on as
+/// `X-Forwarded-Host`.
 #[cfg(not(target_family = "wasm"))]
 fn same_origin(headers: &HeaderMap) -> bool {
     let Some(origin) =
@@ -233,7 +271,6 @@ fn same_origin(headers: &HeaderMap) -> bool {
     else {
         return false;
     };
-    // Behind a reverse proxy the page's host may arrive as `X-Forwarded-Host`.
     ["x-forwarded-host", "host"]
         .iter()
         .any(|name| headers.get(*name).and_then(|h| h.to_str().ok()).is_some_and(|h| h.eq_ignore_ascii_case(origin)))
@@ -281,8 +318,11 @@ async fn connection<L: Link>(st: AppState, link: &mut L, presented: Option<Strin
     if !push(&st, link, &auth, &mut sent, true).await? {
         return Ok(());
     }
-    // Answers to mutations the sync task makes later, while this goes on (docs/local/drive.md#排定先后).
+    // Answers to mutations the sync task makes later, while this goes on (docs/local/drive.md#排定先后), and runs
+    // of plugins' actions.
     let (answers, mut answered) = mpsc::unbounded_channel();
+    // A device of the user's, signed in, may run plugins' actions; an agent's token can't.
+    let seat = auth.via().is_none().then(|| st.runners.seat(&auth.user_id, answers.clone()));
     let mut ping = rt::interval(PING_EVERY);
     ping.tick().await;
     // A client that stopped answering is gone, even if the connection looks open.
@@ -292,7 +332,7 @@ async fn connection<L: Link>(st: AppState, link: &mut L, presented: Option<Strin
             msg = link.recv() => match msg {
                 Some(Ok(Heard::Text(text))) => {
                     heard = Instant::now();
-                    if let Err(e) = handle(&st, link, (&secret, asked), &text, &answers).await? {
+                    if let Err(e) = handle(&st, link, (&secret, asked), &text, &answers, seat.as_ref()).await? {
                         return fail(link, e).await;
                     }
                 }
@@ -383,24 +423,37 @@ async fn handle<L: Link>(
     signed_in: (&str, Option<Language>),
     text: &str,
     answers: &mpsc::UnboundedSender<Result<ServerMessage, ApiError>>,
+    seat: Option<&Seat>,
 ) -> Result<Result<(), ApiError>, L::Error> {
-    let Ok(ClientMessage::Mutate { mutation }) = serde_json::from_str::<ClientMessage>(text) else {
-        return Ok(Err(ApiError::invalid(tr!("无法识别的消息"), None)));
+    let mutation = match serde_json::from_str::<ClientMessage>(text) {
+        Ok(ClientMessage::Mutate { mutation }) => mutation,
+        Ok(ClientMessage::Runs { plugins }) => {
+            let Some(seat) = seat else { return Ok(Err(ApiError::forbidden(tr!("API 令牌不能运行插件的动作")))) };
+            return Ok(runs::offered(st, seat, plugins.into_iter().collect()).await);
+        }
+        Ok(ClientMessage::Ran { id, result, error }) => {
+            let Some(seat) = seat else { return Ok(Ok(())) };
+            return Ok(runs::answered(st, seat, id, result, error).await);
+        }
+        Ok(ClientMessage::Hello { .. }) | Err(_) => return Ok(Err(ApiError::invalid(tr!("无法识别的消息"), None))),
     };
     let Some(id) = mutation.get("id").and_then(|id| serde_json::from_value::<MutationId>(id.clone()).ok()) else {
         return Ok(Err(ApiError::invalid(tr!("改动缺少有效的 id"), None)));
     };
     let applied = match apply(st, signed_in, mutation).await {
         Ok((maker, m)) => match st.drive.route().await {
-            Route::Drive(drive) => {
-                let waiting = drive.mutate(maker, m, None);
-                let answers = answers.clone();
-                crate::spawn(async move {
-                    // The connection may have closed meanwhile.
-                    let _ = answers.send(reply(id, waiting.await.map(|a| a.seq)));
-                });
-                return Ok(Ok(()));
-            }
+            Route::Drive(drive) => match runs::agent_for(st, &maker, &m).await {
+                Ok(agent) => {
+                    let waiting = drive.mutate(maker, m, agent, None);
+                    let answers = answers.clone();
+                    crate::spawn(async move {
+                        // The connection may have closed meanwhile.
+                        let _ = answers.send(reply(id, waiting.await.map(|a| a.seq)));
+                    });
+                    return Ok(Ok(()));
+                }
+                Err(e) => Err(e),
+            },
             Route::Direct(_held) => direct(st, (maker, m)).await,
         },
         Err(e) => Err(e),

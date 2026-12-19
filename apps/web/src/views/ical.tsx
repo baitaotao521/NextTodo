@@ -1,6 +1,6 @@
 // Links to subscribe to the calendar with in other calendar apps (docs/design/ical.md).
 
-import { CalendarSync, Plus } from "lucide-react";
+import { CalendarSync } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { ApiError, api, app, desktopOs, serverUrl } from "../api/http";
 import type { CreatedToken } from "../api/types/CreatedToken";
@@ -8,7 +8,7 @@ import { ago } from "../domain/dates";
 import { checkLinkName } from "../domain/text";
 import { Copyable } from "../ui/controls";
 import { Modal, useFailure } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Icon, Plus } from "../ui/icons";
 import { TokenRow, useTokens } from "./tokens";
 import { tr } from "../i18n";
 

@@ -7,4 +7,8 @@ import type { TaskId } from "./TaskId.js";
  * the device that did it. Each time it was done is kept: `again` is how often that time was done
  * before, 0 the first time.
  */
-export type Completion = { task_id: TaskId, due: Date, done: Date, again: number, };
+export type Completion = { task_id: TaskId, due: Date, done: Date, again: number, 
+/**
+ * No longer counted nor shown, kept so that no later record takes its `again`.
+ */
+deleted?: boolean, };

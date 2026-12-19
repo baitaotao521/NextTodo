@@ -96,8 +96,8 @@
         <item quantity="other">%d hours</item>
     </plurals>
     <!-- When a task starts: with a time, `starts 09:30`; a day alone, `starts tomorrow`. -->
-    <string name="starts_at">starts %1$s</string>
-    <string name="starts_on">starts %1$s</string>
+    <string name="available_at">available from %1$s</string>
+    <string name="available_on">available from %1$s</string>
     <plurals name="waits_for">
         <item quantity="one">Waits for %d</item>
         <item quantity="other">Waits for %d</item>
@@ -114,6 +114,7 @@
     <string name="open">Open</string>
     <string name="back">Back</string>
     <string name="close">Close</string>
+    <string name="snooze_tomorrow">Tomorrow 09:00</string>
     <string name="custom">Custom</string>
     <string name="minutes_unit">Minutes</string>
     <string name="hours_unit">Hours</string>
@@ -126,6 +127,7 @@
     <string name="channel_digest">Daily digest</string>
     <string name="channel_refused">Changes not applied</string>
     <string name="channel_plugins">Plugin notifications</string>
+    <string name="channel_plugins_card">Plugin notifications (with the card)</string>
     <string name="completing">Completing “%1$s”</string>
     <!-- A notification's title: `Completing “Pay the power bill” failed`. -->
     <string name="failed_title">%1$s failed</string>
@@ -182,5 +184,8 @@
     <string name="reading_attachment">Reading the attachment</string>
     <string name="opening_attachment">Opening the attachment</string>
     <string name="saving_attachment">Saving the attachment</string>
+    <string name="sharing">Sharing</string>
+    <string name="copying">Copying</string>
+    <string name="sheet_open">Another picker or share sheet is still open</string>
     <string name="refreshing">Refreshing</string>
 </resources>

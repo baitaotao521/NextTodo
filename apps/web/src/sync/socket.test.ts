@@ -1,14 +1,19 @@
 // Connecting again: at the same address after a connection is lost, and where a computer the phone is
 // paired with is now, when it was not reached at all (docs/local/lan.md#地址变了).
 
+import { v7 as uuidv7 } from "uuid";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ClientMessage } from "../api/types/ClientMessage";
+import { serve } from "../plugins/actions";
 import type { Connection } from "./socket";
 import { Socket } from "./socket";
 import { Store } from "./store";
 
-vi.stubGlobal("document", { visibilityState: "visible", addEventListener() {}, removeEventListener() {} });
-vi.stubGlobal("addEventListener", () => {});
-vi.stubGlobal("removeEventListener", () => {});
+/** The page's window, as the socket listens on it. */
+const page = new EventTarget();
+vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
+vi.stubGlobal("removeEventListener", page.removeEventListener.bind(page));
 
 /** The connections made, newest last. */
 let made: FakeSocket[] = [];
@@ -20,7 +25,11 @@ class FakeSocket {
     made.push(this);
   }
   closed = false;
-  send() {}
+  /** What was sent on it. */
+  sent: ClientMessage[] = [];
+  send(text: string) {
+    this.sent.push(JSON.parse(text));
+  }
   close() {
     this.closed = true;
   }
@@ -34,10 +43,10 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 /** A socket to `ws://old` that moves to `ws://new` when `relocate` finds it there. */
-function connect(relocate?: () => Promise<boolean>) {
+function connect(relocate?: () => Promise<boolean>, saved: () => Promise<unknown> = async () => {}) {
   const store = new Store("me", Store.empty(), {
-    save: async () => true,
-    send() {},
+    save: () => saved().then(() => true),
+    send: (m) => socket.send(m),
     uploaded: () => true,
     awaiting() {},
     dropped() {},
@@ -61,7 +70,7 @@ function connect(relocate?: () => Promise<boolean>) {
     ...(relocate && { relocate: looked }),
   });
   socket.start();
-  return { socket, looked, statuses };
+  return { socket, store, looked, statuses };
 }
 
 /** Lets what the socket waits on settle, with no time passing. */
@@ -139,5 +148,108 @@ test("a connection that opened is kept however long the server takes to answer",
   made[0].onopen!();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(made[0].closed).toBe(false);
+  socket.stop();
+});
+
+test("the plugins whose actions run here are told as they change, and runs answered", async () => {
+  const day = { type: "object", properties: { day: { type: "string" } }, required: ["day"] };
+  const actions = [
+    { id: "today", description: { en: "Today's focus" }, params: day, changes: false },
+    { id: "broken", description: { en: "Refers to nothing" }, params: { type: "object", properties: { day: { $ref: "#/$defs/day" } } } },
+  ];
+  const { socket } = connect();
+  await settled();
+  made[0].onopen!();
+  made[0].onmessage!({ data: JSON.stringify({ type: "changes", seq: 0, changes: [] }) });
+  const stop = serve({
+    plugin: "file/pomodoro",
+    actions,
+    run: async (action, args) => (action.id === "today" ? { ok: { minutes: 50, args } } : { unhandled: true }),
+  });
+  const run = (id: string, action: string, args: unknown) =>
+    made[0].onmessage!({ data: JSON.stringify({ type: "run", id, plugin: "file/pomodoro", action, args }) });
+  const ran = () => made[0].sent.flatMap((m) => (m.type === "ran" ? [m] : []));
+  run("r1", "today", { day: "2026-12-14" });
+  run("r2", "today", { day: 14 });
+  run("r3", "broken", { day: "2026-12-14" });
+  await vi.waitFor(() => expect(ran()).toHaveLength(3));
+  stop();
+  run("r4", "today", { day: "2026-12-14" });
+  await vi.waitFor(() => expect(ran()).toHaveLength(4));
+  expect(made[0].sent.filter((m) => m.type === "runs")).toEqual([
+    { type: "runs", plugins: ["file/pomodoro"] },
+    { type: "runs", plugins: [] },
+  ]);
+  expect(ran().toSorted((a, b) => a.id.localeCompare(b.id))).toEqual([
+    { type: "ran", id: "r1", result: { minutes: 50, args: { day: "2026-12-14" } } },
+    { type: "ran", id: "r2", error: { code: "invalid", message: expect.stringContaining("params") } },
+    { type: "ran", id: "r3", error: { code: "failed", message: expect.stringContaining("params") } },
+    { type: "ran", id: "r4", error: { code: "unavailable", message: expect.any(String) } },
+  ]);
+  socket.stop();
+});
+
+test("a page put away or frozen runs no actions until it is back", async () => {
+  const { socket } = connect();
+  await settled();
+  made[0].onopen!();
+  made[0].onmessage!({ data: JSON.stringify({ type: "changes", seq: 0, changes: [] }) });
+  const stop = serve({ plugin: "file/pomodoro", actions: [], run: async () => ({ unhandled: true }) });
+  page.dispatchEvent(new Event("pagehide"));
+  page.dispatchEvent(new Event("pageshow"));
+  document.dispatchEvent(new Event("freeze"));
+  document.dispatchEvent(new Event("resume"));
+  const told = made[0].sent.flatMap((m) => (m.type === "runs" ? [m.plugins] : []));
+  expect(told).toEqual([["file/pomodoro"], [], ["file/pomodoro"], [], ["file/pomodoro"]]);
+  stop();
+  socket.stop();
+});
+
+test("a run is answered once the server took the changes made in it, or turned one down", async () => {
+  const { socket, store } = connect();
+  await settled();
+  made[0].onopen!();
+  made[0].onmessage!({ data: JSON.stringify({ type: "changes", seq: 0, changes: [] }) });
+  const action = { id: "start", description: { en: "Start one" }, params: { type: "object" } };
+  const stop = serve({
+    plugin: "file/pomodoro",
+    actions: [action],
+    run: async (_, args, id) => {
+      const { wait, own } = args as { wait?: boolean; own?: boolean };
+      // As its own data and badges go: not from the plugin, but in the run all the same.
+      store.commit([{ op: "task.create", id: uuidv7(), title: "番茄" }], own ? undefined : "file/pomodoro", id);
+      if (wait) await new Promise<void>((r) => (answer = r));
+      return { ok: null };
+    },
+  });
+  let answer!: () => void;
+  const said = (type: string) => made[0].sent.filter((m) => m.type === type);
+  for (const [run, answer] of [
+    ["r1", { type: "ack", seq: 0 }],
+    ["r2", { type: "reject", code: "conflict", message: "这次动作的运行已经结束" }],
+  ] as const) {
+    made[0].onmessage!({ data: JSON.stringify({ type: "run", id: run, plugin: "file/pomodoro", action: "start", args: { own: run === "r2" } }) });
+    await vi.waitFor(() => expect(said("mutate")).toHaveLength(run === "r1" ? 1 : 2));
+    await settled();
+    expect(said("ran")).toHaveLength(run === "r1" ? 0 : 1);
+    const { mutation } = said("mutate").at(-1) as { mutation: { id: string } };
+    expect("run" in mutation).toBe(run === "r1");
+    made[0].onmessage!({ data: JSON.stringify({ ...answer, id: mutation.id }) });
+    await vi.waitFor(() => expect(said("ran")).toHaveLength(run === "r1" ? 1 : 2));
+  }
+  // Turned down before the plugin answered.
+  made[0].onmessage!({ data: JSON.stringify({ type: "run", id: "r3", plugin: "file/pomodoro", action: "start", args: { wait: true } }) });
+  await vi.waitFor(() => expect(said("mutate")).toHaveLength(3));
+  const { mutation } = said("mutate").at(-1) as { mutation: { id: string } };
+  made[0].onmessage!({ data: JSON.stringify({ type: "reject", code: "conflict", message: "冲突", id: mutation.id }) });
+  await settled();
+  answer();
+  await vi.waitFor(() => expect(said("ran")).toHaveLength(3));
+  expect(said("ran")).toEqual([
+    { type: "ran", id: "r1", result: null },
+    { type: "ran", id: "r2", error: { code: "failed", message: expect.any(String) } },
+    { type: "ran", id: "r3", error: { code: "failed", message: expect.any(String) } },
+  ]);
+  stop();
   socket.stop();
 });

@@ -1,7 +1,7 @@
 //! Files: attached and downloaded, and all of one's data moved out and back in (`export`, `import`).
 
 use crate::printable;
-use crate::server::{Server, TRANSFER_TIMEOUT, connect, reply};
+use crate::server::{Call, Server, TRANSFER_TIMEOUT, connect, reply};
 use crate::{Out, here};
 use anyhow::{Context, anyhow, bail};
 use base64::Engine;
@@ -57,7 +57,7 @@ fn attach_one(server: &Server, token: &str, task: &str, file: &Path, name: Optio
     };
     let mut args = json!({ "task": task, "name": name, "data": BASE64.encode(&bytes) });
     here(&mut args);
-    server.tool("attach", token, Some(change), &args)
+    server.tool("attach", token, Call::Write(change), &args)
 }
 
 /// Installs the plugin in package `file`, or updates the one installed from a file under the same name:
@@ -85,7 +85,7 @@ pub fn install(from: &str, on: Vec<String>, out: &Out) -> anyhow::Result<()> {
     let (mut server, token) = connect()?;
     // 20 MB as base64 over a slow line, or downloaded from GitHub.
     server.timeout = Duration::from_secs(600);
-    let (text, data) = server.tool("install", &token, Some(&out.change()), &args).with_context(|| from.to_owned())?;
+    let (text, data) = server.tool("install", &token, Call::Write(&out.change()), &args).with_context(|| from.to_owned())?;
     if out.json {
         println!("{}", serde_json::to_string_pretty(&data)?);
     } else {

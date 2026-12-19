@@ -1,0 +1,28 @@
+{
+  "name": { "zh": "接口测试", "en": "API test" },
+  "description": { "zh": "用遍插件的接口，主仓库的检查按当前的类型编译它", "en": "Uses all of the plugin API, built against the current types by the checks" },
+  "author": { "name": "NextTodo" },
+  "version": "1.0.0",
+  "api": "1.2",
+  "categories": ["tool"],
+  "icon": "icon.svg",
+  "screens": ["phone", "computer"],
+  "permissions": ["read", "write", "notify", "undo", "attach", "settings", "share", "ai", "clipboard"],
+  "pages": [{ "id": "all", "title": { "zh": "接口测试", "en": "API test" }, "icon": "icon.svg", "file": "page.html" }],
+  "dialogs": [{ "id": "edit", "file": "page.html" }],
+  "background": "page.html",
+  "badges": { "filter": true, "sort": { "zh": "按测试", "en": "By test" } },
+  "themes": [{ "id": "paper", "name": { "zh": "测试纸", "en": "Test paper" }, "base": "default", "light": {}, "dark": {}, "images": { "light": "paper.png", "dark": "paper.png" }, "sound": "done.wav" }],
+  "agent": {
+    "about": { "zh": "测试动作", "en": "Tries actions" },
+    "actions": [
+      {
+        "id": "today",
+        "description": { "zh": "今天专注了多久", "en": "How long today's focus was" },
+        "params": { "type": "object", "properties": { "day": { "type": "string", "format": "date" } } },
+        "changes": false,
+        "queue": false
+      }
+    ]
+  }
+}

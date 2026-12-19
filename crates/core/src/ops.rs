@@ -1,16 +1,18 @@
 //! Mutations: what clients submit to change data. See `docs/api.md`.
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::holidays::Region;
 use crate::model::{
-    Accent, AddTo, AiJobId, AiPictures, AttachmentId, Badge, DataKey, Date, DefaultReminders, Description, DeviceApp, DeviceId, DeviceKind,
-    DeviceName, DeviceNote, Due, DueAfter, Enabled, FileId, FileName, FileSize, Filters, FolderColor, FolderIcon, FolderId, JobKind,
-    JobText, KeepDone, Language, LocalTime, Manifest, MediaType, MutationId, Name, NewTasks, Occurrence, PluginId, PluginThemeId, Remind,
-    RemindAt, Role, SortBy, SortKey, Tag, TagStyles, TaskId, Theme, TidyPrompts, Time, TimeZone, Title, WeekStart, nullable, or_null,
-    with_pin,
+    Accent, Access, AddTo, AiJobId, AiPictures, AttachmentId, Badge, DataKey, Date, DefaultReminders, Description, DeviceApp, DeviceId,
+    DeviceKind, DeviceName, DeviceNote, Due, DueAfter, Enabled, FileId, FileName, FileSize, Filters, FolderColor, FolderIcon, FolderId,
+    JobKind, JobText, KeepDone, Language, LocalTime, Manifest, Mark, MediaType, MutationId, Name, NewTasks, Occurrence, PluginId,
+    PluginThemeId, Remind, RemindAt, Role, RunId, Show, SortBy, SortKey, Tag, TagStyles, TaskId, Theme, TidyPrompts, Time, TimeZone, Title,
+    WeekStart, nullable, or_null, with_pin,
 };
 use crate::tr;
 
@@ -31,10 +33,15 @@ pub struct Mutation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub time: Option<Time>,
-    /// The plugin that made it, through `nt.apply`, as the app says (docs/design/plugins.md#插件的数据).
+    /// The plugin that made it, through `nt.apply`, as the app says (docs/design/plugins/data.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin: Option<PluginId>,
+    /// The run of an action of the plugin's an agent asked for that it was made in
+    /// (docs/design/plugins/agent.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run: Option<RunId>,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +55,8 @@ struct MutationFields {
     time: Option<Time>,
     #[serde(default)]
     plugin: Option<PluginId>,
+    #[serde(default)]
+    run: Option<RunId>,
 }
 
 impl TryFrom<MutationFields> for Mutation {
@@ -58,7 +67,8 @@ impl TryFrom<MutationFields> for Mutation {
             0 => Err(tr!("改动至少包含一个操作")),
             n if n > MAX_OPS => Err(tr!("每个改动最多 {{MAX_OPS}} 个操作", MAX_OPS = MAX_OPS)),
             _ if f.time.is_some() && f.today.is_none() => Err(tr!("指定 time 时也须指定 today")),
-            _ => Ok(Mutation { id: f.id, ops: f.ops, today: f.today, time: f.time, plugin: f.plugin }),
+            _ if f.run.is_some() && f.plugin.is_none() => Err(tr!("指定 run 时也须指定 plugin")),
+            _ => Ok(Mutation { id: f.id, ops: f.ops, today: f.today, time: f.time, plugin: f.plugin, run: f.run }),
         }
     }
 }
@@ -89,6 +99,14 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "is_empty")]
         #[ts(as = "Option<Description>", optional)]
         description: Description,
+        /// Makes it the plugin's own folder for good (docs/design/plugins/folders.md): from a plugin only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        access: Option<Access>,
+        /// Where in the app what is in it shows, `edit` or `view` as it is; everywhere without.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        show: Option<BTreeSet<Show>>,
     },
     #[serde(rename = "folder.update")]
     FolderUpdate {
@@ -123,6 +141,11 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         description: Option<Description>,
+        /// Of the plugin's own folder, by that plugin only; `null` shows it everywhere.
+        #[serde(default, deserialize_with = "nullable", skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = or_null)]
+        #[ts(optional)]
+        show: Option<Option<BTreeSet<Show>>>,
     },
     #[serde(rename = "folder.delete")]
     FolderDelete { id: FolderId },
@@ -271,6 +294,15 @@ pub enum Op {
     TagDelete { name: Tag },
     #[serde(rename = "completion.update")]
     CompletionUpdate { task_id: TaskId, due: Date, again: u32, done: Date },
+    /// Deletes a completion, which no longer counts (docs/design/repeat.md#重复); kept, as deleted.
+    #[serde(rename = "completion.delete")]
+    CompletionDelete { task_id: TaskId, due: Date, again: u32 },
+    /// Brings a deleted completion back.
+    #[serde(rename = "completion.restore")]
+    CompletionRestore { task_id: TaskId, due: Date, again: u32 },
+    /// Undoes the change that did the task the latest time still counting, as the detail's 撤销上一次完成.
+    #[serde(rename = "completion.undo")]
+    CompletionUndo { task_id: TaskId },
     #[serde(rename = "dep.add")]
     DepAdd { before: TaskId, after: TaskId },
     #[serde(rename = "dep.remove")]
@@ -291,7 +323,8 @@ pub enum Op {
         #[ts(optional)]
         job_id: Option<AiJobId>,
     },
-    /// Renames an attachment, or moves it to a task: from an AI job to the task it is organized into.
+    /// Renames an attachment, or moves it: from an AI job to the task it is organized into, or from a task
+    /// to the job it goes back to AI add as (docs/ai.md#重新添加); to one of the two.
     #[serde(rename = "attachment.update")]
     AttachmentUpdate {
         id: AttachmentId,
@@ -301,6 +334,9 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         task_id: Option<TaskId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        job_id: Option<AiJobId>,
     },
     /// Puts what was changed on a computer, uploaded under `file`, in place of `was`, the file it was
     /// opened as or last saved back as, in the attachment that has `was` (docs/design/attachments.md#电脑上改了自动存回).
@@ -562,9 +598,17 @@ pub enum Op {
     /// Turns a plugin on where `on` says, off with `none` (docs/design/plugins.md#启用和设备).
     #[serde(rename = "plugin.enable")]
     PluginEnable { plugin: PluginId, on: Enabled },
+    /// Lets an installed plugin read and change folders `folders` and all in them alone, beyond its own; all with
+    /// `null` (docs/design/plugins/permissions.md).
+    #[serde(rename = "plugin.scope")]
+    PluginScope { plugin: PluginId, folders: Option<Vec<FolderId>> },
+    /// Whether the daily check puts newer versions of plugin `plugin`, installed from GitHub, in place by itself
+    /// (docs/design/plugins/install.md).
+    #[serde(rename = "plugin.auto_update")]
+    PluginAutoUpdate { plugin: PluginId, on: bool },
     /// Installs a plugin, or puts another version in place of the one installed: `file`, a package as
     /// `POST /plugins/check` keeps it, with its `manifest` and `size`. Turned on where `on` says, or as its
-    /// screens say; an update stays where it was (docs/design/plugins.md#安装和更新).
+    /// screens say; an update stays where it was (docs/design/plugins/install.md).
     #[serde(rename = "plugin.install")]
     PluginInstall {
         plugin: PluginId,
@@ -576,7 +620,7 @@ pub enum Op {
         on: Option<Enabled>,
     },
     /// Puts plugin `plugin`'s version before the last update back, with its data and badges then; its data,
-    /// started anew, is of `generation` (docs/design/plugins.md#安装和更新).
+    /// started anew, is of `generation` (docs/design/plugins/install.md).
     #[serde(rename = "plugin.rollback")]
     PluginRollback { plugin: PluginId, generation: FileId },
     /// Removes a plugin installed, with its badges; its data too unless `keep_data`.
@@ -588,7 +632,7 @@ pub enum Op {
         keep_data: bool,
     },
     /// Keeps `value` under `key` in plugin `plugin`'s data, `null` taking the key away; written for its data
-    /// as of `generation` (docs/design/plugins.md#插件的数据).
+    /// as of `generation` (docs/design/plugins/data.md).
     #[serde(rename = "plugin.set")]
     PluginSet {
         plugin: PluginId,
@@ -605,6 +649,15 @@ pub enum Op {
         task: TaskId,
         #[schemars(transform = or_null)]
         badge: Option<Badge>,
+    },
+    /// Puts plugin `plugin`'s mark on `day` in the calendar, or takes it off with `null`.
+    #[serde(rename = "plugin.mark")]
+    PluginMark {
+        plugin: PluginId,
+        generation: FileId,
+        day: Date,
+        #[schemars(transform = or_null)]
+        mark: Option<Mark>,
     },
     /// Says the user saw the reminder of `task` at `at`, or put it off `until` then, on one device, for the
     /// others to follow (docs/design/dates.md#提醒).

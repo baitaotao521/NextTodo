@@ -3,8 +3,9 @@
 # arm64 on GHCR and Docker Hub, tagged with the version and `latest`, and the installers on GitHub Releases under
 # the tag v<version>, with the release notes from the first sections of CHANGELOG.md and
 # CHANGELOG.en.md, which are to be this version's (docs/design/updates.md#更新日志); check.sh, which
-# build.sh runs, sees that the two have the same versions. The same release goes to the mirror on
-# AtomGit first (docs/design/updates.md#下载源). Needs `docker login ghcr.io`, `docker login` (Docker
+# build.sh runs unless it passed on this commit, sees that the two have the same versions. The installers go
+# to GitHub as a draft while the image is pushed and then the mirror on AtomGit gets them; GitHub's release goes
+# public once all three are done (docs/design/updates.md#下载源). Needs `docker login ghcr.io`, `docker login` (Docker
 # Hub), `gh` signed in and AtomGit's token in the keychain as `nexttodo-atomgit`, which git pushes to
 # AtomGit with too, besides what build.sh needs.
 set -euo pipefail
@@ -46,7 +47,30 @@ fi
 body="${notes#*$'\n'}"$'\n\n---\n'"${english#*$'\n'}"
 deploy/build.sh
 
-docker buildx build --platform linux/amd64,linux/arm64 --provenance=false -t "$GHCR:$version" -t "$GHCR:latest" -t "$HUB:$version" -t "$HUB:latest" --push target/deploy
+# A draft a run before left, failing after it began uploading; a published one has its tag, refused above.
+drafts=$(gh release list --repo "$REPO" --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName')
+if grep -qx "v$version" <<<"$drafts"; then
+  gh release delete "v$version" --repo "$REPO" --yes
+fi
+# Uploads wait on the network more than on this Mac: GitHub's goes on meanwhile. Stopped should this end first
+# (a step failing, Ctrl+C), even when Ctrl+C comes again meanwhile.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+step() { echo "[$(date +%H:%M:%S)] $*"; }
+step "上传：GitHub 的草稿和镜像"
+trap 'trap "" INT TERM; kill $(jobs -pr) 2> /dev/null || true; wait' EXIT
+docker buildx build --platform linux/amd64,linux/arm64 --provenance=false -t "$GHCR:$version" -t "$GHCR:latest" -t "$HUB:$version" -t "$HUB:latest" --push target/deploy > target/images.log 2>&1 &
+images=$!
+gh release create "v$version" target/release-assets/* --repo "$REPO" --target "$commit" --title "NextTodo $version" --draft --notes-file - <<<"$body" > target/github.log 2>&1 &
+github=$!
+# AtomGit shows a release as soon as it is made: only once the image is out, so that one failing to push leaves
+# both releases on the last version.
+if ! wait "$images"; then
+  tail -20 target/images.log >&2
+  echo "镜像没能推送，完整输出在 target/images.log" >&2
+  exit 1
+fi
+step "镜像推完，传 AtomGit"
 
 # The token by a file descriptor, not in the arguments others see.
 atomgit() { curl -fsS --retry 3 -H @<(printf 'Authorization: Bearer %s\n' "$token") "$@"; }
@@ -74,7 +98,15 @@ curl -fsS "$ATOMGIT_API/releases?per_page=100" | jq -r 'sort_by(.created_at) | r
     git push --quiet "$ATOMGIT.git" "$at:refs/tags/$tag"
   done
 
-gh release create "v$version" target/release-assets/* --repo "$REPO" --target "$commit" --title "NextTodo $version" --notes-file - <<<"$body"
-echo "已发布 NextTodo $version"
+step "AtomGit 传完，等 GitHub 的草稿"
+if ! wait "$github"; then
+  tail -20 target/github.log >&2
+  echo "安装包没能传到 GitHub 的草稿，完整输出在 target/github.log；重跑时会先删掉这个草稿" >&2
+  exit 1
+fi
+trap - EXIT INT TERM
+step "公开 GitHub 的版本"
+gh release edit "v$version" --repo "$REPO" --draft=false --latest
 # The tag GitHub made, here too: .githooks/pre-commit counts from it.
 git fetch origin tag "v$version"
+step "已发布 NextTodo $version"

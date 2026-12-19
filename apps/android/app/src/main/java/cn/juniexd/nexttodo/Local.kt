@@ -30,6 +30,9 @@ object Local {
 
     fun on(context: Context) = Server.prefs(context).getString(MODE, null) == LOCAL
 
+    /** Whether `kept`, Capacitor's preferences read at once, are of local mode. */
+    fun on(kept: Map<String, *>) = kept[MODE] == LOCAL
+
     /** What sending to the server needs: no network in local mode, but while it syncs through a drive
      * (docs/local/drive.md#借网盘同步). */
     fun network(context: Context) =
@@ -72,7 +75,7 @@ object Local {
         opened?.let { return it }
         val prefs = Server.prefs(context)
         // The last run's, at a port no longer this app's: should the server not start, nothing goes there.
-        prefs.edit().remove("server").remove("token").commit()
+        Server.keep(prefs.edit(), null).commit()
         val started = start(context)
         val epoch = started.getString("epoch")
         if (prefs.getString(EPOCH, null) != epoch) {
@@ -85,7 +88,7 @@ object Local {
             prefs.edit().putString(EPOCH, epoch).commit()
         }
         val token = server(context).session()
-        if (!prefs.edit().putString("server", started.getString("url")).putString("token", token).commit()) throw UserError(Language.speaking(context).getString(R.string.session_not_saved))
+        if (!Server.keep(prefs.edit(), Session(started.getString("url"), token)).commit()) throw UserError(Language.speaking(context).getString(R.string.session_not_saved))
         return JSObject(started.toString()).put("token", token).also { opened = it }
     }
 
@@ -99,7 +102,7 @@ object Local {
     /** Enters local mode, from the next start; or leaves it, and the session with it, in one go. */
     fun set(context: Context, on: Boolean) {
         val edit = Server.prefs(context).edit()
-        if (on) edit.putString(MODE, LOCAL) else edit.remove(MODE).remove("server").remove("token").remove(EPOCH)
+        if (on) edit.putString(MODE, LOCAL) else Server.keep(edit.remove(MODE).remove(EPOCH), null)
         if (!edit.commit()) throw UserError(Language.speaking(context).getString(R.string.local_not_switched))
     }
 

@@ -1,16 +1,20 @@
 import { bundleManager, Want } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { vibrator } from '@kit.SensorServiceKit';
 import { Shell } from '../shell/Shell';
-import { openAttachment, saveAttachment, writeAttachment } from './Attachments';
+import { openAttachment, saveAttachment, share, writeAttachment } from './Attachments';
 import { calendarTarget, clearCalendar, deviceCalendars, setCalendar, updateCalendar } from './Calendar';
 import { allowed, ask } from './Calendars';
 import { forget, signIn } from './Changes';
+import { location } from './Location';
 import { findComputer } from './Computers';
+import { certificateInvalid } from './Http';
 import { backupLocal, commitRestore, openLocal, prepareRestore, restart, setLocalMode, startLocal } from './Local';
 import { Args, Plugin, work } from './Plugin';
 import { prefs } from './Preferences';
 import { clearReminders, setReminders } from './Reminders';
+import { setBadge } from './Badge';
 import { troubledOf, watch } from './Safety';
 import { takeShared } from './Shared';
 import {
@@ -118,11 +122,20 @@ export const nextTodoPlugin: Plugin = {
   },
   'scanQr': async (args: Args) => scan(args['prefix'] as string),
   'setReminders': work($r('app.string.setting_reminders'), async (args: Args) => {
-    await setReminders(JSON.parse(args['reminders'] as string), JSON.parse(args['digest'] as string), JSON.parse(args['notices'] as string));
+    // The number whatever the calendar does: its failing is told all the same.
+    try {
+      await setReminders(JSON.parse(args['reminders'] as string), JSON.parse(args['digest'] as string), JSON.parse(args['notices'] as string), args['again'] as number | undefined);
+    } finally {
+      await setBadge(JSON.parse(args['badge'] as string));
+    }
     return undefined;
   }),
   'clearReminders': work($r('app.string.clearing_reminders'), async () => {
-    await clearReminders();
+    try {
+      await clearReminders();
+    } finally {
+      await setBadge([]);
+    }
     return undefined;
   }),
   'reminderSettings': work($r('app.string.reading_calendar_permission'), async () => new ReminderSettings(allowed())),
@@ -135,6 +148,16 @@ export const nextTodoPlugin: Plugin = {
     return undefined;
   }),
   'saveAttachment': work($r('app.string.saving_attachment'), saveAttachment),
+  'share': work($r('app.string.sharing'), async (args: Args) => {
+    await share(args);
+    return undefined;
+  }),
+  // For a plugin (docs/design/plugins/runtime.md#这台设备), as ArkWeb's navigator.vibrate is not known to work.
+  'vibrate': work($r('app.string.vibrating'), async (args: Args) => {
+    await vibrator.startVibration({ type: 'time', duration: args['ms'] as number }, { usage: 'notification' });
+    return undefined;
+  }),
+  'location': work($r('app.string.locating'), location),
   'takeShared': work($r('app.string.reading_shared'), takeShared),
   'allowNotifications': work($r('app.string.asking_calendar'), async () => new Allowed(await ask())),
   'calendar': work($r('app.string.reading_calendar_settings'), calendarTarget),
@@ -149,6 +172,7 @@ export const nextTodoPlugin: Plugin = {
   'setLocalMode': work($r('app.string.switching_local'), setLocalMode),
   'restart': restart,
   'findComputer': findComputer,
+  'certificateInvalid': certificateInvalid,
   'backupLocal': work($r('app.string.backing_up'), backupLocal),
   'prepareRestore': work($r('app.string.reading_backup'), prepareRestore),
   'commitRestore': work($r('app.string.restoring'), commitRestore),

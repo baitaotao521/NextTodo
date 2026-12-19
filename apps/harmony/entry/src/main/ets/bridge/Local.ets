@@ -7,7 +7,7 @@ import { Shell } from '../shell/Shell';
 import { Args } from './Plugin';
 import { updateApp } from '../widgets/Kept';
 import { forget as forgetChanges } from './Changes';
-import { EPOCH, LOCAL, localOn, MODE, prefs } from './Preferences';
+import { EPOCH, keepSession, KeptSession, LOCAL, localOn, MODE, prefs } from './Preferences';
 import { clearReminders } from './Reminders';
 import { backup, commit, prepare, pull, session, start } from './Server';
 
@@ -48,8 +48,7 @@ export function openLocal(): Promise<Opened> {
 
 async function open(): Promise<Opened> {
   // The last run's, at a port no longer this app's: should the server not start, nothing goes there.
-  prefs().deleteSync('server');
-  prefs().deleteSync('token');
+  keepSession(undefined);
   await prefs().flush();
   const started = await start(dir());
   if (prefs().getSync(EPOCH, '') !== started.epoch) {
@@ -62,8 +61,8 @@ async function open(): Promise<Opened> {
     prefs().putSync(EPOCH, started.epoch);
   }
   const token = await session();
-  prefs().putSync('server', started.url);
-  prefs().putSync('token', token);
+  const signedIn: KeptSession = { server: started.url, token: token };
+  keepSession(signedIn);
   await prefs().flush();
   return new Opened(started.url, token, started.user, started.epoch);
 }
@@ -84,7 +83,8 @@ export async function setLocalMode(args: Args): Promise<undefined> {
   if (args['on'] as boolean) {
     prefs().putSync(MODE, LOCAL);
   } else {
-    [MODE, 'server', 'token', EPOCH].forEach((key) => prefs().deleteSync(key));
+    [MODE, EPOCH].forEach((key) => prefs().deleteSync(key));
+    keepSession(undefined);
   }
   await prefs().flush();
   return undefined;

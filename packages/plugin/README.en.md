@@ -39,7 +39,7 @@ Run them in the plugin's root, where its `plugin.json` is:
 |---|---|
 | `nexttodo-plugin build` | Builds each page `plugin.json` names, with its scripts, styles and pictures, into one HTML file with Vite, and packs them with the icons, screenshots and `README.md` into `dist/plugin.zip`, unpacked in `dist/plugin/` too |
 | `nexttodo-plugin check [plugin.zip]` | Checks a package, `dist/plugin.zip` unless given: why it can't be installed, or each place it goes against the rules for plugins; the same code NextTodo installs plugins with |
-| `nexttodo-plugin check --strict` | Also fails on what goes against the rules, as the community list checks |
+| `nexttodo-plugin check --strict` | Also fails on what goes against the rules; the community list checks this way with the newest version, so run `npm i -D @nexttodo/plugin@latest` before opening a pull request |
 
 ## License
 

@@ -38,11 +38,12 @@ export const settingsUrl = (section?: SettingsSection) => (section ? `/settings/
 /** The page of a way reminders also go out by, under “提醒” (views/Channels.tsx). */
 export const channelUrl = (kind: ChannelKind) => `${settingsUrl("reminders")}/${kind}`;
 
-/** A plugin's page, under “插件” (views/PluginSettings.tsx). */
-export const pluginUrl = (id: PluginId) => `${settingsUrl("plugins")}/${id}`;
+/** A plugin's page, under “插件” (views/PluginSettings.tsx); not ending in the repository's name, which may have a dot
+ * (docs/web.md#部署). */
+export const pluginUrl = (id: PluginId) => `${settingsUrl("plugins")}/${id}/details`;
 
 /** An installed plugin's own settings, under its page. */
-export const pluginSettingsUrl = (id: PluginId) => `${pluginUrl(id)}/settings`;
+export const pluginSettingsUrl = (id: PluginId) => `${settingsUrl("plugins")}/${id}/settings`;
 
 /** Where plugins are added: no plugin's id. */
 export const addPluginUrl = `${settingsUrl("plugins")}/add`;
@@ -50,9 +51,8 @@ export const addPluginUrl = `${settingsUrl("plugins")}/add`;
 /** The link that installs a plugin, `?repo=` saying which (docs/ui/settings.md#插件): no plugin's page. */
 export const ADD_PLUGIN_LINK = "/plugins/add";
 
-/** The plugins' pages: a phone's list of them, and one of them (views/PluginPages.tsx). */
-export const PLUGIN_PAGES_URL = "/plugins";
-export const pluginPageUrl = (id: PluginId, page: string) => `${PLUGIN_PAGES_URL}/${id}/${page}`;
+/** A plugin's page (views/PluginPages.tsx). */
+export const pluginPageUrl = (id: PluginId, page: string) => `/plugins/${id}/${page}`;
 
 /** Task `id`'s details in the main window, on the page of the panel's or a widget's at `location`: the
  * calendar for its views. */

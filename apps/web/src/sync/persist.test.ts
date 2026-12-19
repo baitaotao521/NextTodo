@@ -127,7 +127,7 @@ test("folders saved before they had colours, icons and descriptions have the def
   const { base, log } = (await load(someone(u), "here"))!;
   expect(base.folders).toEqual([{ ...folder, color: null, icon: null, description: "" }]);
   // Undoing the deletion brings it back as folders are now.
-  expect(log).toEqual([[deletion, [{ kind: "folder", before: { ...deleted, color: null, icon: null, description: "" }, after: null }]]]);
+  expect(log).toEqual([[deletion, [{ kind: "folder", before: { ...deleted, color: null, icon: null, description: "" }, after: null }], null, []]]);
 });
 
 test("a reminder saved before tasks could have several is the one of a list, wherever a due date is", async () => {
@@ -167,7 +167,7 @@ test("tasks saved before they could be given up were not, in the log too", async
   const { base, log } = (await load(someone(u), "here"))!;
   expect(base.tasks).toEqual([{ ...task, dropped: false }]);
   // Undoing it here reopens a task done, not given up.
-  expect(log).toEqual([[m, [{ kind: "task", before: { ...task, done_at: null, dropped: false }, after: { ...task, dropped: false } }]]]);
+  expect(log).toEqual([[m, [{ kind: "task", before: { ...task, done_at: null, dropped: false }, after: { ...task, dropped: false } }], null, []]]);
 });
 
 test("a completion record saved while a time kept only its latest is that time's first, in the log too", async () => {
@@ -180,7 +180,7 @@ test("a completion record saved while a time kept only its latest is that time's
   const { base, log } = (await load(someone(u), "here"))!;
   expect(base.completions).toEqual([{ ...old, again: 0 }]);
   // Undoing the completion here takes the record out.
-  expect(log).toEqual([[m, [{ kind: "completion", before: null, after: { ...old, again: 0 } }]]]);
+  expect(log).toEqual([[m, [{ kind: "completion", before: null, after: { ...old, again: 0 } }], null, []]]);
 });
 
 test("a change withdrawn into a draft leaves the outbox as the app opens, its text and files back in the box once", async () => {

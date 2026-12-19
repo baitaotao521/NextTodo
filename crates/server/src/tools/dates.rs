@@ -3,12 +3,12 @@
 use nexttodo_core::board::Now;
 use nexttodo_core::holidays::Region;
 use nexttodo_core::model::{
-    Date, DefaultReminders, Due, DueAfter, Every, Misfit, Monthdays, Period, Remind, RemindAt, RemindBefore, RemindOn, Repeat, RepeatFrom,
-    Time, follow,
+    Date, DefaultReminders, Due, DueAfter, DueFrom, Every, Misfit, Monthdays, Period, Remind, RemindAt, RemindBefore, RemindOn, Repeat,
+    RepeatFrom, Time, follow,
 };
 use nexttodo_core::tr;
 
-use super::args::{DueAfterText, Monthly, PeriodText, RemindText, RepeatText, WhenText};
+use super::args::{DueAfterText, DueText, FromText, Monthly, PeriodText, RemindText, RepeatText, WhenText};
 use crate::error::ApiError;
 use crate::mutate;
 
@@ -16,6 +16,24 @@ use crate::mutate;
 /// was given.
 pub(crate) fn when(w: WhenText, now: &Now, monthly: Option<Monthly>, field: &str) -> Result<(Date, Option<Time>), ApiError> {
     Ok((w.date(now, monthly).map_err(|m| ApiError::invalid(m, Some(field.into())))?, w.time))
+}
+
+/// A due date as `d` gives it `now`, and where its span starts, if it has one: each a date and maybe a time.
+pub(crate) struct DueWhen {
+    pub date: Date,
+    pub time: Option<Time>,
+    pub from: Option<(Date, Option<Time>)>,
+}
+
+/// The due date `d` stands for `now`, as `when` reads it, with its span.
+pub(crate) fn when_due(d: DueText, now: &Now, monthly: Option<Monthly>) -> Result<DueWhen, ApiError> {
+    let (date, time) = when(d.due, now, monthly, "due")?;
+    let from = match d.from {
+        None => None,
+        Some(FromText::SameDay(time)) => Some((date.clone(), Some(time))),
+        Some(FromText::On(w)) => Some(when(w, now, None, "due")?),
+    };
+    Ok(DueWhen { date, time, from })
 }
 
 /// The days of every lunar month a repeat goes on, if that is what it does.
@@ -26,16 +44,35 @@ pub(super) fn lunar_days(every: Every, period: Period) -> Option<Monthdays> {
     }
 }
 
-pub(super) fn due(due: Option<(Date, Option<Time>)>, remind: Vec<Remind>, repeat: Option<Repeat>) -> Result<Option<Due>, ApiError> {
-    match (due, repeat) {
-        (None, _) if !remind.is_empty() => Err(ApiError::invalid(tr!("设置提醒需要截止时间"), Some("remind".into()))),
-        (None, None) => Ok(None),
-        (None, Some(_)) => Err(no_due_to_repeat()),
-        (Some((date, time)), repeat) => {
-            let remind = on_days(remind, time.is_some());
-            Due::new(date, time, remind, repeat).map(Some).map_err(|m| ApiError::invalid(m, Some("due".into())))
+/// The due date `due` gives with reminders by it, `remind`, and by the start of its span, `by_from`.
+pub(super) fn due(
+    due: Option<DueWhen>,
+    remind: Vec<Remind>,
+    by_from: Vec<Remind>,
+    repeat: Option<Repeat>,
+) -> Result<Option<Due>, ApiError> {
+    let Some(DueWhen { date, time, from }) = due else {
+        return match repeat {
+            _ if !remind.is_empty() => Err(ApiError::invalid(tr!("设置提醒需要截止时间"), Some("remind".into()))),
+            _ if !by_from.is_empty() => Err(no_span()),
+            None => Ok(None),
+            Some(_) => Err(no_due_to_repeat()),
+        };
+    };
+    let from = match from {
+        Some((date, time)) => {
+            let by_from = on_days(by_from, time.is_some());
+            Some(DueFrom::new(date, time, by_from).map_err(|m| ApiError::invalid(m, Some("remind".into())))?)
         }
-    }
+        None if by_from.is_empty() => None,
+        None => return Err(no_span()),
+    };
+    let remind = on_days(remind, time.is_some());
+    Due::new(date, time, remind, repeat, from).map(Some).map_err(|m| ApiError::invalid(m, Some("due".into())))
+}
+
+pub(super) fn no_span() -> ApiError {
+    ApiError::invalid(tr!("按时段的开始算的提醒（from …）需要时段，时段写在截止里，如 2026-12-21 14:00-15:00"), Some("remind".into()))
 }
 
 fn no_due_to_repeat() -> ApiError {
@@ -69,23 +106,27 @@ pub(crate) struct RepeatGiven {
 
 /// A new task's due date as a plan gives it: a date, or some days after its prerequisites are done.
 pub(crate) fn new_due(
-    due_text: Option<WhenText>,
+    due_text: Option<DueText>,
     after: Option<DueAfterText>,
     remind: Vec<Remind>,
+    by_from: Vec<Remind>,
     repeat_given: RepeatGiven,
     start: Option<&Date>,
     now: &Now,
 ) -> Result<(Option<Due>, Option<DueAfter>), ApiError> {
-    let said = due_text.as_ref().and_then(WhenText::lunar_day);
+    if due_text.is_none() && !by_from.is_empty() {
+        return Err(no_span());
+    }
+    let said = due_text.as_ref().and_then(|d| d.due.lunar_day());
     let days = repeat_given.rule.and_then(|r| match r.period {
         PeriodText::Is(period) => lunar_days(r.every, period),
         PeriodText::LunarDueDay | PeriodText::LegalWorkdays => None,
     });
     let monthly = days.map(|days| Monthly { days, start });
-    let due_at = due_text.map(|d| when(d, now, monthly, "due")).transpose()?;
-    let repeat = repeat(repeat_given, due_at.as_ref().map(|(date, _)| (date, said)))?;
+    let due_at = due_text.map(|d| when_due(d, now, monthly)).transpose()?;
+    let repeat = repeat(repeat_given, due_at.as_ref().map(|d| (&d.date, said)))?;
     match (due_at, after) {
-        (due_at, None) => Ok((due(due_at, remind, repeat)?, None)),
+        (due_at, None) => Ok((due(due_at, remind, by_from, repeat)?, None)),
         (Some(_), Some(_)) => Err(mutate::both_due()),
         (None, Some(_)) if repeat.is_some() => Err(repeating_after()),
         (None, Some(a)) => Ok((None, Some(due_after(a.days, a.time, remind)?))),
@@ -93,18 +134,22 @@ pub(crate) fn new_due(
 }
 
 /// The reminders a new task gets with none written, by `defaults` (docs/design/dates.md#提醒): for its due
-/// date and its start, each at a time (`true`) or on a date alone, if it has them.
-pub(crate) fn defaults_for(defaults: Option<&DefaultReminders>, due: Option<bool>, start: Option<bool>) -> RemindText {
+/// date, the start of its span and when it can be done from, each at a time (`true`) or on a date alone,
+/// if it has them; none of a kind that with the others would be too many.
+pub(crate) fn defaults_for(defaults: Option<&DefaultReminders>, due: Option<bool>, from: Option<bool>, start: Option<bool>) -> RemindText {
     let Some(d) = defaults else { return RemindText::default() };
+    let all = [due.map(|timed| d.for_due(timed)), from.map(|timed| d.for_from(timed)), start.map(|timed| d.for_start(timed))];
+    let count = |i: usize| all.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, r)| r.as_ref().map_or(0, Vec::len)).sum();
     RemindText {
-        due: follow(&[], None, due, |timed| d.for_due(timed), start.map_or(0, |timed| d.for_start(timed).len())),
-        start: follow(&[], None, start, |timed| d.for_start(timed), due.map_or(0, |timed| d.for_due(timed).len())),
+        due: follow(&[], None, due, |timed| d.for_due(timed), count(0)),
+        from: follow(&[], None, from, |timed| d.for_from(timed), count(1)),
+        start: follow(&[], None, start, |timed| d.for_start(timed), count(2)),
         at: Vec::new(),
     }
 }
 
-/// The reminders by the start and at times of their own given, for a task starting on `start`, at its
-/// time if any, as a change keeps them: the times as `now` has them.
+/// The reminders by when it can be done from and at times of their own given, for a task that can be done
+/// from `start`, at its time if any, as a change keeps them: the times as `now` has them.
 pub(crate) fn others(
     by_start: Vec<Remind>,
     at: Vec<WhenText>,
@@ -122,7 +167,7 @@ pub(crate) fn others(
         Some((_, time)) => nexttodo_core::model::start_reminders(time, on_days(by_start, time.is_some()))
             .map_err(|m| ApiError::invalid(m, Some("remind".into())))?,
         None if by_start.is_empty() => by_start,
-        None => return Err(ApiError::invalid(tr!("按开始时间算的提醒（start …）需要开始时间"), Some("remind".into()))),
+        None => return Err(ApiError::invalid(tr!("按可做时间算的提醒（start …）需要可做时间"), Some("remind".into()))),
     };
     Ok((by_start, mutate::at_times(&at)))
 }

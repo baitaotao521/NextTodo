@@ -83,7 +83,7 @@ async fn sign_in(st: &AppState, user: String) -> Result<String, ApiError> {
     st.db
         .call(move |c| {
             let tx = c.transaction()?;
-            let secret = auth::create_session(&tx, &user, SESSION, now)?;
+            let secret = auth::create_session(&tx, &user, SESSION, None, now)?;
             let new: String = tx.query_row("SELECT id FROM tokens WHERE secret_hash = ?1", [auth::secret_hash(&secret)], |r| r.get(0))?;
             let earlier = "SELECT id FROM tokens WHERE user_id = ?1 AND kind = ?2 AND name = ?3 AND id != ?4";
             let ours = params![user, TokenKind::Session, SESSION, new];

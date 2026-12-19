@@ -1,7 +1,7 @@
 // What can be done to a folder: make one inside it, tidy it with AI, share, rename, move, delete. From
 // the buttons on its page, or by right-clicking it on a computer.
 
-import { ArrowDownUp, CirclePlay, Clock, Copy, Ellipsis, EyeOff, FileText, FolderInput, FolderPlus, GripVertical, ListChecks, type LucideIcon, NotebookPen, Palette, Paperclip, Pencil, Plus, Trash2, Users, WandSparkles } from "lucide-react";
+import { ArrowDownUp, Copy, EyeOff, FileText, FolderInput, FolderPlus, GripVertical, ListChecks, type LucideIcon, NotebookPen, Palette, Pencil, WandSparkles } from "lucide-react";
 import { Switch as Toggle } from "radix-ui";
 import { type ReactElement, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { v7 as uuidv7 } from "uuid";
@@ -14,18 +14,19 @@ import type { SortBy } from "../api/types/SortBy";
 import { aiReady } from "../ai";
 import { MAX_OPS, lastKey } from "../domain/apply";
 import { copyFolder, copyName, copyPlace } from "../domain/copy";
-import { useKept } from "../kept";
+import { useKeptOn } from "../kept";
 import { localTime } from "../domain/dates";
 import { rekey, sortOp } from "../domain/reorder";
 import { checkFolderName, checkJobText } from "../domain/text";
 import { TIDY_SHOWN, tidyOpen } from "../domain/tidy";
 import { useBuiltIn, useCommit, useCommitCopy, usePrefs, useSession, useSetPrefs, useUndo, useView } from "../session";
 import { Modal, Tip, useFeedback } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Hourglass, Clock, Ellipsis, Folder as FolderIcon, Icon, Paperclip, Plus, Puzzle, Trash2, Users } from "../ui/icons";
 import { jobReminders } from "../remind-settings";
 import { isSendKey, useEnterSends } from "../ui/keys";
 import { ContextMenu, type MenuItem, MenuButton } from "../ui/menu";
 import { useAiNote } from "./AiNotes";
+import { setBadgeSort, useBadgeSorters, useBadgeSorts } from "./badge-sort";
 import { useBatch } from "./batch";
 import { FolderLookDialog } from "./folder-look";
 import { attachmentsUrl, folderUrl, settingsUrl, useDescribe } from "./nav";
@@ -35,6 +36,8 @@ import { TidyPromptChips, TidyPromptList, withPrompt } from "./tidy-prompts";
 import { tr } from "../i18n";
 import { inPanel } from "../desktop";
 import { usePluginMenu } from "./plugin-menus";
+import { said } from "./plugin-switches";
+import { PluginIcon } from "./PluginPages";
 import { useOpenFolders } from "./open-folders";
 
 /** Asks for a name and makes a folder inside `parent`. */
@@ -159,8 +162,7 @@ export function useTidy(): { start(folder: FolderId | null, from?: Pick<AiJob, "
 
 /** Whether tidyings are asked to be applied as they come, as last picked on this device. */
 function useTidyApply(): [boolean, (on: boolean) => void] {
-  const [on, keep] = useKept("nexttodo.tidyApply");
-  return [on === "on", (v) => keep(v ? "on" : "off")];
+  return useKeptOn("nexttodo.tidyApply");
 }
 
 /** The request for a tidying, in a box of many lines, sent by the keys set on the device; quick
@@ -388,7 +390,7 @@ export function FolderMenu({ folder }: { folder: FolderId | null }) {
   const items = actions.menu(editable ? { icon: ListChecks, label: tr("批量操作"), onSelect: choose } : undefined);
   return (
     <>
-      {editable && <SortButton folder={folder} />}
+      <SortButton folder={folder} editable={editable} />
       {tidy && (
         <Tip label={tidy.label}>
           <button className="icon-btn" onClick={tidy.onSelect}>
@@ -402,20 +404,44 @@ export function FolderMenu({ folder }: { folder: FolderId | null }) {
   );
 }
 
-/** How the folder shown, or the root, lists its tasks (docs/design.md#排序): pressed while not by hand. */
-function SortButton({ folder }: { folder: FolderId | null }) {
+/** How the folder shown, or the root, lists its tasks (docs/design.md#排序), which those who can edit it
+ * choose; or, for the user alone, here, by a plugin's badges (docs/design/plugins/runtime.md). Pressed while
+ * not by hand. */
+function SortButton({ folder, editable }: { folder: FolderId | null; editable: boolean }) {
   const { board } = useView();
   const commit = useCommit();
+  const plugins = useBadgeSorters();
+  const plugin = useBadgeSorts()(folder);
   const by = board.sortBy(folder) ?? null;
   const choices: [SortBy | null, LucideIcon, string][] = [
     [null, GripVertical, tr("自定义")],
     ["due", Clock, tr("截止")],
-    ["start", CirclePlay, tr("开始")],
+    ["start", Hourglass, tr("可做时间")],
     ["created", Plus, tr("创建时间")],
   ];
-  const items = choices.map(([value, icon, label]): MenuItem => ({ icon, label, checked: value === by, onSelect: () => void (value !== by && commit([sortOp(folder, value)])) }));
+  const items: MenuItem[] = [
+    ...(editable ? choices : []).map(([value, icon, label]): MenuItem => ({
+      icon,
+      label,
+      checked: !plugin && value === by,
+      onSelect() {
+        setBadgeSort(board.me, folder, null);
+        if (value !== by) commit([sortOp(folder, value)]);
+      },
+    })),
+    ...plugins.map((p, i): MenuItem => ({
+      icon: Puzzle,
+      picture: <PluginIcon k={p.package!} path={p.package!.manifest.icon} />,
+      label: said(p.package!.manifest.badges!.sort!),
+      checked: p.id === plugin?.id,
+      apart: editable && i === 0,
+      onSelect: () => setBadgeSort(board.me, folder, p.id),
+    })),
+    ...(plugin ? [{ icon: FolderIcon, label: tr("按文件夹的排序方式"), apart: true, onSelect: () => setBadgeSort(board.me, folder, null) }] : []),
+  ];
+  if (!items.length) return null;
   return (
-    <MenuButton label={tr("排序方式")} items={items} className={`icon-btn${by ? " on" : ""}`}>
+    <MenuButton label={tr("排序方式")} items={items} className={`icon-btn${by || plugin ? " on" : ""}`}>
       <Icon of={ArrowDownUp} />
     </MenuButton>
   );

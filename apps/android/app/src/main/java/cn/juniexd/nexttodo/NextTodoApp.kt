@@ -16,6 +16,7 @@ class NextTodoApp : Application() {
         super.onCreate()
         // `Restart`'s process, which ends this one, runs nothing of the app.
         if (processName() != packageName) return
+        Server.migrate(this)
         Channels.create(this)
         // The system tells only receivers registered at run time of the phone being unlocked.
         registerReceiver(ReminderReceiver(), IntentFilter(Intent.ACTION_USER_PRESENT))

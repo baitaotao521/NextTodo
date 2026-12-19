@@ -5,7 +5,8 @@
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { localAiConfig, useLocalRunner } from "../ai";
-import { NextTodo, settle } from "../mobile";
+import { settle } from "../mobile";
+import { NextTodo } from "../native";
 import { type Session, useBuiltIn, useConnection, useSession, useView } from "../session";
 import { useBack } from "../ui/back";
 import { forUser, useFeedback } from "../ui/feedback";
@@ -95,7 +96,7 @@ export function Card() {
   const handing = job?.state === "waiting" && localAiConfig(session.user.id) !== null && !jobs.some((j) => j.state === "running");
   const reached = standing.every((s) => s === "confirmed") && !handing;
   const done = saving && (connection === "offline" || reached);
-  const toast = !saving ? undefined : !reached ? tr("已存在手机上，稍后添加") : sent.job === undefined ? tr("已添加到 {{v1}}", { v1: board.place(sent.into) }) : tr("已交给 AI 添加");
+  const toast = !saving ? undefined : !reached ? tr("已存在手机上，稍后添加") : sent.job !== undefined ? tr("已交给 AI 添加") : sent.long ? tr("已添加到 {{v1}}，全文已放进描述", { v1: board.place(sent.into) }) : tr("已添加到 {{v1}}", { v1: board.place(sent.into) });
   useEffect(() => {
     told.current = toast;
   }, [toast]);

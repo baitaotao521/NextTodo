@@ -2,7 +2,7 @@
 // what they go by, and the dialog adding one not on it; and the rows choosing a reminder, which the
 // settings of default reminders use too.
 
-import { Bell } from "lucide-react";
+import { Bell } from "../ui/icons";
 import { type ReactNode, useState } from "react";
 import type { Remind } from "../api/types/Remind";
 import type { RemindAt } from "../api/types/RemindAt";
@@ -22,6 +22,7 @@ import {
   remindAtTime,
   remindLabel,
   remindersLabel,
+  fromRemindLabel,
   startInOrder,
   startRemindLabel,
   timesInOrder,
@@ -33,21 +34,24 @@ import { Modal, useFeedback } from "../ui/feedback";
 import { Calendar, Controls, TimeRow } from "./due";
 import { tr } from "../i18n";
 
-/** A task's reminders of each kind, as they are kept (`inOrder`, `startInOrder`, `timesInOrder`). */
+/** A task's reminders of each kind, as they are kept (`inOrder`, `startInOrder`, `timesInOrder`): by the due
+ * date, the start of its span, when it can be done from, and at times of their own. */
 interface Picked {
   due: Remind[];
+  from: Remind[];
   start: Remind[];
   at: RemindAt[];
 }
 
-/** A reminder added, by what it goes by: the due date, the start, or a time of its own. */
-type Added = { by: "due" | "start"; r: Remind } | { by: "at"; r: RemindAt };
+/** A reminder added, by what it goes by. */
+type Added = { by: "due" | "from" | "start"; r: Remind } | { by: "at"; r: RemindAt };
 
 /** The units of a reminder `n` of them ahead. */
 const aheadUnits = (n: number) => (["minute", "hour", "day"] as const).map((u): [RemindUnit, string] => [u, REMIND_UNITS[u].name(n)]);
 const remindKey = (r: Remind) => ("before" in r ? `${r.before}` : `${r.days} ${r.time}`);
 const atKey = (r: RemindAt) => `at ${r.date} ${r.time}`;
 const without = <T extends { reminders?: Remind[] }>({ reminders: _, ...rest }: T) => rest;
+const listed = (reminders: Remind[]) => (reminders.length ? { reminders } : {});
 
 /** A task's reminders, of all kinds, ticked in their menu and saved at once by `update`: a row, or the
  * chip of them in the details, whose menu `chip.open` holds (`MultiSelect`); without any, the chip shows
@@ -57,25 +61,29 @@ export function Reminders({ task: t, now, update, text, chip }: { task: Timing; 
   const { snack } = useFeedback();
   const [adding, setAdding] = useState(false);
   const timing = t.due_after ?? t.due;
-  const have: Picked = { due: timing?.reminders ?? [], start: t.start_reminders ?? [], at: t.remind_at ?? [] };
-  // Those by a due date or the start that the menu offers, with those it has, from the time back.
+  const span = t.due?.from;
+  const have: Picked = { due: timing?.reminders ?? [], from: span?.reminders ?? [], start: t.start_reminders ?? [], at: t.remind_at ?? [] };
+  // Those by a due date, a start or when it can be done from that the menu offers, with those it has, from
+  // the time back.
   const offered = (time: string | undefined, its: Remind[]) => inOrder([...(time ? REMINDERS.map((before) => ({ before })) : DAY_REMINDERS), ...its], time).reverse();
   const due = (timing ? offered(timing.time, have.due) : []).map((r) => ({ value: `due ${remindKey(r)}`, text: remindLabel(r), r }));
+  const from = (span ? offered(span.time, have.from) : []).map((r) => ({ value: `from ${remindKey(r)}`, text: fromRemindLabel(r), r }));
   const start = (t.start ? offered(t.start_time, have.start) : []).map((r) => ({ value: `start ${remindKey(r)}`, text: startRemindLabel(r), r }));
   const at = have.at.map((r) => ({ value: atKey(r), text: remindAtLabel(r, now), r, ...(remindAtTime(r) < now && { note: tr("已过") }) }));
   const groups = [
     ...(timing ? [{ label: tr("截止"), options: due }] : []),
-    ...(t.start ? [{ label: tr("开始"), options: start }] : []),
+    ...(span ? [{ label: tr("开始"), options: from }] : []),
+    ...(t.start ? [{ label: tr("可做时间"), options: start }] : []),
     ...(at.length ? [{ label: tr("指定时间"), options: at }] : []),
   ];
   const save = (to: Picked) => {
-    if (to.due.length + to.start.length + to.at.length > MAX_REMINDERS) return snack(tr("提醒最多 {{MAX_REMINDERS}} 个", { MAX_REMINDERS }));
+    if (to.due.length + to.from.length + to.start.length + to.at.length > MAX_REMINDERS) return snack(tr("提醒最多 {{MAX_REMINDERS}} 个", { MAX_REMINDERS }));
     const changed = <T,>(a: T[], b: T[]) => JSON.stringify(a) !== JSON.stringify(b);
     const fields: TaskFields = {};
-    if (changed(to.due, have.due)) {
-      const reminders = to.due.length ? { reminders: to.due } : {};
-      if (t.due_after) fields.due_after = { ...without(t.due_after), ...reminders };
-      else if (t.due) fields.due = { ...without(t.due), ...reminders };
+    if (t.due_after) {
+      if (changed(to.due, have.due)) fields.due_after = { ...without(t.due_after), ...listed(to.due) };
+    } else if (t.due && (changed(to.due, have.due) || changed(to.from, have.from))) {
+      fields.due = { ...without(t.due), ...listed(to.due), ...(t.due.from && { from: { ...without(t.due.from), ...listed(to.from) } }) };
     }
     if (changed(to.start, have.start)) fields.start_reminders = to.start;
     if (changed(to.at, have.at)) fields.remind_at = to.at;
@@ -83,7 +91,7 @@ export function Reminders({ task: t, now, update, text, chip }: { task: Timing; 
   };
   const pick = (values: string[]) => {
     const of = <R,>(options: { value: string; r: R }[]) => options.filter((o) => values.includes(o.value)).map((o) => o.r);
-    save({ due: inOrder(of(due), timing?.time), start: startInOrder(of(start)), at: of(at) });
+    save({ due: inOrder(of(due), timing?.time), from: inOrder(of(from), span?.time), start: startInOrder(of(start)), at: of(at) });
   };
   const add = (a: Added) =>
     save(
@@ -91,9 +99,16 @@ export function Reminders({ task: t, now, update, text, chip }: { task: Timing; 
         ? { ...have, at: timesInOrder([...have.at, a.r]) }
         : a.by === "start"
           ? { ...have, start: startInOrder([...have.start, a.r]) }
-          : { ...have, due: inOrder([...have.due, a.r], timing?.time) },
+          : a.by === "from"
+            ? { ...have, from: inOrder([...have.from, a.r], span?.time) }
+            : { ...have, due: inOrder([...have.due, a.r], timing?.time) },
     );
-  const value = [...have.due.map((r) => `due ${remindKey(r)}`), ...have.start.map((r) => `start ${remindKey(r)}`), ...have.at.map(atKey)];
+  const value = [
+    ...have.due.map((r) => `due ${remindKey(r)}`),
+    ...have.from.map((r) => `from ${remindKey(r)}`),
+    ...have.start.map((r) => `start ${remindKey(r)}`),
+    ...have.at.map(atKey),
+  ];
   return (
     <>
       {/* A chip only with some, or while its menu is open; the dialog adding one stays when it closes. */}
@@ -111,7 +126,11 @@ export function Reminders({ task: t, now, update, text, chip }: { task: Timing; 
       )}
       {adding && (
         <CustomReminder
-          kinds={[...(timing ? [{ by: "due" as const, timed: !!timing.time }] : []), ...(t.start ? [{ by: "start" as const, timed: !!t.start_time }] : [])]}
+          kinds={[
+            ...(timing ? [{ by: "due" as const, timed: !!timing.time }] : []),
+            ...(span ? [{ by: "from" as const, timed: !!span.time }] : []),
+            ...(t.start ? [{ by: "start" as const, timed: !!t.start_time }] : []),
+          ]}
           now={now}
           onAdd={add}
           onClose={() => setAdding(false)}
@@ -121,7 +140,7 @@ export function Reminders({ task: t, now, update, text, chip }: { task: Timing; 
   );
 }
 
-const NAMES = { due: tr("截止时间"), start: tr("开始时间"), at: tr("指定时间") };
+const NAMES = { due: tr("截止时间"), from: tr("开始"), start: tr("可做时间"), at: tr("指定时间") };
 
 /** “自定义提醒”: one reminder by what the task has of `kinds`, with a time or not, or at a time of its own. */
 function CustomReminder({
@@ -130,7 +149,7 @@ function CustomReminder({
   onAdd,
   onClose,
 }: {
-  kinds: { by: "due" | "start"; timed: boolean }[];
+  kinds: { by: Exclude<Added["by"], "at">; timed: boolean }[];
   now: Date;
   onAdd(added: Added): void;
   onClose(): void;

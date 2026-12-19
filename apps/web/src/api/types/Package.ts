@@ -10,11 +10,11 @@ import type { Release } from "./Release.js";
 
 /**
  * The version of a plugin installed: its `plugin.json`, and its package, kept as a file whose entries are
- * stored as they are (docs/design/plugins.md#安装和更新).
+ * stored as they are (docs/design/plugins/install.md).
  */
 export type Package = { manifest: Manifest, file: FileId, size: FileSize, installed_at: number, updated_at: number, 
 /**
- * Which data its data is, a write made for other data being refused (docs/design/plugins.md#插件的数据):
+ * Which data its data is, a write made for other data being refused (docs/design/plugins/data.md):
  * a file new as the data starts anew, its package's as it is installed or imported.
  */
 generation: FileId, 

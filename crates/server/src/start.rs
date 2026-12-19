@@ -7,6 +7,8 @@
 use std::net::SocketAddr;
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
+use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(not(target_family = "wasm"))]
@@ -24,7 +26,7 @@ use crate::error::ApiError;
 use crate::files::{self, Files};
 use crate::{AppState, MUTATION_RETENTION_MS, attachments, auth, db};
 #[cfg(not(target_family = "wasm"))]
-use crate::{Clock, Db, snapshots::Daily};
+use crate::{Clock, Db, plugins::counts::Counts, snapshots::Daily};
 
 #[cfg(not(target_family = "wasm"))]
 /// Ready to serve, with nothing running yet.
@@ -46,13 +48,15 @@ pub async fn start<T: Send + 'static>(
     local: Option<PathBuf>,
     prepare: impl FnOnce(&mut Connection) -> Result<T, ApiError> + Send + 'static,
 ) -> anyhow::Result<(Started, T)> {
-    let files = Files::new(db.parent().expect("a database in a directory").join(files::DIR));
+    let dir = db.parent().expect("a database in a directory");
+    let files = Files::new(dir.join(files::DIR));
     let state = AppState {
         local,
         snapshots: Some(Daily::new(db.to_owned(), snapshots)),
+        counts: Arc::new(Counts::open(dir.join("plugin-stats.json"))),
         ..AppState::new(Db::open(db)?, Clock::system(), files).with_ai(ai)
     };
-    // A stand-in for GitHub, to try plugins without it (docs/design/plugins.md#安装和更新).
+    // A stand-in for GitHub, to try plugins without it (docs/design/plugins/install.md).
     let state = match std::env::var("NEXTTODO_GITHUB") {
         Ok(base) if !base.is_empty() => state.with_github(&base),
         _ => state,

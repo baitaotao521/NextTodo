@@ -98,6 +98,13 @@ async fn renaming_or_deleting_a_tag_changes_what_the_user_may_and_their_settings
     t.ok(&bob, "undo", json!({ "batch": back["data"]["batch"] })).await;
     assert_eq!(settings().await.1[0], json!({ "name": "早上", "open": 1, "all": 1 }), "undoing that deletes it again");
 
+    // By plugins' badges too, any of each plugin's; something to be picked.
+    let badges = json!({ "file/quadrants": ["重要且紧急", "重要"] });
+    t.ok(&bob, "set_prefs", json!({ "filters": [{ "name": "要紧", "badges": badges }] })).await;
+    assert_eq!(settings().await.0, json!([{ "name": "要紧", "folders": [], "tags": [], "badges": badges }]));
+    let none = t.tool(&bob, "set_prefs", json!({ "filters": [{ "name": "空", "badges": { "file/quadrants": [] } }] })).await;
+    assert_eq!((none.status, none.body["message"].as_str()), (StatusCode::BAD_REQUEST, Some("筛选须选择文件夹、标签或小标签")));
+
     // Settings changed as such are not undone.
     let set = t.ok(&bob, "set_prefs", json!({ "filters": [] })).await;
     t.ok(&bob, "undo", json!({ "batch": set["data"]["batch"] })).await;

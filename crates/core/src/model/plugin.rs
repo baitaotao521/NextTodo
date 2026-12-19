@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{DeviceId, DeviceKind, FileId, FileSize, Localized, Manifest, MediaType, PluginVersion, TaskId};
+use super::{Date, DeviceId, DeviceKind, FileId, FileSize, FolderId, Localized, Manifest, MediaType, PluginVersion, TaskId};
 use crate::tr;
 
 text_enum!(
@@ -14,7 +14,7 @@ text_enum!(
     /// privacy lock and writing into the system's calendar are each device's own setting, not here.
     BuiltIn {
         Calendar = "calendar", Lunar = "lunar", Holidays = "holidays", Countdown = "countdown", Ai = "ai",
-        DailySummary = "daily_summary", Attachments = "attachments", Ical = "ical", Push = "push",
+        DailySummary = "daily_summary", Attachments = "attachments", Recap = "recap", Ical = "ical", Push = "push",
     }
 );
 
@@ -29,6 +29,7 @@ impl BuiltIn {
             Self::Ai => tr!("AI 整理"),
             Self::DailySummary => tr!("每日汇总"),
             Self::Attachments => tr!("附件"),
+            Self::Recap => tr!("回顾"),
             Self::Ical => tr!("日历订阅"),
             Self::Push => tr!("邮件和推送"),
         }
@@ -37,7 +38,7 @@ impl BuiltIn {
     /// Where it is on until the user says otherwise: as things were before it was a plugin.
     pub fn default_on(self) -> Enabled {
         match self {
-            Self::Countdown | Self::DailySummary => Enabled::OFF,
+            Self::Countdown | Self::DailySummary | Self::Recap => Enabled::OFF,
             _ => Enabled::Kind(EnabledKind::All),
         }
     }
@@ -55,7 +56,7 @@ impl BuiltIn {
 
 text_type!(
     /// A plugin's id: a built-in's name, a GitHub repository `owner/name` in lowercase, or `file/<name>` for
-    /// one installed from a file (docs/design/plugins.md#插件包).
+    /// one installed from a file (docs/design/plugins/package.md#插件包).
     PluginId,
     |s| {
         let ok = BuiltIn::ALL.iter().any(|b| b.as_str() == s)
@@ -198,6 +199,16 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub package: Option<Package>,
+    /// The folders, and all in them, an installed one may read and change beyond its own, as the user chose; all
+    /// without (docs/design/plugins/permissions.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<Vec<FolderId>>,
+    /// Whether the daily check puts a newer version from GitHub in place by itself; off, each waits for the user
+    /// (docs/design/plugins/install.md).
+    #[serde(default = "super::manifest::yes", skip_serializing_if = "super::manifest::is_yes")]
+    #[ts(optional, as = "Option<bool>")]
+    pub auto_update: bool,
 }
 
 impl Plugin {
@@ -208,7 +219,7 @@ impl Plugin {
 }
 
 /// The version of a plugin installed: its `plugin.json`, and its package, kept as a file whose entries are
-/// stored as they are (docs/design/plugins.md#安装和更新).
+/// stored as they are (docs/design/plugins/install.md).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Package {
@@ -217,7 +228,7 @@ pub struct Package {
     pub size: FileSize,
     pub installed_at: i64,
     pub updated_at: i64,
-    /// Which data its data is, a write made for other data being refused (docs/design/plugins.md#插件的数据):
+    /// Which data its data is, a write made for other data being refused (docs/design/plugins/data.md):
     /// a file new as the data starts anew, its package's as it is installed or imported.
     pub generation: FileId,
     /// Downloaded from GitHub, the release it is.
@@ -260,6 +271,10 @@ pub struct Previous {
     #[ts(type = "Record<string, unknown>")]
     pub data: BTreeMap<DataKey, serde_json::Value>,
     pub badges: BTreeMap<TaskId, Badge>,
+    /// None for a version kept before marks were, as a server or a copy from before them has it.
+    #[serde(default)]
+    #[ts(as = "Option<BTreeMap<Date, Mark>>", optional)]
+    pub marks: BTreeMap<Date, Mark>,
 }
 
 /// A newer version of a plugin from GitHub, kept until the user agrees to what more it may do.
@@ -272,11 +287,11 @@ pub struct Pending {
     pub release: Release,
 }
 
-/// The GitHub release a plugin's package was downloaded from, as it was then (docs/design/plugins.md#插件包).
+/// The GitHub release a plugin's package was downloaded from, as it was then (docs/design/plugins/package.md#插件包).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Release {
-    /// Not known when GitHub's API turned the server away for the hour (docs/design/plugins.md#安装和更新).
+    /// Not known when GitHub's API turned the server away for the hour (docs/design/plugins/install.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub published_at: Option<i64>,
@@ -306,7 +321,7 @@ text_type!(
 /// The most of its data a plugin keeps, keys and values written as JSON, in bytes.
 pub const PLUGIN_DATA_MAX: usize = 1 << 20;
 
-/// A value a plugin keeps under a key, the user's (docs/design/plugins.md#插件的数据).
+/// A value a plugin keeps under a key, the user's (docs/design/plugins/data.md).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PluginData {
@@ -397,12 +412,26 @@ text_enum!(
     BadgeColor { Primary = "primary", Error = "error", Warn = "warn", Neutral = "neutral" }
 );
 
+text_enum!(
+    /// Where a badge goes on a task's row: right after the title, rather than with the tags under it, where it may not
+    /// fit (docs/ui/plugins.md#小标签).
+    BadgePlace { Title = "title" }
+);
+
 /// What a plugin puts on a task's row and in its details.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[ts(export)]
 pub struct Badge {
     pub text: BadgeText,
     pub color: BadgeColor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<BadgePlace>,
+    /// What the task sorts by, the smallest first, where the user lists a folder by the plugin's badges
+    /// (docs/design/plugins/runtime.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rank: Option<i32>,
 }
 
 /// A plugin's badge on a task, the user's: one for each plugin and task.
@@ -413,7 +442,47 @@ pub struct PluginBadge {
     pub task: TaskId,
     pub text: BadgeText,
     pub color: BadgeColor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<BadgePlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rank: Option<i32>,
 }
+
+text_type!(
+    /// What a mark on a day says: up to 4 characters, on one line.
+    MarkText,
+    |s| {
+        let t = s.trim();
+        if !t.is_empty() && t.chars().count() <= 4 && !t.contains(['\n', '\r']) {
+            Ok(t.to_owned())
+        } else {
+            Err(tr!("日历上的标记应为 1 到 4 个字，仅一行"))
+        }
+    }
+);
+
+/// What a plugin puts on a day in the calendar (docs/design/plugins/runtime.md).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[ts(export)]
+pub struct Mark {
+    pub text: MarkText,
+    pub color: BadgeColor,
+}
+
+/// A plugin's mark on a day, the user's: one for each plugin and day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PluginMark {
+    pub plugin: PluginId,
+    pub day: Date,
+    pub text: MarkText,
+    pub color: BadgeColor,
+}
+
+/// The most days a plugin marks.
+pub const MARKS_MAX: usize = 2000;
 
 #[cfg(test)]
 mod tests {

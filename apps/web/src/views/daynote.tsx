@@ -34,14 +34,20 @@ function notes(date: string, { region, lunar }: DayShown) {
   return { names, h: region && holidayIn(date, region) };
 }
 
-/** Under a day's number: the tag a task due then is `mark`ed for, or its holiday, festival, solar term or lunar
+/** Under a day's number: the tag a task due then is `mark`ed for or a plugin's mark, or its holiday, festival, solar term or lunar
  * day; 休 or 班 in the corner of the tile, which is positioned. */
 export function DayNote({ date, shown, mark }: { date: string; shown: DayShown; mark?: Mark }) {
   const { text, note } = dayLabel(date, shown.lunar, shown.region);
   const h = shown.region && holidayIn(date, shown.region);
   return (
     <>
-      {mark ? <small {...tint("day-note", mark.hex)}>{mark.tag}</small> : <small className={note ? "day-note" : undefined}>{text}</small>}
+      {!mark ? (
+        <small className={note ? "day-note" : undefined}>{text}</small>
+      ) : "plugin" in mark ? (
+        <small className={`day-note badge-${mark.color}`}>{mark.text}</small>
+      ) : (
+        <small {...tint("day-note", mark.hex)}>{mark.tag}</small>
+      )}
       {h && <i className={`day-mark ${h}`}>{h === "off" ? tr("休") : tr("班")}</i>}
     </>
   );
@@ -51,7 +57,7 @@ export function DayNote({ date, shown, mark }: { date: string; shown: DayShown; 
 export function daySpoken(date: string, shown: DayShown, mark?: Mark): string {
   const l = shown.lunar && lunarDate(date);
   const { names, h } = notes(date, shown);
-  return [mark?.tag, l && tr("农历{{v1}}", { v1: lunarText(l) }), ...names, h && (h === "off" ? tr("放假") : tr("补班"))]
+  return [mark && ("plugin" in mark ? mark.text : mark.tag), l && tr("农历{{v1}}", { v1: lunarText(l) }), ...names, h && (h === "off" ? tr("放假") : tr("补班"))]
     .filter(Boolean)
     .map((s) => tr("，{{s}}", { s }))
     .join("");

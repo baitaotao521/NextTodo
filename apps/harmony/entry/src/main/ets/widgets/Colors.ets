@@ -169,6 +169,17 @@ export class Colors {
     return tone === undefined ? this.of('primary') : this.ink(this.tone === 'light' ? tone.light : tone.dark);
   }
 
+  /** A plugin's badge or mark in `color`, `primary`, `error`, `warn` or `neutral`, as the app's: in its colour, a
+   * neutral one as secondary text. */
+  badge(color: string): string {
+    return this.of(color === 'neutral' ? 'onSurfaceVariant' : color);
+  }
+
+  /** A plugin's badge's ground: faintly of its colour, a neutral one as a tag's. */
+  badgeGround(color: string): string {
+    return color === 'neutral' ? this.of('surfaceHighest') : alpha(this.of(color), 0.14);
+  }
+
   /** The time grid's blocks, as the app's: of one to do, the ground and the text on it, as the folder at
    * `path` has them should tasks have its colours, or else the theme's, as several in one are; of one
    * overdue, the ground (`overdue` on it), and of one waiting; a later time's text, `rail` around it. */

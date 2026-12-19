@@ -1,0 +1,181 @@
+{
+  "theme": {
+    "id": "t",
+    "name": {
+      "zh": "主题",
+      "en": "Theme"
+    },
+    "base": "default",
+    "light": {
+      "font": "Kaiti SC"
+    },
+    "dark": {
+      "font": "Kaiti SC"
+    },
+    "style": {
+      "rows": {
+        "look": "cards",
+        "density": "relaxed"
+      },
+      "edge": "line"
+    },
+    "folders": {
+      "red": "#C0392B"
+    },
+    "options": [
+      {
+        "id": "compact",
+        "name": {
+          "zh": "紧凑",
+          "en": "Compact"
+        },
+        "on": {
+          "style": {
+            "rows": {
+              "density": "compact"
+            },
+            "edge": "none"
+          }
+        }
+      },
+      {
+        "id": "paper",
+        "name": {
+          "zh": "纸色",
+          "en": "Paper"
+        },
+        "choices": [
+          {
+            "id": "white",
+            "name": {
+              "zh": "白",
+              "en": "White"
+            },
+            "folders": {
+              "blue": "#2E6DB4"
+            }
+          },
+          {
+            "id": "cream",
+            "name": {
+              "zh": "米黄",
+              "en": "Cream"
+            },
+            "light": {
+              "font": "Songti SC"
+            },
+            "images": {
+              "light": "cream.png",
+              "dark": "night.png"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "the defaults: a switch off, the first choice",
+      "picks": {},
+      "values": {
+        "light": {
+          "font": "Kaiti SC"
+        },
+        "dark": {
+          "font": "Kaiti SC"
+        },
+        "style": {
+          "rows": {
+            "look": "cards",
+            "density": "relaxed"
+          },
+          "edge": "line"
+        },
+        "folders": {
+          "red": "#C0392B",
+          "blue": "#2E6DB4"
+        }
+      }
+    },
+    {
+      "name": "a switch on goes over objects key by key",
+      "picks": {
+        "compact": "on"
+      },
+      "values": {
+        "light": {
+          "font": "Kaiti SC"
+        },
+        "dark": {
+          "font": "Kaiti SC"
+        },
+        "style": {
+          "rows": {
+            "look": "cards",
+            "density": "compact"
+          },
+          "edge": "none"
+        },
+        "folders": {
+          "red": "#C0392B",
+          "blue": "#2E6DB4"
+        }
+      }
+    },
+    {
+      "name": "another choice in place of the first",
+      "picks": {
+        "compact": "off",
+        "paper": "cream"
+      },
+      "values": {
+        "light": {
+          "font": "Songti SC"
+        },
+        "dark": {
+          "font": "Kaiti SC"
+        },
+        "style": {
+          "rows": {
+            "look": "cards",
+            "density": "relaxed"
+          },
+          "edge": "line"
+        },
+        "images": {
+          "light": "cream.png",
+          "dark": "night.png"
+        },
+        "folders": {
+          "red": "#C0392B"
+        }
+      }
+    },
+    {
+      "name": "a choice gone, the first",
+      "picks": {
+        "compact": "on",
+        "paper": "gone"
+      },
+      "values": {
+        "light": {
+          "font": "Kaiti SC"
+        },
+        "dark": {
+          "font": "Kaiti SC"
+        },
+        "style": {
+          "rows": {
+            "look": "cards",
+            "density": "compact"
+          },
+          "edge": "none"
+        },
+        "folders": {
+          "red": "#C0392B",
+          "blue": "#2E6DB4"
+        }
+      }
+    }
+  ]
+}

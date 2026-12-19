@@ -6,7 +6,11 @@ import type { PluginId } from "./PluginId.js";
 /**
  * A batch as `log` gives it (docs/agent.md#输出).
  */
-export type LogBatch = { batch: number, user: string | null, actor: string | null, 
+export type LogBatch = { batch: number, 
+/**
+ * The change's ID, which an `undo` op takes.
+ */
+id: string, user: string | null, actor: string | null, 
 /**
  * The plugin that made it, by its ID.
  */

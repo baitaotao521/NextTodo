@@ -2,7 +2,7 @@
 // then completed, reopened, moved to another day, chained, moved, assigned or deleted together, as one
 // change that one undo takes back.
 
-import { CalendarArrowRight, Check as CheckIcon, Ellipsis, FolderInput, Link, ListChecks, type LucideIcon, Pause, Play, RotateCcw, Tag as TagIcon, Trash2, Users, X } from "lucide-react";
+import { CalendarArrowRight, Check as CheckIcon, FolderInput, Link, ListChecks, type LucideIcon, Pause, Play, RotateCcw } from "lucide-react";
 import { type Dispatch, type ReactNode, type SetStateAction, createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useLocation } from "wouter";
 import { inPanel } from "../desktop";
@@ -19,7 +19,7 @@ import { useCommit, useSession, useUndo, useView } from "../session";
 import { useBack } from "../ui/back";
 import { useNow } from "../ui/hooks";
 import { Tip, useFeedback } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Ellipsis, Icon, Tag as TagIcon, Trash2, Users, X } from "../ui/icons";
 import { MenuButton, type MenuItem } from "../ui/menu";
 import { useMarking } from "./marks";
 import { addedAt, useFolderView, useSelection } from "./nav";
@@ -29,6 +29,7 @@ import { AssigneePicker, lost, sharers } from "./share";
 import { TagPicker } from "./tags";
 import { tr } from "../i18n";
 import { playDone } from "../ui/sounds";
+import { listedIn, nextFilter } from "../next-filter";
 
 const them = (n: number) => (n === 1 ? tr("它") : tr("它们"));
 
@@ -195,7 +196,9 @@ function useBatchActions(place: Place, chosen: Task[], end: () => void): { actio
     if (!(await confirm({ title: tr("将 {{count}} 项标为完成？", { count: todo.length }), body, ok: tr("标为完成") }))) return;
     const going = still(todo).filter((t) => t.done_at === null && !t.paused);
     if (!going.length) return end();
-    const readyBefore = new Set(board().next().map((t) => t.id));
+    const before = board().next();
+    const readyBefore = new Set(before.map((t) => t.id));
+    const listedBefore = before.some(listedIn(board(), nextFilter(board())));
     const by = new Map(going.map((t) => [t.id, board().dueBy().get(t.id)]));
     const counts = new Map(going.map((t) => [t.id, t.completions?.count]));
     // The day here: a repeating task's next due date counts from it, as does a due date some days after
@@ -211,11 +214,9 @@ function useBatchActions(place: Place, chosen: Task[], end: () => void): { actio
       snack(tr("事项已在别处更改，未标为完成"));
       return end();
     }
-    playDone();
-    const unlocked = board()
-      .next()
-      .filter((t) => !readyBefore.has(t.id))
-      .map((t) => t.id);
+    const after = board().next();
+    const unlocked = after.filter((t) => !readyBefore.has(t.id)).map((t) => t.id);
+    playDone({ clear: listedBefore && !after.some(listedIn(board(), nextFilter(board()))), unlock: unlocked.length > 0 });
     // As one completed alone: each stays a moment before folding away, and what they unlocked flashes.
     took.filter((t) => board().task(t.id)?.done_at !== null).forEach((t) => marking.completed(t.id, [], by.get(t.id)));
     marking.flash(unlocked);
@@ -352,7 +353,8 @@ function useBatchActions(place: Place, chosen: Task[], end: () => void): { actio
     actions: [
       allDone ? reopening : { icon: CheckIcon, label: tr("完成"), disabled: open.every((t) => t.paused), run: complete },
       { icon: CalendarArrowRight, label: tr("改期"), disabled: open.length === 0, items: days.items },
-      { icon: FolderInput, label: tr("移动到"), disabled: none, run: () => setMoving(true) },
+      // Not out of a plugin's folder out of the folder tree, which keeps what is in it.
+      { icon: FolderInput, label: tr("移动到"), disabled: none || chosen.some((t) => !board().shows(t.folder_id, "tree")), run: () => setMoving(true) },
       deleting,
       {
         icon: Ellipsis,

@@ -3,6 +3,7 @@ import type { Date } from "./Date.js";
 import type { MutationId } from "./MutationId.js";
 import type { Op } from "./Op.js";
 import type { PluginId } from "./PluginId.js";
+import type { RunId } from "./RunId.js";
 import type { Time } from "./Time.js";
 
 /**
@@ -15,6 +16,11 @@ export type Mutation = { id: MutationId, ops: Array<Op>,
  */
 today?: Date, time?: Time, 
 /**
- * The plugin that made it, through `nt.apply`, as the app says (docs/design/plugins.md#插件的数据).
+ * The plugin that made it, through `nt.apply`, as the app says (docs/design/plugins/data.md).
  */
-plugin?: PluginId, };
+plugin?: PluginId, 
+/**
+ * The run of an action of the plugin's an agent asked for that it was made in
+ * (docs/design/plugins/agent.md).
+ */
+run?: RunId, };

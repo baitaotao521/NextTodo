@@ -1,4 +1,4 @@
-//! A plugin's `plugin.json` (docs/design/plugins.md#插件包): what it is, what it adds and what it asks for.
+//! A plugin's `plugin.json` (docs/design/plugins/package.md#插件包): what it is, what it adds and what it asks for.
 //! The server installs none whose `plugin.json` is not so; whether it is written well, the check tool says.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,7 +70,7 @@ text_type!(
 );
 
 text_type!(
-    /// The version of the API a plugin asks for: `1.3` is 1.3 or a later 1.x (docs/design/plugins.md#接口和版本).
+    /// The version of the API a plugin asks for: `1.3` is 1.3 or a later 1.x (docs/design/plugins/package.md#接口和版本).
     ApiVersion,
     |s| {
         let ok = s.split_once('.').is_some_and(|(major, minor)| {
@@ -80,12 +80,23 @@ text_type!(
     }
 );
 
+/// The version of the API this NextTodo has, the server and every device of one release alike: `api` in
+/// plugin.json asks for one of its major version up to it.
+pub const API_VERSION: (u32, u32) = (1, 4);
+
 impl ApiVersion {
     /// Its major and minor version.
     pub fn parts(&self) -> (u32, u32) {
         let (major, minor) = self.as_str().split_once('.').expect("checked");
         (major.parse().expect("checked"), minor.parse().expect("checked"))
     }
+}
+
+/// What a `plugin.json` asks for, read before the rest of it: one asking for a newer API than this NextTodo has
+/// is turned down as such, not for fields this NextTodo doesn't know.
+#[derive(Deserialize)]
+pub struct Asks {
+    pub api: ApiVersion,
 }
 
 text_type!(
@@ -131,25 +142,36 @@ text_type!(
     }
 );
 
+text_type!(
+    /// What a plugin calls one of the actions it gives agents: lowercase letters, digits and underscores.
+    ActionId,
+    |s| {
+        let ok = !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if ok { Ok(s) } else { Err(tr!("动作 ID 仅可包含小写字母、数字和下划线，最多 32 个字符")) }
+    }
+);
+
 text_enum!(
     /// What a plugin is for, as the community list sorts them.
     Category {
         View = "view", Focus = "focus", Habit = "habit", Stats = "stats", Reminder = "reminder",
-        Integration = "integration", Theme = "theme", Tool = "tool",
+        Integration = "integration", Theme = "theme", Tool = "tool", Entertainment = "entertainment", Other = "other",
     }
 );
 
 text_enum!(
-    /// What a plugin may do beyond its own place (docs/design/plugins.md#权限).
+    /// What a plugin may do beyond its own place (docs/design/plugins/permissions.md).
     Permission {
-        Read = "read", Write = "write", Network = "network", Notify = "notify",
+        Read = "read", Write = "write", Network = "network", Notify = "notify", Undo = "undo", Attach = "attach",
+        Settings = "settings", Share = "share", Ai = "ai", Clipboard = "clipboard", Backup = "backup", Location = "location",
     }
 );
 
 text_enum!(
-    /// Where a panel goes: under a task's description in its details, or above “接下来”.
+    /// Where a panel goes: under a task's description in its details, above “接下来”, or in the desktop app's menu bar
+    /// panel (since 1.2).
     PanelAt {
-        Detail = "detail", Next = "next",
+        Detail = "detail", Next = "next", Tray = "tray",
     }
 );
 
@@ -200,6 +222,67 @@ pub struct Menu {
     pub file: PackagePath,
 }
 
+/// A dialog the plugin opens itself, over the whole window (`nt.ui.dialog`). Since 1.2.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct Dialog {
+    pub id: PlaceId,
+    pub file: PackagePath,
+}
+
+/// What a plugin tells agents and lets them do, through its background (docs/design/plugins/agent.md).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct Agent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub about: Option<Localized>,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct Action {
+    pub id: ActionId,
+    pub description: Localized,
+    /// The JSON Schema of its arguments, an object.
+    #[ts(type = "Record<string, unknown>")]
+    pub params: serde_json::Map<String, serde_json::Value>,
+    /// Whether it may change anything; one that may not, read-only tokens run too.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    #[ts(optional, as = "Option<bool>")]
+    pub changes: bool,
+    /// Whether it waits, when no device can run it, until one can.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub queue: bool,
+}
+
+pub(crate) fn yes() -> bool {
+    true
+}
+
+pub(crate) fn is_yes(b: &bool) -> bool {
+    *b
+}
+
+/// What the user can do in their own lists with a plugin's badges (docs/design/plugins/runtime.md): pick them in
+/// the filters, and list a folder by their ranks, under the name `sort` in its sort menu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct BadgeUse {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub filter: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sort: Option<Localized>,
+}
+
 /// A plugin's `plugin.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(remote = "Self", deny_unknown_fields)]
@@ -246,6 +329,10 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<Menu>>")]
     pub menus: Vec<Menu>,
+    /// Since 1.2: asking for it written empty too, which older versions refuse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dialogs: Option<Vec<Dialog>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub settings: Option<PackagePath>,
@@ -255,6 +342,12 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<PluginTheme>>")]
     pub themes: Vec<PluginTheme>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub badges: Option<BadgeUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent: Option<Agent>,
 }
 
 /// Checked as a whole too, as written.
@@ -278,6 +371,11 @@ pub fn web_link(u: &str) -> bool {
 }
 
 impl Manifest {
+    /// Its themes each with every combination of their options' choices (`PluginTheme::check_combinations`).
+    pub fn check_combinations(&self) -> Result<(), String> {
+        self.themes.iter().try_for_each(PluginTheme::check_combinations)
+    }
+
     fn check(&self) -> Result<(), String> {
         if !(1..=3).contains(&self.categories.len()) {
             return Err(tr!("分类须为 1 到 3 个"));
@@ -292,11 +390,48 @@ impl Manifest {
         if networked == self.network.is_empty() || networked != self.network_reason.is_some() {
             return Err(tr!("申请 network 权限时须填写 network 和 network_reason，未申请时不填"));
         }
+        let since_1_2 =
+            [Permission::Undo, Permission::Attach, Permission::Settings, Permission::Share, Permission::Ai, Permission::Clipboard];
+        if self.api.parts() < (1, 2) && since_1_2.iter().any(|p| self.permissions.contains(p)) {
+            return Err(tr!("申请 undo、attach、settings、share、ai、clipboard 权限的插件，接口版本须为 1.2 或更高"));
+        }
+        if self.api.parts() < (1, 3) && [Permission::Backup, Permission::Location].iter().any(|p| self.permissions.contains(p)) {
+            return Err(tr!("申请 backup、location 权限的插件，接口版本须为 1.3 或更高"));
+        }
+        if self.api.parts() < (1, 2) && self.themes.iter().any(PluginTheme::since_1_2) {
+            return Err(tr!("主题基于玻璃，或带样子、字体文件、背景、完成音效、标题字体、主题色的插件，接口版本须为 1.2 或更高"));
+        }
+        if self.api.parts() < (1, 3) && self.themes.iter().any(PluginTheme::since_1_3) {
+            return Err(tr!("主题用了接口 1.3 才有的颜色、样子或素材的插件，接口版本须为 1.3 或更高"));
+        }
+        if self.api.parts() < (1, 4) && self.themes.iter().any(PluginTheme::since_1_4) {
+            return Err(tr!("主题换了时段开始的图标的插件，接口版本须为 1.4 或更高"));
+        }
+        if self.api.parts() < (1, 4) && self.categories.iter().any(|c| matches!(c, Category::Entertainment | Category::Other)) {
+            return Err(tr!("分类有 entertainment、other 的插件，接口版本须为 1.4 或更高"));
+        }
+        if self.api.parts() < (1, 2) && self.badges.is_some() {
+            return Err(tr!("用小标签筛选、排序的插件，接口版本须为 1.2 或更高"));
+        }
+        if self.api.parts() < (1, 2) && self.panels.iter().any(|p| p.at == PanelAt::Tray) {
+            return Err(tr!("面板放在菜单栏小窗的插件，接口版本须为 1.2 或更高"));
+        }
+        if self.api.parts() < (1, 2) && self.dialogs.is_some() {
+            return Err(tr!("有对话框的插件，接口版本须为 1.2 或更高"));
+        }
+        let has = |p| self.permissions.contains(&p);
+        if has(Permission::Undo) && !has(Permission::Write) {
+            return Err(tr!("申请 undo 权限的插件须同时申请 write：撤销会修改事项，批次要从改动记录里找"));
+        }
+        if has(Permission::Share) && !has(Permission::Read) && !has(Permission::Write) {
+            return Err(tr!("申请 share 权限的插件须同时申请 read 或 write：管理共享要看到文件夹和成员"));
+        }
         let unique = |ids: Vec<&PlaceId>| ids.len() == ids.iter().collect::<BTreeSet<_>>().len();
         if !(unique(self.pages.iter().map(|p| &p.id).collect())
             && unique(self.views.iter().map(|p| &p.id).collect())
             && unique(self.panels.iter().map(|p| &p.id).collect())
             && unique(self.menus.iter().map(|m| &m.id).collect())
+            && unique(self.dialogs.iter().flatten().map(|d| &d.id).collect())
             && unique(self.themes.iter().map(|t| &t.id).collect()))
         {
             return Err(tr!("同一种扩展点的 ID 不能重复"));
@@ -306,6 +441,25 @@ impl Manifest {
         }
         for theme in &self.themes {
             theme.check()?;
+        }
+        if let Some(agent) = &self.agent {
+            if self.api.parts() < (1, 1) {
+                return Err(tr!("有给 agent 的说明或动作的插件，接口版本须为 1.1 或更高"));
+            }
+            if !agent.actions.is_empty() && self.background.is_none() {
+                return Err(tr!("有给 agent 的动作的插件须有后台"));
+            }
+            if agent.actions.iter().map(|a| &a.id).collect::<BTreeSet<_>>().len() != agent.actions.len() {
+                return Err(tr!("动作的 ID 不能重复"));
+            }
+            for a in &agent.actions {
+                if a.params.get("type") != Some(&serde_json::Value::from("object")) {
+                    return Err(tr!("动作“{{action}}”的 params 须为 type 是 object 的 JSON Schema", action = a.id.as_str()));
+                }
+                if a.queue && !a.changes {
+                    return Err(tr!("动作“{{action}}”只读，不能排队", action = a.id.as_str()));
+                }
+            }
         }
         let places = [self.pages.len(), self.views.len(), self.panels.len(), self.menus.len(), self.themes.len()];
         if places.iter().all(|&n| n == 0) && self.settings.is_none() && self.background.is_none() {
@@ -350,12 +504,14 @@ impl Manifest {
             .chain(pages)
             .chain(self.panels.iter().map(|p| &p.file))
             .chain(self.menus.iter().map(|m| &m.file))
+            .chain(self.dialogs.iter().flatten().map(|d| &d.file))
             .chain(&self.settings)
             .chain(&self.background)
+            .chain(self.themes.iter().flat_map(PluginTheme::files))
     }
 
     /// Whether, in place of `old`, it may do what the user did not agree to: another permission, a site
-    /// other than `old`'s unless that is any, or running in the background (docs/design/plugins.md#权限).
+    /// other than `old`'s unless that is any, or running in the background (docs/design/plugins/permissions.md).
     pub fn asks_more_than(&self, old: &Manifest) -> bool {
         let any = old.network.iter().any(|s| s.as_str() == "*");
         !self.permissions.is_subset(&old.permissions)
@@ -465,6 +621,27 @@ mod tests {
     }
 
     #[test]
+    fn asks_for_the_api_of_a_field_written_empty() {
+        // Older versions refuse a field they don't know, empty or not.
+        let with = |api: &str, set: &dyn Fn(&mut Value)| {
+            let mut m = pomodoro();
+            m["api"] = json!(api);
+            m["themes"] = json!([{ "id": "t", "name": { "zh": "主题" }, "base": "plain", "light": {}, "dark": {} }]);
+            set(&mut m);
+            read(m)
+        };
+        assert!(with("1.2", &|_| ()).is_ok());
+        assert!(with("1.2", &|m| m["themes"][0]["folders"] = json!({})).is_err());
+        assert!(with("1.3", &|m| m["themes"][0]["folders"] = json!({})).is_ok());
+        assert!(with("1.1", &|m| m["themes"][0]["fonts"] = json!([])).is_err());
+        assert!(with("1.1", &|m| m["dialogs"] = json!([])).is_err());
+        assert!(with("1.2", &|m| m["dialogs"] = json!([])).is_ok());
+        // Nor a category they don't know.
+        assert!(with("1.3", &|m| m["categories"] = json!(["entertainment"])).is_err());
+        assert!(with("1.4", &|m| m["categories"] = json!(["other"])).is_ok());
+    }
+
+    #[test]
     fn orders_versions_as_semantic_versioning_does() {
         let v = |s: &str| PluginVersion::try_from(s.to_owned()).unwrap();
         let ordered = [
@@ -509,6 +686,19 @@ mod tests {
         let any = with("network", json!(["*"]));
         assert!(!with("network", json!(["cdn.example.com"])).asks_more_than(&any));
     }
+}
+
+/// [`API_VERSION`] for the web, written where the TypeScript types go.
+#[test]
+fn export_bindings_api_version() {
+    let dir = std::env::var("TS_RS_EXPORT_DIR").expect("TS_RS_EXPORT_DIR");
+    let (major, minor) = API_VERSION;
+    let ts = format!(
+        "// This file was generated from API_VERSION in crates/core/src/model/manifest.rs. Do not edit this file manually.\n\n\
+         /** The version of the API this NextTodo has: `api` in plugin.json asks for one of its major version up to it. */\n\
+         export const API_VERSION = \"{major}.{minor}\";\n"
+    );
+    std::fs::write(format!("{dir}/API_VERSION.ts"), ts).expect("the version is written");
 }
 
 /// The JSON Schema of `plugin.json`, for plugins' authors' editors (@nexttodo/plugin, packages/plugin): written

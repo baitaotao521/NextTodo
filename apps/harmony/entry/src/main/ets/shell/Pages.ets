@@ -48,7 +48,8 @@ interface Found {
 }
 
 async function readWeb(path: string): Promise<Found> {
-  const file = path === '/' || !path.includes('.') ? '/index.html' : path;
+  // The app's pages have no dot in the last segment (docs/web.md#部署); one in the middle may be a plugin repository's name.
+  const file = path.slice(path.lastIndexOf('/') + 1).includes('.') ? path : '/index.html';
   return { name: file, bytes: await Shell.context.resourceManager.getRawFileContent(`web${file}`) };
 }
 

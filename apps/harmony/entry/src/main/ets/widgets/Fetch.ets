@@ -83,18 +83,21 @@ export async function post(session: Session, path: string, body: Object): Promis
 }
 
 /** What the tools take of every card: what `filter` lets through, the day and the time here, which starts go
- * by (docs/design/dates.md#开始时间). */
+ * by (docs/design/dates.md#可做时间). */
 class ToolArgs {
   today: string;
   time: string;
   folders?: string[];
   tags?: string[];
+  /** Only with some: servers before it turn down arguments they don't know. */
+  plugins?: string[];
 
-  constructor(filter: Chosen, now: Date) {
+  constructor(filter: Chosen, now: Date, plugins: string[]) {
     this.today = isoDay(now);
     this.time = `${now.getHours()}`.padStart(2, '0') + ':' + `${now.getMinutes()}`.padStart(2, '0');
     this.folders = filter.folders;
     this.tags = filter.tags;
+    this.plugins = plugins.length > 0 ? plugins : undefined;
   }
 }
 
@@ -102,8 +105,8 @@ class NextArgs extends ToolArgs {
   within?: number;
   limit: number;
 
-  constructor(filter: Chosen, now: Date, limit: number) {
-    super(filter, now);
+  constructor(filter: Chosen, now: Date, limit: number, plugins: string[]) {
+    super(filter, now, plugins);
     this.within = filter.within;
     this.limit = limit;
   }
@@ -115,8 +118,8 @@ class AgendaArgs extends ToolArgs {
   days: number;
   done: boolean = true;
 
-  constructor(filter: Chosen, now: Date, kept: Span) {
-    super(filter, now);
+  constructor(filter: Chosen, now: Date, kept: Span, plugins: string[]) {
+    super(filter, now, plugins);
     this.from = kept.from;
     this.days = kept.days;
   }
@@ -133,11 +136,12 @@ interface NextData {
   next_start?: string;
 }
 
-/** The list of the cards of the filter `filter`, “接下来” ones or not (`next`), as the server has it now. */
-async function fetchList(session: Session, next: boolean, filter: Chosen): Promise<Listed> {
+/** The list of the cards of the filter `filter`, “接下来” ones or not (`next`), as the server has it now, with the
+ * badges and marks of `plugins`. */
+async function fetchList(session: Session, next: boolean, filter: Chosen, plugins: string[]): Promise<Listed> {
   const now = new Date();
   if (next) {
-    const read = JSON.parse(await post(session, '/tools/next', new NextArgs(filter, now, MOST))) as Read<NextData>;
+    const read = JSON.parse(await post(session, '/tools/next', new NextArgs(filter, now, MOST, plugins))) as Read<NextData>;
     return {
       chosen: filter.chosen,
       data: dataOf(session),
@@ -149,7 +153,7 @@ async function fetchList(session: Session, next: boolean, filter: Chosen): Promi
     };
   }
   const sunday = writtenDays()?.week_start === 'sunday';
-  const read = JSON.parse(await post(session, '/tools/agenda', new AgendaArgs(filter, now, span(now, sunday)))) as Read<Agenda>;
+  const read = JSON.parse(await post(session, '/tools/agenda', new AgendaArgs(filter, now, span(now, sunday), plugins))) as Read<Agenda>;
   return { chosen: filter.chosen, data: dataOf(session), seq: read.seq, at: Date.now(), agenda: read.data };
 }
 
@@ -157,7 +161,7 @@ async function fetchList(session: Session, next: boolean, filter: Chosen): Promi
  * tool's, which the agenda has not. */
 async function nextStart(session: Session): Promise<string | undefined> {
   const empty: Chosen = {};
-  return (JSON.parse(await post(session, '/tools/next', new NextArgs(empty, new Date(), 1))) as Read<NextData>).data.next_start;
+  return (JSON.parse(await post(session, '/tools/next', new NextArgs(empty, new Date(), 1, []))) as Read<NextData>).data.next_start;
 }
 
 /** Fetches the lists of the cards `ids`, all by default, from the server when signed in: one for each kind
@@ -169,6 +173,8 @@ export async function fetchLists(ids: string[] = cards()): Promise<void> {
   if (session === undefined) {
     return;
   }
+  // The session's, not another's handed over meanwhile.
+  const plugins = kept.plugins ?? [];
   // By the kind of list and the filter, as JSON: the same for those with none.
   const lists = new Map<string, string[]>();
   for (const id of ids) {
@@ -185,7 +191,7 @@ export async function fetchLists(ids: string[] = cards()): Promise<void> {
     const next = card(by[0])?.kind === 'next';
     let list: Listed;
     try {
-      list = await fetchList(session, next, filter);
+      list = await fetchList(session, next, filter, plugins);
     } catch (e) {
       if (e instanceof HttpError && e.status === 404 && filter.folders !== undefined) {
         continue;
@@ -194,6 +200,11 @@ export async function fetchLists(ids: string[] = cards()): Promise<void> {
     }
     if (!next) {
       list.nextStart = start;
+    }
+    // Other plugins handed over meanwhile, it has the badges and marks of those before.
+    const handed = app().plugins ?? [];
+    if (handed.length !== plugins.length || handed.some((p, i) => p !== plugins[i])) {
+      return;
     }
     by.forEach((id) => keepList(id, list));
   }

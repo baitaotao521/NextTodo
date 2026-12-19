@@ -4,7 +4,10 @@ import { TIMEOUT_MS, reachable, webLocal } from "../api/http";
 import { WorkerSocket } from "../browser/link";
 import type { ClientMessage } from "../api/types/ClientMessage";
 import type { Mutation } from "../api/types/Mutation";
+import type { PluginId } from "../api/types/PluginId";
 import type { ServerMessage } from "../api/types/ServerMessage";
+import { onServing, runAction, serving } from "../plugins/actions";
+import { tr } from "../i18n";
 import * as older from "./older";
 import type { Store } from "./store";
 
@@ -40,6 +43,12 @@ export class Socket {
   private stopped = false;
   /** Downloading a fresh copy after `resync`; the connection waits for it. */
   private resyncing = false;
+  private unserve: (() => void) | undefined;
+  /** The plugins this connection told the server their actions run here. */
+  private announced: PluginId[] = [];
+  /** The page put away or frozen: it runs nothing then, though its connection may stay open, the browser
+   * answering the server's pings. */
+  private away = false;
 
   constructor(
     private readonly store: Store,
@@ -49,6 +58,11 @@ export class Socket {
   start() {
     addEventListener("online", this.wake);
     document.addEventListener("visibilitychange", this.wake);
+    this.unserve = onServing(() => this.serve());
+    addEventListener("pagehide", this.leave);
+    addEventListener("pageshow", this.back);
+    document.addEventListener("freeze", this.leave);
+    document.addEventListener("resume", this.back);
     this.connect();
   }
 
@@ -57,6 +71,11 @@ export class Socket {
     clearTimeout(this.timer);
     removeEventListener("online", this.wake);
     document.removeEventListener("visibilitychange", this.wake);
+    this.unserve?.();
+    removeEventListener("pagehide", this.leave);
+    removeEventListener("pageshow", this.back);
+    document.removeEventListener("freeze", this.leave);
+    document.removeEventListener("resume", this.back);
     this.ws?.close();
   }
 
@@ -76,6 +95,25 @@ export class Socket {
   send(m: Mutation) {
     if (this.synced) this.write({ type: "mutate", mutation: m });
   }
+
+  /** Tells the server, connected, which plugins' actions for agents run here now (docs/design/plugins/agent.md):
+   * as they change, none at first, which a server from before plugins' actions would take for a wrong message. */
+  private serve() {
+    const plugins = this.away ? [] : serving().sort();
+    if (!this.synced || String(plugins) === String(this.announced)) return;
+    this.announced = plugins;
+    this.write({ type: "runs", plugins });
+  }
+
+  private leave = () => {
+    this.away = true;
+    this.serve();
+  };
+
+  private back = () => {
+    this.away = false;
+    this.serve();
+  };
 
   /** Back in front, or back online: reconnect now rather than at the next retry. */
   private wake = () => {
@@ -103,6 +141,7 @@ export class Socket {
   private open() {
     const ws = webLocal ? new WorkerSocket() : new WebSocket(this.opts.url());
     this.ws = ws;
+    this.announced = [];
     let opened = false;
     // A server that takes the connection and never answers would keep it connecting for good, the
     // quick add card waiting on it: lost, as a request would be.
@@ -151,6 +190,7 @@ export class Socket {
           this.retry = FIRST_RETRY;
           this.opts.status("online");
           this.store.connected();
+          this.serve();
         }
         return;
       case "ack":
@@ -172,6 +212,17 @@ export class Socket {
             () => this.retryLater(),
           )
           .finally(() => (this.resyncing = false));
+        return;
+      }
+      case "run": {
+        // Answered once the changes made in it stand with the server, which takes no more of them then; on the
+        // connection it came on, the only one that answers it.
+        const ws = this.ws;
+        void runAction(msg.id, msg.plugin, msg.action, msg.args).then(async (ran) => {
+          const took = await this.store.settled(msg.id);
+          const answer = took || "error" in ran ? ran : { error: { code: "failed" as const, message: tr("插件有改动没有生效，别的可能已经生效：看改动记录确认后再试") } };
+          if (this.ws === ws) this.write({ type: "ran", id: msg.id, ...answer });
+        });
         return;
       }
       case "error":

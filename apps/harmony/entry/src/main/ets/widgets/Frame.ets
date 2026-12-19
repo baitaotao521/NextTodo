@@ -1,8 +1,8 @@
 import { formInfo } from '@kit.FormKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { Colors } from './Colors';
-import { AppKept, Card, ended, Look } from './Kept';
-import { Tone } from './View';
+import { AppKept, Card, ended, Look, TitleBadge } from './Kept';
+import { BadgeTone, BadgeView, Tone } from './View';
 
 /** What the cards of every kind have alike (docs/android/widgets.md): the header, the size, the colours. */
 
@@ -51,3 +51,12 @@ export function toneOf(colors: Colors): Tone {
 
 /** A folder's path as a line says it, `学习 / 英语`. */
 export const folderName = (path: string): string => path.slice(1).split('/').join(' / ');
+
+/** The badges plugins put after a task's title (docs/design/plugins/runtime.md), in the colours of `look` and `palettes`,
+ * by day and by night. */
+export function badgeViews(badges: TitleBadge[] | undefined, look: Look, palettes: Object | undefined): BadgeView[] {
+  const light = new Colors(look, palettes, false);
+  const dark = new Colors(look, palettes, true);
+  const tone = (c: Colors, color: string): BadgeTone => ({ text: c.badge(color), ground: c.badgeGround(color) });
+  return (badges ?? []).map((b): BadgeView => ({ text: b.text, light: tone(light, b.color), dark: tone(dark, b.color) }));
+}

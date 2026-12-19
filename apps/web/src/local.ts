@@ -5,7 +5,7 @@
 
 import { Preferences } from "./capacitor";
 import { keptUsers } from "./accounts";
-import { NextTodo, widgetsHere } from "./mobile";
+import { widgetsHere } from "./mobile";
 import { ApiError, api, app, connectLocal, connectedLocally, dropSession, holdLocal, phoneApp, serverUrl, syncToken, webLocal } from "./api/http";
 import * as backups from "./browser/backup";
 import * as browser from "./browser/link";
@@ -18,7 +18,7 @@ import { Session } from "./session";
 import { forgetSynced, unsent, unsentOfOthers } from "./sync/persist";
 import type { Store } from "./sync/store";
 import { UserError, language, sentences, tr } from "./i18n";
-import { NativeError, invoke } from "./native";
+import { NativeError, NextTodo, invoke } from "./native";
 import { pick } from "./ui/files";
 
 /** The epoch of the database the local user's data on this device came from. Kept on leaving local

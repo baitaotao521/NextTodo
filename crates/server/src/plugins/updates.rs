@@ -1,5 +1,5 @@
 //! Once a day: newer versions of the plugins installed from GitHub, and the blocklist for those installed
-//! (docs/design/plugins.md#安装和更新).
+//! (docs/design/plugins/install.md).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -16,7 +16,8 @@ use crate::error::ApiError;
 use crate::mutate::{self, Actor, Done};
 use crate::store;
 
-/// Puts the newer versions of users' plugins from GitHub in place, or offers those that may do more; turns off
+/// Puts the newer versions of users' plugins from GitHub in place, or offers those that may do more, or all where the
+/// user turned automatic updates off; turns off
 /// those whose versions the blocklist has, and back on for turning on those it no longer has. Without the
 /// blocklist it does nothing; a plugin it cannot check is logged and checked again the next day.
 pub async fn check(st: &AppState) -> Result<(), ApiError> {
@@ -61,7 +62,7 @@ async fn newer(st: &AppState, id: &PluginId, users: &[(String, Package)], blockl
         return Ok(None);
     }
     let (zip, fetched, tag) = super::download(st, id.clone(), release).await?;
-    Ok(Some(super::repacked(zip, Some((fetched, tag)), "repo").await?))
+    Ok(Some(super::repacked(st, zip, Some((fetched, tag)), "repo").await?))
 }
 
 /// Whether `version` is one to put in place of `k`, or to offer: newer than the version installed and than
@@ -97,7 +98,8 @@ fn changes(
         ..k.clone()
     };
     let newer = newer.filter(|n| wanted(&k, &n.manifest.version));
-    let install = newer.filter(|n| !n.manifest.asks_more_than(&k.manifest));
+    // With automatic updates turned off, each waits for the user.
+    let install = newer.filter(|n| before.auto_update && !n.manifest.asks_more_than(&k.manifest));
     let pending = match newer {
         Some(n) if install.is_none() => Some(Box::new(Pending {
             manifest: n.manifest.clone(),
@@ -134,7 +136,7 @@ async fn apply(st: &AppState, user: &str, step: StepFn) -> Result<(), ApiError> 
             let tx = c.transaction()?;
             let actor = maker.actor();
             let Some((ops, done)) = step(&tx, &actor, now)? else { return Ok(()) };
-            let recorded = mutate::record(&tx, &actor, id, &ops, None, &done, now)?;
+            let recorded = mutate::record(&tx, &actor, id, &ops, &done, now)?;
             tx.commit()?;
             hub.notify(&recorded.to);
             Ok(())

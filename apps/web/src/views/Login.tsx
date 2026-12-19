@@ -1,8 +1,8 @@
 import { ChevronRight, Cloud, MonitorSmartphone, ScanQrCode } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { endReplaced, useAccounts } from "../accounts";
-import { NextTodo } from "../mobile";
-import { ApiError, FOREIGN, api, keepComputer, keepSession, native, phoneApp, serverUrl, setServer, webLocal } from "../api/http";
+import { NextTodo } from "../native";
+import { ApiError, FOREIGN, api, keepSession, native, phoneApp, serverUrl, setServer, webLocal } from "../api/http";
 import { thisDeviceName } from "../devices";
 import type { Session as SignedIn } from "../api/types/Session";
 import type { SetupNeeded } from "../api/types/SetupNeeded";
@@ -104,8 +104,7 @@ export function Login({
         // First: in the phone apps, leaving local mode takes the session there with it.
         await local.forgetMode();
         if (phoneApp) await NextTodo.signIn({ user: session.user.id });
-        await keepSession(session.secret);
-        if (computer) await keepComputer(computer);
+        await keepSession(session.secret, computer);
         if (invite) history.replaceState(null, "", "/");
         return session.user;
       });

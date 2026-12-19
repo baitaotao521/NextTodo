@@ -12,37 +12,18 @@ import { DEV_SERVER, serves, setDevServer, useDev, useDevServer } from "../plugi
 import { useRunning } from "../plugins/here";
 import { useView } from "../session";
 import { Fold, FoldTitle } from "../ui/fold";
+import { Help } from "../ui/help";
 import { setGroupClosed, useClosedGroups } from "./closed-groups";
 import { Action, Switch } from "../ui/controls";
 import { useFeedback } from "../ui/feedback";
-import { tr } from "../i18n";
+import { BETWEEN, tr } from "../i18n";
 import { useSystemCalendar } from "./Background";
 import { AddPluginPage, InstalledGroup, InstalledPage } from "./InstalledPlugins";
 import { useLockSwitch } from "./Lock";
-import { InstalledSettings } from "./PluginPages";
+import { InstalledSettings, PageSettings, PanelSettings } from "./PluginPages";
 import { type SettingsSection, addPluginUrl, pluginSettingsUrl, pluginUrl, settingsUrl } from "./nav";
-import { EnableGroup, PluginRow, Row, installedName, onHere, said } from "./plugin-switches";
-
-/** The built-in plugins each device turns on for itself alone, kept on it (docs/design/plugins.md#内置插件). */
-type Own = "system_calendar" | "privacy_lock";
-
-/** A built-in plugin, as the 插件 page lists them. */
-export type BuiltInPlugin = BuiltIn | Own;
-
-/** Each one's name, and what it is for; in the order of the list. */
-const ABOUT: Record<BuiltInPlugin, [string, string]> = {
-  calendar: [tr("日历"), tr("日历页，含时间轴视图和热力图")],
-  lunar: [tr("农历"), tr("显示农历日期和节气，可按农历重复")],
-  holidays: [tr("节假日"), tr("标注放假和补班，可按法定工作日重复")],
-  countdown: [tr("倒数日"), tr("截止时间显示为剩余天数")],
-  ai: [tr("AI 整理"), tr("用 AI 添加事项、整理文件夹和识别图片")],
-  daily_summary: [tr("每日汇总"), tr("每天定时通知今天截止和已逾期的事项")],
-  attachments: [tr("附件"), tr("文件夹的附件页，按月列出其中事项的附件")],
-  system_calendar: [tr("写入系统日历"), tr("在系统日历中查看带截止时间的事项")],
-  privacy_lock: [tr("隐私锁"), tr("闲置一段时间后锁定 NextTodo，用 PIN 解锁。仅防他人查看，不加密数据")],
-  ical: [tr("日历订阅"), tr("在其他日历应用中订阅事项")],
-  push: [tr("邮件和推送"), tr("通过邮件、QQ 和群机器人发送提醒")],
-};
+import { onHere } from "../plugins/on-device";
+import { ABOUT, type BuiltInPlugin, EnableGroup, type Own, PluginRow, Row, installedName, said } from "./plugin-switches";
 
 /** Where the settings of those with some are. */
 const SETTINGS: Partial<Record<BuiltInPlugin, SettingsSection>> = {
@@ -120,7 +101,7 @@ export function PluginsPage() {
       <FoldTitle
         label={tr("内置")}
         open={shown}
-        folded={tr("{{count}} 个", { count: builtIns.length })}
+        count={tr("{{count}} 个", { count: builtIns.length, context: "plugins" })}
         onToggle={() => setGroupClosed(board.me, "plugins-built-in", shown)}
       />
       <Fold open={shown}>
@@ -134,12 +115,14 @@ export function PluginsPage() {
       <div className="group settings">
         <Action label={tr("添加插件")} onClick={() => navigate(addPluginUrl)} />
       </div>
+      <PageSettings />
+      <PanelSettings />
       {!phoneApp && <DevGroup />}
     </>
   );
 }
 
-/** Developer mode: a plugin's pages from `npm run dev` (docs/design/plugins.md#开发). */
+/** Developer mode: a plugin's pages from `npm run dev` (docs/design/plugins/develop.md#文档模板和工具). */
 function DevGroup() {
   const { board } = useView();
   const { prompt } = useFeedback();
@@ -160,19 +143,29 @@ function DevGroup() {
     address === null || dev === undefined
       ? undefined
       : dev === "unreachable"
-        ? tr("无法连接开发服务器")
+        ? tr("无法连接开发服务器：请在插件的文件夹中运行 npm run dev。")
         : dev === "nameless"
-          ? tr("开发服务器上的 plugin.json 缺少 name")
+          ? tr("开发服务器上的 plugin.json 缺少 name。")
           : served
-            ? tr("正在预览“{{name}}”，修改文件后将自动重新加载", { name: installedName(served.package!.manifest) })
-            : tr("尚未安装“{{name}}”：请先用 npm run build 打包，再从文件安装", { name: said(dev.name) });
+            ? dev.themes && "refused" in dev.themes
+              ? tr("主题未通过检查，仍使用已安装的版本：{{reason}}。", { reason: dev.themes.refused })
+              : tr("正在预览“{{name}}”，修改文件后将自动重新加载。", { name: installedName(served.package!.manifest) })
+            : tr("未从文件安装“{{name}}”：请先用 npm run build 打包，再从文件安装。", { name: said(dev.name) });
   return (
     <>
       <div className="group settings">
         <Switch label={tr("开发者模式")} sub={tr("使用 npm run dev 实时预览自己编写的插件")} on={address !== null} onChange={(on) => setDevServer(on ? DEV_SERVER : null)} />
         {address !== null && <Action label={tr("开发服务器")} value={address} onClick={() => void change()} />}
       </div>
-      {status && <p className="group-note">{status}</p>}
+      <p className="group-note">
+        {status && (
+          <>
+            {status}
+            {BETWEEN}
+          </>
+        )}
+        <Help to="plugins#dev-mode">{tr("如何使用")}</Help>
+      </p>
     </>
   );
 }

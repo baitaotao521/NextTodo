@@ -7,6 +7,7 @@
 mod app_icon;
 mod attachments;
 mod card;
+mod certificate;
 mod cli;
 #[cfg(not(target_os = "linux"))]
 mod clipboard;
@@ -26,6 +27,8 @@ mod shortcut;
 mod tray_click;
 mod updates;
 mod widget;
+#[cfg(target_os = "macos")]
+mod window_buttons;
 
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,7 +41,6 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
-#[cfg(windows)]
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_global_shortcut::ShortcutState;
 #[cfg(not(windows))]
@@ -71,9 +73,11 @@ fn webview(window: &tauri::Window) -> tauri::WebviewWindow {
 
 /// What every window has. Links that would open a new window, like those in descriptions, open in the
 /// default browser or mail app instead; `webcal:` ones in the calendar app, to subscribe to
-/// (docs/design/ical.md). And WebView2's arguments, the same for all as it requires: Tauri's own, and
-/// timers going on in a hidden window (src/seen.rs).
+/// (docs/design/ical.md). WebView2's arguments, the same for all as it requires: Tauri's own, timers
+/// going on in a hidden window (src/seen.rs), and all the windows' pages in one process (docs/desktop.md#窗口和图标).
+/// And on Windows 10, its page is told so.
 fn common<R: Runtime, M: Manager<R>>(builder: WebviewWindowBuilder<'_, R, M>) -> WebviewWindowBuilder<'_, R, M> {
+    let builder = if windows_10() { builder.initialization_script("window.nexttodoWindows10 = true;") } else { builder };
     builder
         .on_new_window(|url, _| {
             // The page decides which links open, and asks first for those to other apps (docs/ui.md#其他);
@@ -81,7 +85,26 @@ fn common<R: Runtime, M: Manager<R>>(builder: WebviewWindowBuilder<'_, R, M>) ->
             let _ = open::that_detached(url.as_str());
             NewWindowResponse::Deny
         })
-        .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling")
+        .additional_browser_args(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --process-per-site",
+        )
+}
+
+/// Whether this is Windows 10, which rounds no window's corners, as 11 does (docs/desktop.md#菜单栏小窗), and
+/// has no material for the desktop to show through in (docs/ui/themes.md#玻璃): a build before 11's first.
+pub fn windows_10() -> bool {
+    #[cfg(windows)]
+    {
+        static TEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *TEN.get_or_init(|| {
+            let build = windows_registry::LOCAL_MACHINE
+                .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+                .and_then(|k| k.get_string("CurrentBuildNumber"));
+            build.ok().and_then(|b| b.parse::<u32>().ok()).is_some_and(|b| b < 22000)
+        })
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 /// The main window of tauri.conf.json, where it is left to be made here, for what every window has; at `page` of the
@@ -95,6 +118,8 @@ fn window(app: &AppHandle, page: Option<String>) -> tauri::Result<()> {
     // (docs/ui/themes.md#玻璃); the page paints it otherwise.
     config.transparent = cfg!(any(target_os = "macos", target_os = "windows"));
     let window = common(WebviewWindowBuilder::from_config(app, &config)?).build()?;
+    #[cfg(target_os = "macos")]
+    window_buttons::keep(&window);
     #[cfg(windows)]
     reveal::tell_dropped_paths(&window)?;
     if let Err(e) = main_window::restore(&window) {
@@ -118,6 +143,89 @@ fn open_main(app: AppHandle, path: String) {
     show(&app);
     let _ = app.emit_to("main", "open", path);
     let _ = seen::hide(&app.get_webview_window(panel::LABEL).expect("made as the app starts"));
+}
+
+/// The main window at `path` in front of the other windows, the focus left with the app in use, for a plugin's
+/// notification asking to (docs/design/plugins/runtime.md). On the main thread, where the windows are.
+#[cfg(not(target_os = "linux"))]
+fn bring_main(app: &AppHandle, path: String) {
+    let handle = app.clone();
+    let brought = app.run_on_main_thread(move || {
+        if let Err(e) = bring(&handle, path) {
+            tracing::warn!("main window not brought to the front: {e}");
+        }
+    });
+    if let Err(e) = brought {
+        tracing::warn!("main window not brought to the front: {e}");
+    }
+}
+
+/// Shows the main window in front of the other windows as `show` does, but for the focus, which `set_focus` takes by
+/// force; its page goes to `path` unless something is typed or asked there (desktop.ts). Not over something full
+/// screen, which the reminder card holds back for too, nor while a window of the app has the focus: the user is at
+/// the app already, and the panel, say, would close on them. macOS orders it front without making the app active.
+/// On Windows tao shows a hidden one, keeping track of it, and Windows leaves the focus with the app in use as for any
+/// window come up from behind; Win32 restores and raises it, without activating it as tao's restore and its flags do.
+#[cfg(not(target_os = "linux"))]
+fn bring(app: &AppHandle, path: String) -> Result<(), Box<dyn std::error::Error>> {
+    if card::busy() || in_use() {
+        return Ok(());
+    }
+    app.emit_to("main", "bring", path)?;
+    let window = &app.get_webview_window("main").expect("the main window is in tauri.conf.json");
+    // In the Dock with the window, as `show` has it.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(ActivationPolicy::Regular)?;
+    seen::show(window)?;
+    #[cfg(target_os = "macos")]
+    {
+        window.unminimize()?;
+        if let Some(ns) = widget::ns_window(window) {
+            ns.orderFrontRegardless();
+        }
+    }
+    #[cfg(windows)]
+    raise(window.hwnd()?, window.is_minimized()?)?;
+    Ok(())
+}
+
+/// Whether a window of the app has the focus, the panel say, as AppKit has it: tao says yes for the reminder card, which
+/// can't have it (card.rs).
+#[cfg(target_os = "macos")]
+fn in_use() -> bool {
+    objc2_app_kit::NSApplication::sharedApplication(objc2::MainThreadMarker::new().expect("on the main thread")).keyWindow().is_some()
+}
+
+/// Whether a window of the app has the focus, the panel say, as Windows has it: tao says no while the page has it, in a
+/// window of the web view's own.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "the windows crate marks every Win32 call unsafe; these take a handle and write a number")]
+fn in_use() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut process = 0;
+    // SAFETY: the window in front, null when none, for which the call only finds no process; it writes the number.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&raw mut process)) };
+    process == std::process::id()
+}
+
+/// Restores `window` if `minimized`, and puts it above the other windows but those on top of all, by Win32.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "the windows crate marks every Win32 call unsafe; these take a handle and flags")]
+fn raise(window: windows::Win32::Foundation::HWND, minimized: bool) -> windows::core::Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_NOTOPMOST, HWND_TOPMOST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow,
+    };
+    if minimized {
+        // SAFETY: a window handle, which, gone meanwhile, only makes the call fail; it returns whether the window was
+        // visible before, nothing to check.
+        let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+    }
+    // On top of all and back again: the way to the top of the others without being activated.
+    for after in [HWND_TOPMOST, HWND_NOTOPMOST] {
+        // SAFETY: as above.
+        unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }?;
+    }
+    Ok(())
 }
 
 /// This run of the app, as the time a page first asked: with the privacy lock on, the pages lock once
@@ -252,7 +360,6 @@ pub fn run() {
         }
     }));
     // After the single instance, which hands it the links the app is started anew with.
-    #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(not(windows))]
     let builder = builder.plugin(tauri_plugin_notification::init());
@@ -308,11 +415,15 @@ pub fn run() {
             reminders::complete_card,
             reminders::snooze_card,
             reminders::open_card,
+            reminders::dismiss_notice,
+            reminders::open_notice,
+            reminders::tap_notice,
             language::set_language,
             updates::update,
             updates::restart,
             #[cfg(target_os = "linux")]
             proxy::desktop_proxy,
+            certificate::certificate_invalid,
             local::local_mode,
             local::set_local_mode,
             local::start_local,
@@ -355,6 +466,7 @@ pub fn run() {
             widget::widget_pinned,
             widget::dock_widgets,
             widget::widget_in_use,
+            widget::widget_through,
             widget::widget_dock
         ])
         .setup(|app| {
@@ -363,7 +475,13 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             if app.env().appimage.is_some() {
                 let handle = app.handle().clone();
-                tauri::async_runtime::spawn_blocking(move || cli::refresh(&handle));
+                tauri::async_runtime::spawn_blocking(move || {
+                    cli::refresh(&handle);
+                    // Its `nexttodo://` links, which deb and rpm register as they are installed.
+                    if let Err(e) = handle.deep_link().register_all() {
+                        tracing::warn!("nexttodo:// links not registered: {e}");
+                    }
+                });
             }
             // On Windows the page of the link the app is started with.
             #[cfg(windows)]
@@ -401,19 +519,29 @@ pub fn run() {
                     open_main(handle.clone(), reminders::page(task));
                 })?;
             }
-            // On Windows by its link, which the app started anew hands over. Not before both windows
-            // `open_main` uses are made: making one pumps messages, which may bring a link.
-            #[cfg(windows)]
-            {
-                let handle = app.handle().clone();
-                app.deep_link().on_open_url(move |event| {
-                    let urls = event.urls();
-                    reminders::opened(&handle, urls.first().and_then(reminders::task_of));
-                    if let Some(page) = linked(&urls) {
-                        open_main(handle.clone(), page);
+            // A plugin's sign-in on another site coming back to the main window, where plugins sign in
+            // (docs/design/plugins/runtime.md#登录别的网站); on Windows a reminder by its link too, which the app
+            // started anew hands over. Not before both windows `open_main` uses are made: making one
+            // pumps messages, which may bring a link.
+            let handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                let urls = event.urls();
+                match urls.first() {
+                    Some(url) if url.host_str() == Some("oauth") => {
+                        show(&handle);
+                        let _ = handle.emit_to("main", "oauth", url.query().unwrap_or_default());
                     }
-                });
-            }
+                    #[cfg(windows)]
+                    _ => {
+                        reminders::opened(&handle, urls.first().and_then(reminders::task_of));
+                        if let Some(page) = linked(&urls) {
+                            open_main(handle.clone(), page);
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    _ => {}
+                }
+            });
             // One that can't be read does nothing, and the settings tell.
             let _ = shortcut::register(app.handle());
             reminders::start(app.handle().clone());

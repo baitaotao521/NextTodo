@@ -3,7 +3,7 @@ import type { Remind } from "../api/types/Remind";
 import type { Task } from "../api/types/Task";
 import durations from "../../../../fixtures/duration.json";
 import following from "../../../../fixtures/follow-reminders.json";
-import { deadline, dueIn, duration, follow, dueKind, dueLabel, formatDue, inOrder, nextFive, parseTime, remindAt, remindAtLabel, remindLabel, remindersLabel, timesInOrder, took, weeksOf, monthGrid, weekdays, monthDay, monthTitle, localTime } from "./dates";
+import { deadline, dueIn, duration, follow, dueKind, dueLabel, formatDue, formatSpan, inOrder, nextFive, parseTime, remindAt, remindAtLabel, remindLabel, remindersLabel, spanIn, startAsFrom, timesInOrder, took, weeksOf, monthGrid, weekdays, monthDay, monthTitle, localTime } from "./dates";
 
 // Monday 2 November 2026, 10:30
 const now = new Date(2026, 10, 2, 10, 30);
@@ -144,4 +144,47 @@ test("reminders follow their due date or start as it is given, timed, untimed or
     const d = c.defaults ?? usual;
     expect(follow(c.reminders, c.was, c.now, (timed) => (timed ? d.timed : d.dated), c.others ?? 0), c.why).toEqual(c.expect);
   }
+});
+
+test("a span is written from its start to its due date, the end short where it shares the start's day or month", () => {
+  expect(formatSpan({ date: "2026-11-02", time: "15:00", from: { date: "2026-11-02", time: "14:00" } }, now)).toBe("今天 14:00–15:00");
+  expect(formatSpan({ date: "2026-12-22", time: "02:00", from: { date: "2026-12-21", time: "22:00" } }, now)).toBe("12月21日 22:00–22日 02:00");
+  expect(formatSpan({ date: "2026-12-15", from: { date: "2026-12-01" } }, now)).toBe("12月1日–15日");
+  expect(formatSpan({ date: "2026-12-02", from: { date: "2026-11-30" } }, now)).toBe("11月30日–12月2日");
+  expect(formatSpan({ date: "2026-11-05", time: "02:00", from: { date: "2026-11-04", time: "22:00" } }, now)).toBe("周三 22:00–周四 02:00");
+});
+
+test("a span says how long until it starts, then that it is under way", () => {
+  const span = (from: string, fromTime: string | undefined, date: string, time: string | undefined) => ({ date, ...(time && { time }), from: { date: from, ...(fromTime && { time: fromTime }) } });
+  expect(spanIn(span("2026-11-05", "14:00", "2026-11-05", "15:00"), now, true)).toBe("3 天后开始");
+  expect(spanIn(span("2026-11-02", "11:10", "2026-11-02", "12:00"), now, true)).toBe("40 分钟后开始");
+  expect(spanIn(span("2026-11-02", "10:31", "2026-11-02", "12:00"), new Date(2026, 10, 2, 10, 30, 20), true)).toBe("不足 1 分钟后开始");
+  expect(spanIn(span("2026-11-04", undefined, "2026-11-06", undefined), now, true)).toBe("2 天后开始");
+  expect(spanIn(span("2026-11-02", "10:00", "2026-11-02", "11:10"), now, true)).toBe("进行中 · 剩余 40 分钟");
+  // One waiting says what it waits for instead.
+  expect(spanIn(span("2026-11-02", "10:00", "2026-11-02", "11:10"), now, false)).toBe("剩余 40 分钟");
+  expect(spanIn(span("2026-11-01", undefined, "2026-11-02", undefined), now, true)).toBe("进行中");
+  expect(spanIn(span("2026-11-02", "09:00", "2026-11-02", "10:00"), now, true)).toBeNull();
+  expect(spanIn({ date: "2026-11-05" }, now, true)).toBeNull();
+});
+
+test("when a task can be done from becomes the start of its span only where that fits", () => {
+  const me = "019a4b2c-0000-7000-8000-0000000000ee";
+  const task = (extra: Partial<Task>): Task => ({
+    id: "019a4b2c-0000-7000-8000-000000000001", number: 1, folder_id: null, title: "开会", description: "", start: null, due: null, sort_key: "a",
+    created_at: 0, done_at: null, dropped: false, updated_at: 0, assignees: [], created_by: me, updated_by: me, created_via: null, updated_via: null,
+    ...extra,
+  });
+  const timed = { date: "2026-11-05", time: "15:00" };
+  const reminders = [{ before: 10 }, { days: 1, time: "20:00" }];
+  expect(startAsFrom(task({ start: "2026-11-05", start_time: "14:00", start_reminders: reminders, due: timed }))?.from).toEqual({ date: "2026-11-05", time: "14:00", reminders });
+  // At the due time, as one without a time is: on the day that is no start.
+  expect(startAsFrom(task({ start: "2026-11-04", due: timed }))).toEqual({ ...timed, from: { date: "2026-11-04", time: "15:00" } });
+  expect(startAsFrom(task({ start: "2026-11-05", due: timed }))).toBeNull();
+  expect(startAsFrom(task({ start: "2026-11-05", start_time: "15:00", due: timed }))).toBeNull();
+  // Due on a date alone, it loses its time, and the reminders so long before it.
+  expect(startAsFrom(task({ start: "2026-11-03", start_time: "09:00", start_reminders: reminders, due: { date: "2026-11-05" } }))?.from).toEqual({ date: "2026-11-03", reminders: [{ days: 1, time: "20:00" }] });
+  expect(startAsFrom(task({ start: "2026-11-05", due: { date: "2026-11-05" } }))).toBeNull();
+  expect(startAsFrom(task({ start: "2026-11-04", due: { ...timed, from: { date: "2026-11-05", time: "14:00" } } }))).toBeNull();
+  expect(startAsFrom(task({ start: "2026-11-04", due: timed, due_after: { days: 3 } }))).toBeNull();
 });

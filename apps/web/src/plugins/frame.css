@@ -1,28 +1,37 @@
-/* What a plugin's frame starts with (docs/design/plugins.md#主题变量和组件): NextTodo's type and colours,
+/* What a plugin's frame starts with (docs/design/plugins/theme.md): NextTodo's type and colours,
    through the public variables alone, and plain controls looking like NextTodo's. Before the plugin's own
    styles, which come later and win. */
 :root {
-  font: var(--nt-font-size)/var(--nt-line-height) var(--nt-font);
+  font: var(--nt-font-weight) var(--nt-font-size)/var(--nt-line-height) var(--nt-font);
   color: var(--nt-text);
+  accent-color: var(--nt-primary);
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
 }
 body { margin: 0; }
-* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+/* As NextTodo's screens: a drag or a double click picks out no words; what is typed, and what <nt-markdown> shows,
+   is text. A plugin makes more so with `user-select: text`. */
+body { -webkit-user-select: none; user-select: none; cursor: default; }
+:is(input, textarea, [contenteditable], nt-markdown) { -webkit-user-select: text; user-select: text; cursor: auto; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
 a { color: var(--nt-primary); }
+/* Their colours, the fields' edges too, as NextTodo's main buttons and fields have them (look.ts). */
 button {
-  min-height: 40px; padding: 0 20px; border: 0; border-radius: 20px; white-space: nowrap;
-  font: inherit; font-size: 14px; font-weight: 600; color: var(--nt-on-primary); background: var(--nt-primary); cursor: pointer;
+  min-height: 40px; padding: 0 20px; border: 0; border-radius: var(--nt-radius-button); white-space: nowrap;
+  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
 }
-button:disabled { opacity: .45; cursor: default; }
-input, select, textarea {
-  min-height: 48px; padding: 0 14px; border: 1px solid var(--nt-outline-variant); border-radius: 12px;
-  font: inherit; color: var(--nt-text); background: var(--nt-group);
-}
+/* As NextTodo's buttons, shaded in their text's colour. No weightier than `button`: a plugin's own background for a
+   button stays. */
+@media (hover: hover) { @supports (color: color-mix(in srgb, red, red)) { button:where(:not(:disabled):hover) { background-image: linear-gradient(color-mix(in srgb, currentColor 8%, transparent) 0 0); } } }
+:is(button, input, select, textarea):disabled { opacity: .45; cursor: default; }
+input, select, textarea { min-height: 48px; padding: 0 14px; border-style: solid; font: inherit; color: var(--nt-text); }
 textarea { padding: 10px 14px; }
 :is(input, select, textarea):focus { outline: none; border-color: var(--nt-primary); }
+/* What the system draws, where the line round it doesn't show: a ring round it where the keyboard is. */
+:is(select, input:where([type="checkbox"], [type="radio"], [type="range"])):focus-visible { outline: 2px solid var(--nt-primary); outline-offset: 2px; }
 /* A number typed, without the browser's arrows squeezed against it: <nt-stepper> steps one. */
 input[type="number"] { appearance: textfield; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
-input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(--nt-primary); }
+input[type="checkbox"], input[type="radio"] { min-height: 0; }
 hr { border: 0; border-top: .5px solid var(--nt-outline-variant); }

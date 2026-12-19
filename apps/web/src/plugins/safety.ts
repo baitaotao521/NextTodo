@@ -1,4 +1,4 @@
-// Loading plugins paused on this device (docs/design/plugins.md#出错和安全模式): by the address, `?plugins=off`,
+// Loading plugins paused on this device (docs/design/plugins/fallback.md#出错和安全模式): by the address, `?plugins=off`,
 // or because some did not run as they should last time. Each page notes which plugins it runs while on
 // show, and takes the note away as it goes away or out of sight, which a stuck or crashed page can't; and
 // holds a lock while it lives, so that a note whose page is gone tells of one that did not, while a page
@@ -14,10 +14,9 @@
 
 import { useSyncExternalStore } from "react";
 import { v7 as uuidv7 } from "uuid";
-import { app } from "../api/http";
+import { app, inCard } from "../api/http";
 import type { PluginId } from "../api/types/PluginId";
-import { NextTodo, inCard } from "../mobile";
-import { invoke } from "../native";
+import { NextTodo, invoke } from "../native";
 import { webLocks } from "../sync/locks";
 
 const RUNNING = "nexttodo.pluginsRunning";
@@ -84,7 +83,8 @@ export async function startSafety() {
 
 /** Calls `l` when loading plugins here pauses or goes on; returns how to stop. */
 export const onPaused = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
-export const usePaused = () => useSyncExternalStore(onPaused, () => paused);
+export const pausedNow = () => paused;
+export const usePaused = () => useSyncExternalStore(onPaused, pausedNow);
 
 /** Whether this page found loading plugins paused, their themes too: not while it is still checking. */
 export const pausedHere = () => paused !== null && paused.by !== "checking";
@@ -95,6 +95,12 @@ export function resume() {
   for (const page of gone) delete n[page];
   write(n);
   set(null);
+}
+
+/** Loads plugins again here after another window went on, the menu bar panel say, once `goOn` says so of the
+ * plugins that paused loading here. */
+export function resumedElsewhere(goOn: (plugins: PluginId[]) => boolean) {
+  if (paused?.by === "stuck" && goOn(paused.plugins)) set(null);
 }
 
 /** The frames running, each by its key, and their plugins. */

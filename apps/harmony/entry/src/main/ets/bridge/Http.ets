@@ -1,3 +1,4 @@
+import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
 import { Args, Plugin } from './Plugin';
 
@@ -34,3 +35,28 @@ export const httpPlugin: Plugin = {
     }
   },
 };
+
+/** curl's `CURLE_PEER_FAILED_VERIFICATION`, as the network kit gives it. */
+const PEER_FAILED_VERIFICATION = 2300060;
+
+class Checked {
+  invalid: boolean;
+
+  constructor(invalid: boolean) {
+    this.invalid = invalid;
+  }
+}
+
+/** Whether connecting to `url` fails for the certificate the server shows: one not trusted, out of date
+ * or for another name (docs/web.md#出错). */
+export async function certificateInvalid(args: Args): Promise<Checked> {
+  const request = http.createHttp();
+  try {
+    await request.request(args['url'] as string, { method: http.RequestMethod.HEAD, connectTimeout: 10_000, readTimeout: 10_000 });
+    return new Checked(false);
+  } catch (e) {
+    return new Checked((e as BusinessError).code === PEER_FAILED_VERIFICATION);
+  } finally {
+    request.destroy();
+  }
+}

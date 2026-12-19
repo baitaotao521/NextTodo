@@ -1,6 +1,6 @@
 {
   "name": "@nexttodo/plugin",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "description": "The types, build and check tool of NextTodo plugins",
   "license": "MIT",
   "repository": {
@@ -33,7 +33,8 @@
     "build": "bash scripts/wasm.sh && pnpm types",
     "prepack": "pnpm build",
     "types": "tsc -p tsconfig.types.json && cp ../../apps/web/src/api/types/Manifest.schema.json plugin.schema.json",
-    "check": "pnpm build && tsc && tsc -p test && cd test && node ../bin/nexttodo-plugin.js build && node ../bin/nexttodo-plugin.js check --strict"
+    "check": "pnpm build && tsc && tsc -p test && (cd test && node ../bin/nexttodo-plugin.js build && node ../bin/nexttodo-plugin.js check --strict) && (cd theme-only && node ../bin/nexttodo-plugin.js build && node ../bin/nexttodo-plugin.js check --strict) && pnpm compat",
+    "compat": "for d in compat/*/; do tsc -p $d && (cd $d && node ../../bin/nexttodo-plugin.js build && node ../../bin/nexttodo-plugin.js check) || exit 1; done"
   },
   "peerDependencies": {
     "vite": ">=8"

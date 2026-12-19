@@ -18,6 +18,9 @@ allow_attributes_without_reason = "warn"
 # start the first time, which the system checks a new program before; backtraces keep their lines.
 [profile.dev]
 debug = "line-tables-only"
+# On macOS, rustc puts line numbers in a .dSYM at each link and removes the object files. Unpacked, the
+# macOS default, keeps them for their debug info, under new names each build: target/ grew by GBs a day.
+split-debuginfo = "packed"
 
 # Password hashing is far too slow unoptimized, which would make tests crawl
 [profile.dev.package.argon2]

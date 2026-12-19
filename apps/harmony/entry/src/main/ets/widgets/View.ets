@@ -57,6 +57,8 @@ export interface TaskRow {
   title: string;
   /** Ticked off, shown done while it is being completed. */
   ticked: boolean;
+  /** Done for today, a repeating task waiting for its next time: its title fainter, as in the app. */
+  doneToday: boolean;
   /** Its step along its dependencies, `2/5`. */
   step?: string;
   /** The folder, the due date and the like, `学习 · 明天`. */
@@ -65,8 +67,21 @@ export interface TaskRow {
   late?: string;
   /** What completing it takes, as the app's `complete` call has it. */
   complete: string;
+  badges: BadgeView[];
   light: RowTone;
   dark: RowTone;
+}
+
+/** A plugin's badge after a task's title (docs/design/plugins/runtime.md): its text, in its colours by day and by night. */
+export interface BadgeView {
+  text: string;
+  light: BadgeTone;
+  dark: BadgeTone;
+}
+
+export interface BadgeTone {
+  text: string;
+  ground: string;
 }
 
 export interface RowTone {
@@ -94,6 +109,7 @@ export interface DueRow {
   time?: string;
   folder?: string;
   circle?: Circle;
+  badges: BadgeView[];
   light: DueTone;
   dark: DueTone;
 }
@@ -202,22 +218,43 @@ export interface MonthView {
   overdue?: string;
 }
 
-/** A month: `11月`, its first day, and its weeks, four to six. */
+/** A month: `11月`, its first day, and its weeks, four to six; how high a day's number is, under which the lanes
+ * of the tasks across days go, each `lane` high. */
 export interface MonthPage {
   title: string;
   first: string;
-  weeks: MonthDay[][];
+  weeks: MonthWeek[];
+  number: number;
+  lane: number;
+}
+
+/** A week of the month: its days, and its tasks across days over them. */
+export interface MonthWeek {
+  days: MonthDay[];
+  across: AcrossBar[];
+}
+
+/** A task across days in a week, in `lane`: from its day `a` there to `b`, 0 to 6, and whether it `starts` and
+ * `ends` within the week, rounded and a margin in there; its title from the left. */
+export interface AcrossBar {
+  lane: number;
+  a: number;
+  b: number;
+  starts: boolean;
+  ends: boolean;
+  bar: Bar;
 }
 
 /** A day of the month's weeks, `inMonth` or of the months beside it: its number, today's in a disc; what is
  * written with it, a tag marked or its festival, solar term or lunar day; 休 or 班; and what is due on it in
- * lines, with how many `more`, `+2`, or else dots. */
+ * lines, under the `lanes` it keeps for the tasks across days, with how many `more`, `+2`, or else dots. */
 export interface MonthDay {
   date: string;
   number: string;
   inMonth: boolean;
   text?: string;
   holiday?: string;
+  lanes: number;
   bars: Bar[];
   more?: string;
   light: MonthTone;

@@ -1,7 +1,9 @@
 import { Want, wantConstant } from '@kit.AbilityKit';
+import { uniformTypeDescriptor } from '@kit.ArkData';
 import { buffer } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
+import { systemShare } from '@kit.ShareKit';
 import { Shell } from '../shell/Shell';
 import { Args } from './Plugin';
 import { fileName, Said } from './Server';
@@ -80,6 +82,24 @@ export async function openAttachment(args: Args): Promise<void> {
     }
     throw e as Error;
   }
+}
+
+/** Offers what a plugin shares (docs/design/plugins/runtime.md#这台设备), its `text` under its `title` or the files written
+ * (`files`, each as `writeAttachment` had it), to the apps that take them, in the system's sheet: ArkWeb has no Web
+ * Share. The page sends some text or files, not both: several go in batch mode, which takes files alone. Answers as the
+ * sheet goes, shared or not. */
+export async function share(args: Args): Promise<void> {
+  const files = args['files'] as Args[];
+  const records: systemShare.SharedRecord[] = files.length ? files.map((f): systemShare.SharedRecord => ({
+    utd: uniformTypeDescriptor.getUniformDataTypeByMIMEType(f['type'] as string),
+    uri: fileUri.getUriFromPath(attachment(f)),
+  })) : [{ utd: uniformTypeDescriptor.UniformDataType.PLAIN_TEXT, content: args['text'] as string, title: args['title'] as string | undefined }];
+  const data = new systemShare.SharedData(records[0]);
+  records.slice(1).forEach((r) => data.addRecord(r));
+  const controller = new systemShare.ShareController(data);
+  const gone = new Promise<void>((resolve) => controller.on('dismiss', () => resolve()));
+  await controller.show(Shell.context, { selectionMode: files.length > 1 ? systemShare.SelectionMode.BATCH : systemShare.SelectionMode.SINGLE });
+  await gone;
 }
 
 /** Asks where to save the file written, offering its name, and copies it there: `saved`, the file's

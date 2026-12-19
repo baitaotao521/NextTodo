@@ -35,7 +35,7 @@ const snapshot = {
   prefs: {},
   plugins: [],
   plugin_data: [],
-  plugin_badges: [], reminder_handles: [],
+  plugin_badges: [], plugin_marks: [], reminder_handles: [],
 } as unknown as Snapshot;
 const board = new Board(snapshot, { today: "2026-12-04" }, "me");
 

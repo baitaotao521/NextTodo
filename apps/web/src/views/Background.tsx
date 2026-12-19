@@ -3,7 +3,8 @@
 
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { type CalendarTarget, NextTodo, type ReminderSettings, calendarFolders, calendarState, setCalendar, setCalendarFolders } from "../mobile";
+import { type CalendarTarget, type ReminderSettings, calendarFolders, calendarState, setCalendar, setCalendarFolders } from "../mobile";
+import { NextTodo } from "../native";
 import { app } from "../api/http";
 import type { FolderId } from "../api/types/FolderId";
 import { useSession, useView } from "../session";
@@ -79,8 +80,10 @@ export function NotificationSettings() {
         {notify}
         <Row title={tr("铃声和振动")} sub={state.notify && state.quiet ? tr("“提醒”类通知已调低或静音，到时间可能不响铃或不弹出") : tr("在系统设置中选择")} action={[tr("打开设置"), () => NextTodo.openReminderSound()]} />
         <Row title={tr("准时提醒")} sub={state.exact ? tr("已允许") : tr("未允许时提醒可能延迟几分钟")} action={state.exact ? undefined : [tr("前往设置"), () => NextTodo.openExactAlarmSettings()]} />
+        {state.exact && <Switch label={tr("闹钟模式")} sub={tr("提醒按闹钟排定，更准时；状态栏可能显示闹钟图标")} on={state.alarmClock === true} onChange={(on) => NextTodo.setAlarmClock({ on }).then(check)} />}
         <Switch label={tr("弹窗提醒")} sub={tr("到时在屏幕底部弹出卡片，直到手动关闭")} on={state.card} onChange={card} />
         {state.card && !state.overlay && <Row title={tr("显示在其他应用上层")} sub={tr("未允许时弹窗提醒改用顶部横幅")} action={[tr("前往设置"), () => NextTodo.openOverlaySettings()]} />}
+        <Switch label={tr("持续响铃")} sub={tr("提醒一直响铃和振动，直到查看或处理")} on={state.insistent === true} onChange={(on) => NextTodo.setInsistent({ on }).then(check)} />
         <Switch label={tr("常驻通知")} sub={tr("一键清除通知时保留提醒，完成、稍后提醒或点开后收起")} on={state.ongoing === true} onChange={(on) => NextTodo.setOngoing({ on }).then(check)} />
       </div>
     </>
@@ -112,7 +115,7 @@ function Row({ title, sub, action }: { title: string; sub: string; action?: [str
       <div className="row-inner">
         <span className="folder-main">
           <span>{title}</span>
-          <span className="folder-sub">{sub}</span>
+          <span className="folder-sub full">{sub}</span>
         </span>
         {action && (
           <button className="text-btn" onClick={action[1]}>
@@ -242,8 +245,8 @@ function CalendarFolders() {
     setFolders(to);
     setCalendarFolders(user.id, to).catch((e) => snack(forUser(tr("更新系统日历"), e)));
   };
-  // Without those gone, deleted or no longer shared with the user.
-  const live = folders.filter((f) => board.hasFolder(f));
+  // Without those gone, deleted, no longer shared with the user or out of the folder tree.
+  const live = folders.filter((f) => board.inTree(f));
   const names = live.includes(null) ? tr("全部") : live.map((f) => board.folderName(f)).join(tr("、")) || tr("未选");
   return (
     <>

@@ -30,6 +30,12 @@ export function useKept(key: string): [string | null, (v: string) => void] {
   return [value, (v) => keep(key, v)];
 }
 
+/** A switch kept on this device under `key`, off until turned on, and how to turn it. */
+export function useKeptOn(key: string): [boolean, (on: boolean) => void] {
+  const [kept, set] = useKept(key);
+  return [kept === "on", (on) => set(on ? "on" : "off")];
+}
+
 /** Deletes what is kept for each user under `prefix` and their id, but for `users`. */
 export function forgetOthers(prefix: string, users: string[]) {
   const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!);

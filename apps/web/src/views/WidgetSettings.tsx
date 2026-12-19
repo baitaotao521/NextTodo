@@ -2,7 +2,7 @@
 // widgets (docs/android/widgets.md#小组件的设置); in the desktop app the desktop widget's, shown or not, with the
 // same colours (docs/desktop.md#桌面小组件).
 
-import { ChevronRight, Plus, RefreshCw, X } from "lucide-react";
+import { ChevronRight, Lock, MousePointer2Off, RefreshCw } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useContext, useEffect, useState } from "react";
 import { app } from "../api/http";
@@ -10,7 +10,8 @@ import { desktopWidget, widgetPageKey } from "../desktop";
 import { type Hex, parseHex, roles } from "../domain/color";
 import { dueKind, dueLabel, upperFirst } from "../domain/dates";
 import { type WidgetDue, type WidgetFolders, type WidgetLook, type WidgetTextSize, type WidgetWeek, widgetColors } from "../domain/widget-look";
-import { NextTodo, type PlacedWidget, type WidgetKind, setWidgetFilter } from "../mobile";
+import { type PlacedWidget, type WidgetKind, setWidgetFilter } from "../mobile";
+import { NextTodo } from "../native";
 import { type WidgetFilter, chosenFilter, readyIn, setFilter, setWithin, useFilter, useWithin, widgetFilter, widgetFilterName } from "../next-filter";
 import { useKept } from "../kept";
 import { useCountdown, useView, useWeekStart } from "../session";
@@ -19,9 +20,9 @@ import { ColorPicker } from "../ui/color-picker";
 import { Seg, Switch } from "../ui/controls";
 import { forUser, RootContext, SafeAreaContext, Tip, useFeedback } from "../ui/feedback";
 import { useMedia } from "../ui/hooks";
-import { Icon } from "../ui/icons";
+import { Icon, Plus, X } from "../ui/icons";
 import { useTapOpens } from "../ui/menu";
-import { setDesktopLook, useDesktopLook } from "../widget";
+import { setDesktopLook, useDesktopLook, useLockedInPlace, useThrough } from "../widget";
 import { setZoom, useZoom } from "../zoom";
 import { useTimeGridOn } from "../prefs";
 import { FilterPanel } from "./filter";
@@ -129,8 +130,10 @@ function DesktopWidget() {
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
       </div>
+      <p className="group-note">{tr("锁定位置后，小组件无法拖动或改变大小。开启点击穿透后，鼠标将穿过小组件，可操作其下方的桌面；小组件仅供查看。")}</p>
       <div className="group settings">
         <Switch label={tr("贴边收起")} sub={tr("拖到屏幕边缘时收起，鼠标移过去展开")} on={widgets?.dock ?? true} disabled={!widgets} onChange={dock} />
+        <Switch label={tr("快速添加栏")} sub={tr("关闭后点按顶部的 + 添加事项")} on={look.quickAdd} onChange={(quickAdd) => setDesktopLook({ ...look, quickAdd })} />
       </div>
       <Preview look={look} dark={useDark()} size={size} head={{ title: true, refresh: false, add: false }} folders={look.folders === "show"} due={look.due} desktop />
       <Colors look={look} change={(to) => setDesktopLook({ ...look, ...to })} />
@@ -153,6 +156,9 @@ function DesktopWidgetRow({ label }: { label: string }) {
   const [picking, setPicking] = useState(false);
   const { snack } = useFeedback();
   const remove = () => void desktopWidget.remove(label).catch((e: unknown) => snack(forUser(tr("移除桌面小组件"), e)));
+  const [through, setThrough] = useThrough(label);
+  const [locked, setLocked] = useLockedInPlace(label);
+  const marks = [through && tr("点击穿透"), locked && tr("锁定位置")].filter(Boolean).join(" · ");
   const name = (
     <span>
       <PanelPageName path={path} />
@@ -165,12 +171,28 @@ function DesktopWidgetRow({ label }: { label: string }) {
         {PAGES.some((p) => p.path === path) ? (
           <button type="button" className="folder-main" onClick={() => setPicking(true)}>
             {name}
-            <span className="folder-sub">{widgetFilterName(board, { ...filter, within })}</span>
+            <span className="folder-sub">
+              {widgetFilterName(board, { ...filter, within })}
+              {marks && ` · ${marks}`}
+            </span>
           </button>
         ) : (
-          <span className="folder-main">{name}</span>
+          <span className="folder-main">
+            {name}
+            {marks && <span className="folder-sub">{marks}</span>}
+          </span>
         )}
         <span className="row-value">
+          <Tip label={tr("锁定位置")}>
+            <button type="button" className="icon-btn sm" aria-pressed={locked} onClick={() => setLocked(!locked)}>
+              <Icon of={Lock} size={18} />
+            </button>
+          </Tip>
+          <Tip label={tr("点击穿透")}>
+            <button type="button" className="icon-btn sm" aria-pressed={through} onClick={() => setThrough(!through)}>
+              <Icon of={MousePointer2Off} size={18} />
+            </button>
+          </Tip>
           <Tip label={tr("移除小组件")}>
             <button type="button" className="icon-btn sm" onClick={remove}>
               <Icon of={X} size={18} />

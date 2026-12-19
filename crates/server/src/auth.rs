@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
+use argon2::{Algorithm, Argon2, Params, Version};
 use axum::Extension;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
@@ -68,7 +68,15 @@ pub(crate) fn secret_hash(secret: &str) -> Vec<u8> {
 }
 
 fn hash_password(password: &str) -> String {
-    Argon2::default().hash_password(password.as_bytes()).expect("argon2 hashing").to_string()
+    // The least in a development build: the tests make over a thousand accounts, a few at a time (HASHING).
+    // Checking one reads the cost from the hash, whichever build made it.
+    let argon2 = if cfg!(debug_assertions) {
+        let least = Params::new(Params::MIN_M_COST, Params::MIN_T_COST, Params::MIN_P_COST, None).expect("Argon2's least cost");
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, least)
+    } else {
+        Argon2::default()
+    };
+    argon2.hash_password(password.as_bytes()).expect("argon2 hashing").to_string()
 }
 
 fn verify_password(password: &str, hash: &str) -> bool {
@@ -207,7 +215,11 @@ impl FromRequestParts<AppState> for Auth {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         let secret = presented_secret(&parts.headers).ok_or_else(|| ApiError::unauthenticated(tr!("请先登录")))?;
-        authenticate(state, secret, asked(&parts.headers)).await
+        let auth = authenticate(state, secret, asked(&parts.headers)).await?;
+        match parts.headers.get("nexttodo-user") {
+            Some(user) if user.as_bytes() != auth.user_id.as_bytes() => Err(ApiError::unauthenticated(tr!("本机已切换账号，请重新登录"))),
+            _ => Ok(auth),
+        }
     }
 }
 
@@ -393,13 +405,36 @@ struct Session {
     user: User,
 }
 
-pub(crate) fn create_session(c: &Connection, user_id: &str, device: &str, now: i64) -> rusqlite::Result<String> {
+/// A new session of the user on `device`, signed in from the page at `origin` if a page did it.
+pub(crate) fn create_session(c: &Connection, user_id: &str, device: &str, origin: Option<&str>, now: i64) -> rusqlite::Result<String> {
     let secret = new_secret();
     c.execute(
-        "INSERT INTO tokens (id, user_id, kind, name, scope, secret_hash, created_at, last_used_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-        params![Uuid::now_v7().to_string(), user_id, TokenKind::Session, device, Scope::Write, secret_hash(&secret), now],
+        "INSERT INTO tokens (id, user_id, kind, name, scope, secret_hash, origin, created_at, last_used_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+        params![Uuid::now_v7().to_string(), user_id, TokenKind::Session, device, Scope::Write, secret_hash(&secret), origin, now],
     )?;
     Ok(secret)
+}
+
+/// The page a request came from, as browsers say in `Origin`; none from an app without a page, nor
+/// the `null` of a sandboxed frame such as a plugin's.
+pub(crate) fn page_origin(headers: &HeaderMap) -> Option<String> {
+    headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()).filter(|o| o.contains("://")).map(str::to_owned)
+}
+
+/// Whether the session with this secret was signed in from the page at `origin`.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) async fn signed_in_from(state: &AppState, secret: String, origin: Option<String>) -> Result<bool, ApiError> {
+    state
+        .db
+        .call(move |c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM tokens WHERE secret_hash = ?1 AND origin = ?2)",
+                params![secret_hash(&secret), origin],
+                |r| r.get(0),
+            )?)
+        })
+        .await
 }
 
 fn with_session_cookie(headers: &HeaderMap, session: Session) -> Response {
@@ -447,7 +482,7 @@ pub async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Js
             ApiError::unauthenticated(tr!("用户名或密码错误"))
         });
     };
-    let (now, device) = (st.clock.now(), String::from(req.device));
+    let (now, device, origin) = (st.clock.now(), String::from(req.device), page_origin(&headers));
     let session = st
         .db
         .call(move |c| {
@@ -456,7 +491,7 @@ pub async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Js
             if current != verified {
                 return Err(ApiError::unauthenticated(tr!("用户名或密码错误")));
             }
-            let secret = create_session(c, &user_id, &device, now)?;
+            let secret = create_session(c, &user_id, &device, origin.as_deref(), now)?;
             Ok(Session { secret, user: load_user(c, &user_id)? })
         })
         .await?;
@@ -480,13 +515,13 @@ pub async fn pair(State(st): State<AppState>, headers: HeaderMap, Json(req): Jso
     if !st.pairing.redeem(&req.code, now) {
         return Err(ApiError::invalid(tr!("配对码错误或已过期，请在电脑上重新添加设备"), Some("code".into())));
     }
-    let device = String::from(req.device);
+    let (device, origin) = (String::from(req.device), page_origin(&headers));
     let session = st
         .db
         .call(move |c| {
             // Local mode has the one user.
             let user: String = c.query_row("SELECT id FROM users", [], |r| r.get(0))?;
-            let secret = create_session(c, &user, &device, now)?;
+            let secret = create_session(c, &user, &device, origin.as_deref(), now)?;
             Ok(Session { secret, user: load_user(c, &user)? })
         })
         .await?;
@@ -531,6 +566,7 @@ pub struct Setup {
 /// signed in.
 pub async fn setup(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<Setup>) -> Result<Response, ApiError> {
     let Setup { code, username, password, display_name, device } = req;
+    let origin = page_origin(&headers);
     let taken = || ApiError::conflict(tr!("服务器已有账号，请登录"));
     // Checked before the costly hashing, and again in the transaction that makes it.
     if !st.db.call(|c| Ok(no_account(c)?)).await? {
@@ -550,7 +586,7 @@ pub async fn setup(State(st): State<AppState>, headers: HeaderMap, Json(req): Js
                 return Err(taken());
             }
             let user_id = create_user(&tx, &username.0, &display_name.0, &hash, true, now)?;
-            let secret = create_session(&tx, &user_id, device.as_str(), now)?;
+            let secret = create_session(&tx, &user_id, device.as_str(), origin.as_deref(), now)?;
             let user = load_user(&tx, &user_id)?;
             tx.commit()?;
             Ok(Session { secret, user })
@@ -581,6 +617,7 @@ fn check_invite(c: &Connection, code: &str) -> Result<(), ApiError> {
 
 pub async fn register(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<Register>) -> Result<Response, ApiError> {
     let Register { invite, username, password, display_name, device } = req;
+    let origin = page_origin(&headers);
     // Checked before the costly hashing, and again in the transaction that uses it up.
     let code = invite.clone();
     st.db.call(move |c| check_invite(c, &code)).await?;
@@ -593,7 +630,7 @@ pub async fn register(State(st): State<AppState>, headers: HeaderMap, Json(req):
             check_invite(&tx, &invite)?;
             let user_id = create_user(&tx, &username.0, &display_name.0, &hash, false, now)?;
             tx.execute("UPDATE invites SET used_by = ?1, used_at = ?2 WHERE code = ?3", params![user_id, now, invite])?;
-            let secret = create_session(&tx, &user_id, device.as_str(), now)?;
+            let secret = create_session(&tx, &user_id, device.as_str(), origin.as_deref(), now)?;
             let user = load_user(&tx, &user_id)?;
             tx.commit()?;
             Ok(Session { secret, user })
@@ -664,7 +701,7 @@ pub async fn update_me(State(st): State<AppState>, auth: Auth, Json(req): Json<P
             let recorded = if after == before {
                 None
             } else {
-                let actor = Actor { user: &auth.user_id, token_id: &auth.token_id, via: None };
+                let actor = Actor { user: &auth.user_id, token_id: &auth.token_id, via: None, plugin: None };
                 Some(mutate::renamed(&tx, &actor, before, after, now)?)
             };
             let user = load_user(&tx, &auth.user_id)?;
@@ -976,7 +1013,7 @@ pub async fn rename_session(
     // maybe made, it stays as it is once the change goes in, as the drive sees to.
     if !devices.is_empty() {
         let ops = devices.into_iter().map(|d| Op::DeviceAlias { id: d.id, alias: name.clone() }).collect();
-        let m = Mutation { id: MutationId(Uuid::now_v7()), ops, today: None, time: None, plugin: None };
+        let m = Mutation { id: MutationId(Uuid::now_v7()), ops, today: None, time: None, plugin: None, run: None };
         if let Err(e) = sync::submit(&st, auth.into(), m).await {
             if e.code() != "outcome_unknown" {
                 st.db.call(move |c| Ok(store::rename_session(c, &id, was.as_ref())?)).await?;

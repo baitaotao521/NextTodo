@@ -1,27 +1,27 @@
 // A task's details: title, folder, who is to do it, due date, description, attachments, what it
 // waits for and what waits for it.
 
-import { AppWindow, CalendarCheck, KeyRound, type LucideIcon, Plus, User, X } from "lucide-react";
+import { AppWindow, CalendarCheck, KeyRound, type LucideIcon, User } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import type { Attachment } from "../api/types/Attachment";
 import type { Completion } from "../api/types/Completion";
-import type { MutationId } from "../api/types/MutationId";
 import type { Task } from "../api/types/Task";
 import type { TaskId } from "../api/types/TaskId";
 import type { TaskFields } from "../domain/apply";
-import type { Board } from "../domain/board";
+import type { Board, Dated } from "../domain/board";
 import { completionDateOps, completionTimeOps, lateness } from "../domain/calendar";
-import { day, dueIn, formatDay, formatDue, formatMoment, isoDate, isoTime, startLabel, took, upperFirst } from "../domain/dates";
-import { doneToday, skippable } from "../domain/repeat";
+import { day, dueIn, formatDay, formatDue, formatMoment, isoDate, isoTime, spanIn, startLabel, took, upperFirst } from "../domain/dates";
+import { readdable } from "../domain/jobs";
+import { skippable } from "../domain/repeat";
 import { type Dropped, draggingFiles, dropped, filesIn, reference } from "../attach";
 import { inPanel, openMain } from "../desktop";
 import { appended } from "../domain/text";
-import { useCommit, useSession, useUndo, useView } from "../session";
+import { useBuiltIn, useCommit, useSession, useUndo, useView } from "../session";
 import { Check } from "../ui/controls";
 import { Modal, Tip, useFeedback } from "../ui/feedback";
 import { useWide } from "../ui/hooks";
-import { Icon } from "../ui/icons";
+import { Icon, Plus, X } from "../ui/icons";
 import { tint } from "../ui/tint";
 import { useTaskActions } from "./actions";
 import { useAddFiles, useAttachments, useLinkDropped } from "./attachments";
@@ -42,7 +42,15 @@ import { PluginTaskMenu } from "./plugin-menus";
 
 const STATUS = { ready: tr("可做"), waiting: tr("等待中"), paused: tr("已暂停"), done: tr("已完成"), dropped: tr("已放弃") };
 
-type Panel = "folder" | "tags" | "assignees" | "start" | "due" | "pred" | "succ" | "completions" | "doneAt" | null;
+type Panel = "folder" | "tags" | "assignees" | "start" | "from" | "due" | "pred" | "succ" | "completions" | "doneAt" | null;
+
+/** `后续“开会”11月30日 14:00 开始`: the task after one that it is to make, by the start of its span or its due date. */
+function byLabel(by: Dated, now: Date): string {
+  const f = by.due.from;
+  const v = { title: by.title, when: formatDue(f ?? by.due, now) };
+  if (f) return f.time ? tr("后续“{{title}}”{{when}} 开始", v) : tr("后续“{{title}}”{{when}}开始", v);
+  return by.due.time ? tr("后续“{{title}}”{{when}} 截止", v) : tr("后续“{{title}}”{{when}}截止", v);
+}
 
 /** Who made a change, followed by a space before the Chinese. */
 /** `创建于 11月2日 10:29`, `Bob 创建于 …`: when, and by whom when not the user themselves. */
@@ -65,6 +73,7 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
   const { board } = useView();
   const t = board.task(id);
   const actions = useTaskActions();
+  const ai = useBuiltIn("ai");
   const color = useTaskColor();
   const commit = useCommit();
   const { snack } = useFeedback();
@@ -100,6 +109,7 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
   // In a folder shared with the user only to view: everything shows, nothing changes; a panel open
   // when it came to be so closes.
   const viewing = !!t && !board.editable(t.folder_id);
+  const listed = !!t && board.shows(t.folder_id, "tree");
   if ((closing || viewing) && panel) setPanel(null);
   const attachments = useAttachments(id, refer, link, add, !viewing);
   const linkDropped = useLinkDropped();
@@ -111,29 +121,26 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
   if (!t) return <div className="detail-empty">{tr("该事项已删除")}</div>;
   const status = board.status(t);
   const shared = board.sharedRoot(t.folder_id);
-  // None while paused, nor overdue (docs/design/repeat.md#暂停).
-  const countdown = t.due && status !== "paused" && t.done_at === null ? dueIn(t.due, now) : null;
+  // None while paused, nor overdue (docs/design/repeat.md#暂停); till the start of a span, till then.
+  const countdown = t.due && status !== "paused" && t.done_at === null ? (spanIn(t.due, now, status === "ready") ?? dueIn(t.due, now)) : null;
   // The deadline of a task after it that it is to make (docs/design/dates.md#后续的截止).
   const by = board.dueBy().get(t.id);
   const spent = took(t);
-  const found = t.completions && store.completedAt(t.id, t.completions.count);
-  // While it repeats, or done for good by that last time itself; not once the repeat ended otherwise,
-  // it was given up, or it was reopened and done again, which taking back an earlier time would undo
-  // too.
-  const takesBack = t.done_at === null ? t.due?.repeat !== undefined : !t.dropped && found !== undefined && found === store.doneBy(t.id);
-  const lastDone = takesBack ? found : undefined;
-  const undoLastDone = (m: MutationId) => {
-    const r = commit([{ op: "undo", mutation: m }]);
+  const lastDone = store.lastDone(t);
+  const undoLastDone = () => {
+    const r = commit([{ op: "completion.undo", task_id: t.id }]);
     if (r) snack({ text: tr("已撤销上一次完成"), action: tr("撤销"), onAction: () => undo(r.id) });
   };
   // The times a repeating task was done, also once it no longer repeats.
-  const record = (t.due?.repeat || t.completions) && (
+  const done = board.completionsOf(t);
+  const today = board.doneToday(t, isoDate(now));
+  const record = (t.due?.repeat || done) && (
     <Prop
       icon={CalendarCheck}
       label={tr("完成记录")}
-      value={completionsLabel(t, now)}
-      cls={t.completions ? "" : "muted"}
-      onClick={t.completions && !viewing ? () => setPanel("completions") : undefined}
+      value={completionsLabel(done, today, now)}
+      cls={done ? "" : "muted"}
+      onClick={done && !viewing ? () => setPanel("completions") : undefined}
     />
   );
 
@@ -144,9 +151,10 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
         <FolderPath
           board={board}
           folder={t.folder_id}
-          onClick={viewing ? undefined : () => setPanel("folder")}
+          // Out of the folder tree, it can't be moved, nor shown in its folder (docs/design/plugins/folders.md).
+          onClick={viewing || !listed ? undefined : () => setPanel("folder")}
           // On a phone, not while the folder is the page under the details.
-          onReveal={wide || location !== folderUrl(t.folder_id) ? () => actions.reveal(t) : undefined}
+          onReveal={listed && (wide || location !== folderUrl(t.folder_id)) ? () => actions.reveal(t) : undefined}
         />
         {t.number > 0 && <span className="d-number">{board.label(t)}</span>}
         <PluginTaskMenu task={t.id} />
@@ -166,7 +174,7 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
         )}
       </div>
       <div className="d-head" data-drag>
-        <Check status={status} color={color(t)} large pop={pop === t.id} onToggle={viewing ? undefined : () => actions.toggle(t)} />
+        <Check status={status} color={color(t)} large pop={pop.has(t.id)} onToggle={viewing ? undefined : () => actions.toggle(t)} />
         <div className="d-title-wrap">
           {viewing ? <h2 className="d-title">{t.title}</h2> : <Title key={t.id} task={t} onSave={(title) => update({ title })} />}
           <div className="d-status">
@@ -175,17 +183,17 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
             {status === "waiting" && board.waitingOn(t) > 0 && <span>{tr("尚有 {{count}} 项前置未完成", { count: board.waitingOn(t) })}</span>}
             {status === "waiting" && board.notStarted(t) && <span>{upperFirst(startLabel(t.start!, t.start_time, now))}</span>}
             {countdown && <span className={dueClass(t, now) === "overdue" ? "overdue" : undefined}>{countdown}</span>}
-            {t.due?.repeat && doneToday(t, isoDate(now)) && <span>{tr("今天已完成")}</span>}
+            {t.due?.repeat && today && <span>{tr("今天已完成")}</span>}
             {spent && <span>{tr("用时 {{v1}}", { v1: spent })}</span>}
             {by &&
               (t.due ? (
-                <span className="m-warn">{tr("晚于后续“{{title}}”的截止（{{v1}}）", { title: by.title, v1: formatDue(by.due, now) })}</span>
-              ) : (
-                <span>
-                  {by.due.time
-                    ? tr("后续“{{title}}”{{when}} 截止", { title: by.title, when: formatDue(by.due, now) })
-                    : tr("后续“{{title}}”{{when}}截止", { title: by.title, when: formatDue(by.due, now) })}
+                <span className="m-warn">
+                  {by.due.from
+                    ? tr("晚于后续“{{title}}”的开始（{{v1}}）", { title: by.title, v1: formatDue(by.due.from, now) })
+                    : tr("晚于后续“{{title}}”的截止（{{v1}}）", { title: by.title, v1: formatDue(by.due, now) })}
                 </span>
+              ) : (
+                <span>{byLabel(by, now)}</span>
               ))}
             {t.due?.repeat?.moved_from && <span>{tr("仅修改本次，原为{{v1}}", { v1: formatDue({ date: t.due.repeat.moved_from }, now) })}</span>}
           </div>
@@ -237,11 +245,16 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
           {record}
           {!viewing && (
             <>
+              {ai && readdable(board, t) && (
+                <button className="row end-repeat" onClick={() => actions.readd(t)}>
+                  <div className="row-inner">{tr("AI 重新添加")}</div>
+                </button>
+              )}
               <button className="row end-repeat" onClick={() => actions.copy(t)}>
                 <div className="row-inner">{tr("复制一份")}</div>
               </button>
               {lastDone && (
-                <button className="row end-repeat" onClick={() => undoLastDone(lastDone)}>
+                <button className="row end-repeat" onClick={undoLastDone}>
                   <div className="row-inner">{tr("撤销上一次完成")}</div>
                 </button>
               )}
@@ -290,7 +303,7 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
           onClose={() => setPanel(null)}
         />
       )}
-      {(panel === "due" || panel === "start") && (
+      {(panel === "due" || panel === "from" || panel === "start") && (
         <DatesEditor
           task={t}
           tab={panel}
@@ -314,8 +327,8 @@ export function Detail({ id, now, closing, onClose }: { id: TaskId; now: Date; c
           if (r) snack({ text: t.dropped ? tr("已修改放弃时间") : tr("已修改完成时间"), action: tr("撤销"), onAction: () => undo(r.id) });
         }} />
       )}
-      {panel === "completions" && t.completions && (
-        <Completions records={board.completions(t.id)} count={t.completions.count} now={now} onClose={() => setPanel(null)} onSave={(c, done) => {
+      {panel === "completions" && done && (
+        <Completions records={board.completions(t.id).filter((c) => !c.deleted)} count={done.count} now={now} onClose={() => setPanel(null)} onSave={(c, done) => {
           if (c.done === done) return;
           const r = commit(completionDateOps(board, t, c, done));
           if (r) snack({ text: tr("已修改完成日期"), action: tr("撤销"), onAction: () => undo(r.id) });
@@ -413,10 +426,10 @@ function Prop({ icon, label, value, cls = "", onClick }: { icon: LucideIcon; lab
 }
 
 /** `共 12 次，上次是昨天`, `共 12 次，今天已完成`. */
-function completionsLabel(t: Task, now: Date): string {
-  if (!t.completions) return tr("暂无完成记录");
-  const { count, last } = t.completions;
-  return tr("共 {{count}} 次，{{v1}}", { count, v1: doneToday(t, isoDate(now)) ? tr("今天已完成") : tr("上次是{{v1}}", { v1: formatDay(day(last).getTime(), now) }) });
+function completionsLabel(done: Task["completions"], today: boolean, now: Date): string {
+  if (!done) return tr("暂无完成记录");
+  const { count, last } = done;
+  return tr("共 {{count}} 次，{{v1}}", { count, v1: today ? tr("今天已完成") : tr("上次是{{v1}}", { v1: formatDay(day(last).getTime(), now) }) });
 }
 
 /** What is dropped on the details is for `take`, and files pasted while nothing that takes text has the

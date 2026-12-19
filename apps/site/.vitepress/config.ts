@@ -1,6 +1,7 @@
 // The website at juniexd.github.io/NextTodo (docs/deploy.md#官网): Chinese, and English under /en/ with the
 // same pages and anchors (docs/design/languages.md#官网readme-和更新日志).
 
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 
 const releases = "https://github.com/JunieXD/NextTodo/releases/latest";
@@ -10,8 +11,15 @@ export default defineConfig({
   base: "/NextTodo/",
   cleanUrls: true,
   head: [["link", { rel: "icon", type: "image/svg+xml", href: "/NextTodo/icon.svg" }]],
-  // The sponsor page's payment code and avatars go in the page itself (docs/deploy.md#赞助页).
-  vite: { build: { assetsInlineLimit: (file) => (file.includes("/sponsors/") ? true : undefined) } },
+  vite: {
+    // The sponsor page's payment code and avatars go in the page itself (docs/deploy.md#赞助页).
+    build: { assetsInlineLimit: (file) => (file.includes("/sponsors/") ? true : undefined) },
+    // "本页内容" folds under each second-level heading (theme/OutlineItem.vue), the way VitePress's docs
+    // say to override a component of the default theme.
+    resolve: {
+      alias: [{ find: /^.*\/VPDocOutlineItem\.vue$/, replacement: fileURLToPath(new URL("./theme/OutlineItem.vue", import.meta.url)) }],
+    },
+  },
   locales: {
     root: {
       label: "简体中文",

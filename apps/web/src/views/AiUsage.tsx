@@ -1,5 +1,6 @@
 // What the calls to the user's models took (docs/ai.md#用量): the last 30 days' sum on the AI settings
-// page, and the calls themselves, by time, kind and model, in a dialog.
+// page, and a plugin's own on its page; and the calls themselves, by time, kind, plugin and model, in a
+// dialog.
 
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -8,17 +9,21 @@ import type { AiCall } from "../api/types/AiCall";
 import type { AiUsage } from "../api/types/AiUsage";
 import type { AiUsageKind } from "../api/types/AiUsageKind";
 import type { AiUsageTotal } from "../api/types/AiUsageTotal";
+import type { PluginId } from "../api/types/PluginId";
 import { formatMoment } from "../domain/dates";
 import { Seg, Select } from "../ui/controls";
 import { Modal, forUser, useFeedback } from "../ui/feedback";
 import { useNow } from "../ui/hooks";
 import { Icon } from "../ui/icons";
 import { language, tr } from "../i18n";
+import { useView } from "../session";
+import { said } from "./plugin-switches";
 
 const KINDS: [AiUsageKind, string][] = [
   ["organize", tr("AI 添加")],
   ["tidy", tr("AI 整理事项")],
   ["test", tr("测试")],
+  ["plugin", tr("插件")],
 ];
 const kindName = (k: AiUsageKind) => KINDS.find(([v]) => v === k)![1];
 
@@ -35,12 +40,14 @@ function tokens(n: number | null): string {
 const secs = (ms: number) => tr("{{v1}} 秒", { v1: (ms / 1000).toFixed(1) });
 
 type Days = "7" | "30" | "90";
-/** Which calls: of the last few days; of a kind and a model, or all. */
-type Filter = { days: Days; kind: AiUsageKind | ""; model: string };
+/** Which calls: of the last few days; of a kind, a plugin and a model, or all. */
+type Filter = { days: Days; kind: AiUsageKind | ""; plugin: PluginId | ""; model: string };
+const ALL: Filter = { days: "30", kind: "", plugin: "", model: "" };
 
 const usage = (f: Filter, before?: number) => {
   const q = new URLSearchParams({ days: f.days });
   if (f.kind) q.set("kind", f.kind);
+  if (f.plugin) q.set("plugin", f.plugin);
   if (f.model) q.set("model", f.model);
   if (before !== undefined) q.set("before", String(before));
   return api<AiUsage>("GET", `/ai/usage?${q}`);
@@ -49,47 +56,67 @@ const usage = (f: Filter, before?: number) => {
 /** The group on the AI settings page; `here` when syncing through a drive, which each device keeps
  * its own of. `idle` once nothing on the page is being edited: what a test there took shows then. */
 export function AiUsageGroup({ here, idle }: { here: boolean; idle: boolean }) {
+  return (
+    <>
+      <h2 className="group-title">{tr("用量")}</h2>
+      <div className="group settings">
+        <UsageRow label={tr("调用记录")} of={ALL} idle={idle} />
+      </div>
+      {here && <p className="group-note">{tr("仅列出这台设备上的调用。")}</p>}
+    </>
+  );
+}
+
+/** On plugin `plugin`'s page, which may call the model. */
+export function PluginAiUsage({ plugin }: { plugin: PluginId }) {
+  return (
+    <div className="group settings">
+      <UsageRow label={tr("AI 调用记录")} of={{ ...ALL, kind: "plugin", plugin }} idle />
+    </div>
+  );
+}
+
+/** The last 30 days' sum of the calls `of` asks for, read once `idle`, opened for the calls. */
+function UsageRow({ label, of, idle }: { label: string; of: Filter; idle: boolean }) {
   const { snack } = useFeedback();
   const [total, setTotal] = useState<AiUsageTotal>();
   const [open, setOpen] = useState(false);
+  const { kind, plugin } = of;
   useEffect(() => {
     if (open || !idle) return;
     let live = true;
-    usage({ days: "30", kind: "", model: "" }).then(
+    usage({ ...ALL, kind, plugin }).then(
       (u) => live && setTotal(u.total),
       (e) => live && snack(forUser(tr("读取用量"), e)),
     );
     return () => {
       live = false;
     };
-  }, [open, idle, snack]);
+  }, [open, idle, kind, plugin, snack]);
   return (
     <>
-      <h2 className="group-title">{tr("用量")}</h2>
-      <div className="group settings">
-        <button className="row" onClick={() => setOpen(true)}>
-          <div className="row-inner">
-            <span className="folder-main">
-              <span>{tr("调用记录")}</span>
-              {total && <span className="folder-sub">{total.calls ? tr("近 30 天 {{count}} 次 · 输入 {{v1}} · 输出 {{v2}}", { count: total.calls, v1: tokens(total.input_tokens), v2: tokens(total.output_tokens) }) : tr("近 30 天暂无调用")}</span>}
-            </span>
-            <span className="chev">
-              <Icon of={ChevronRight} size={18} />
-            </span>
-          </div>
-        </button>
-      </div>
-      {here && <p className="group-note">{tr("仅列出这台设备上的调用。")}</p>}
-      {open && <Calls onClose={() => setOpen(false)} />}
+      <button className="row" onClick={() => setOpen(true)}>
+        <div className="row-inner">
+          <span className="folder-main">
+            <span>{label}</span>
+            {total && <span className="folder-sub">{total.calls ? tr("近 30 天 {{count}} 次 · 输入 {{v1}} · 输出 {{v2}}", { count: total.calls, v1: tokens(total.input_tokens), v2: tokens(total.output_tokens) }) : tr("近 30 天暂无调用")}</span>}
+          </span>
+          <span className="chev">
+            <Icon of={ChevronRight} size={18} />
+          </span>
+        </div>
+      </button>
+      {open && <Calls of={of} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-/** The calls, latest first, a page at a time, each opened for all it took. */
-function Calls({ onClose }: { onClose(): void }) {
+/** The calls, latest first, a page at a time, each opened for all it took; at first those `of` asks for. */
+function Calls({ of, onClose }: { of: Filter; onClose(): void }) {
   const { snack } = useFeedback();
   const now = useNow();
-  const [filter, setFilter] = useState<Filter>({ days: "30", kind: "", model: "" });
+  const { board } = useView();
+  const [filter, setFilter] = useState<Filter>(of);
   /** The calls of the filter `of`: the last answer, kept while another filter's is asked for, so that the
    * dialog doesn't empty meanwhile. */
   const [shown, setShown] = useState<{ of: Filter; usage: AiUsage } | null>(null);
@@ -129,6 +156,9 @@ function Calls({ onClose }: { onClose(): void }) {
   // The one picked stays a choice in days it was not used.
   const u = shown?.usage;
   const models = [...new Set([...(u?.models ?? []), ...(filter.model ? [filter.model] : [])])].sort();
+  const named = new Map(board.snapshot.plugins.flatMap((p) => (p.package?.manifest.permissions?.includes("ai") ? [[p.id, said(p.package.manifest.name)] as const] : [])));
+  const pluginName = (id: PluginId) => named.get(id) ?? id;
+  const plugins = [...new Set([...named.keys(), ...(filter.plugin ? [filter.plugin] : [])])].map((id): [PluginId, string] => [id, pluginName(id)]);
   const t = u?.total;
   return (
     <Modal title={tr("调用记录")} onClose={onClose} wide>
@@ -145,7 +175,8 @@ function Calls({ onClose }: { onClose(): void }) {
         />
       </div>
       <div className="group">
-        <Select<AiUsageKind | ""> look="row" label={tr("种类")} items={[["", tr("全部")], ...KINDS]} value={filter.kind} onChange={(kind) => set({ kind })} />
+        <Select<AiUsageKind | ""> look="row" label={tr("种类")} items={[["", tr("全部")], ...KINDS]} value={filter.kind} onChange={(kind) => set({ kind, plugin: "" })} />
+        {filter.kind === "plugin" && <Select<PluginId | ""> look="row" label={tr("插件")} items={[["", tr("全部")], ...plugins]} value={filter.plugin} onChange={(plugin) => set({ plugin })} />}
         <Select look="row" label={tr("模型")} items={[["", tr("全部")], ...models.map((m): [string, string] => [m, m])]} value={filter.model} onChange={(model) => set({ model })} />
       </div>
       {t && (
@@ -160,7 +191,7 @@ function Calls({ onClose }: { onClose(): void }) {
               <button className="row-inner" aria-expanded={opened === c.id} onClick={() => setOpened(opened === c.id ? null : c.id)}>
                 <span className="folder-main">
                   <span>
-                    {kindName(c.kind)} · {c.model}
+                    {c.plugin ? tr("插件“{{name}}”", { name: pluginName(c.plugin) }) : kindName(c.kind)} · {c.model}
                   </span>
                   <span className="folder-sub">
                     {formatMoment(c.at, now)}

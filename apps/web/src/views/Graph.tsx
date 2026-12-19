@@ -19,7 +19,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "./graph.css";
-import { Check as CheckIcon, CirclePlay, Clock, Folder as FolderIcon, Link } from "lucide-react";
+import { Check as CheckIcon, Link } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { FolderId } from "../api/types/FolderId";
 import type { Task } from "../api/types/Task";
@@ -29,7 +29,7 @@ import { type Edge, lineage, scene } from "../domain/graph";
 import { useCountdown, useView } from "../session";
 import { useBack } from "../ui/back";
 import { useFeedback, useFloor } from "../ui/feedback";
-import { Icon, Inbound } from "../ui/icons";
+import { Hourglass, Clock, Folder as FolderIcon, Icon, Inbound } from "../ui/icons";
 import { blockTint } from "../ui/tint";
 import { useTaskActions } from "./actions";
 import { useTaskColor } from "./folder-look";
@@ -41,6 +41,8 @@ import { useSelection, useShowing } from "./nav";
 import { dueClass } from "./rows";
 import { Avatars } from "./share";
 import { textScale } from "../text-scale";
+import { useGraphLines } from "../theme";
+import { useKeptOn } from "../kept";
 import { tr } from "../i18n";
 
 const NODE_HEIGHT = 60;
@@ -61,6 +63,10 @@ export default function Graph(props: { folder: FolderId | null; across: boolean;
   );
 }
 
+/** The chips over the graph, as last set on this device. */
+const SHOW_DONE = "nexttodo.graphDone";
+const SHOW_SUB = "nexttodo.graphSub";
+
 function Canvas({ folder, across, now }: { folder: FolderId | null; across: boolean; now: Date }) {
   const { board } = useView();
   const { flash } = useMarks();
@@ -76,10 +82,11 @@ function Canvas({ folder, across, now }: { folder: FolderId | null; across: bool
   const viewing = !board.editable(folder);
   const wrap = useRef<HTMLDivElement>(null);
   const placed = useRef(false);
-  const [done, setDone] = useState(false);
-  // A completed task to show is shown with the others.
+  const [doneKept, keepDone] = useKeptOn(SHOW_DONE);
+  const [done, setDone] = useState(doneKept);
+  // A completed task to show is shown with the others, this time only.
   if (showing && showing.done_at !== null && !done) setDone(true);
-  const [sub, setSub] = useState(false);
+  const [sub, setSub] = useKeptOn(SHOW_SUB);
   const [picked, setPicked] = useState<TaskId | null>(null);
   const [connect, setConnect] = useState<{ from: TaskId | null } | null>(null);
   // Linking stops if the folder is shared with the user only to view from now on.
@@ -102,11 +109,12 @@ function Canvas({ folder, across, now }: { folder: FolderId | null; across: bool
 
   // Lay out again only when the shape changes, not when a title, a status or the list order does.
   const shape = JSON.stringify([ids, sorted, node]);
+  const lines = useGraphLines();
   const [laid, setLaid] = useState<Layout | null>(null);
   useEffect(() => {
     let current = true;
     const [ids, edges, node] = JSON.parse(shape) as [TaskId[], Edge[], Size];
-    void layout(ids, edges, node, across).then((l) => {
+    void layout(ids, edges, node, across, lines).then((l) => {
       if (!current) return;
       if (!placed.current && ids.length) {
         // Start at full size, or a little smaller if then it all fits; centred if it fits, from the
@@ -121,7 +129,7 @@ function Canvas({ folder, across, now }: { folder: FolderId | null; across: bool
     return () => {
       current = false;
     };
-  }, [shape, across, flow]);
+  }, [shape, across, lines, flow]);
 
   // A task just added with the bar, and one to show: once a layout has it, it flashes and, out of
   // view, is brought into it, clear of what floats over the bottom of the graph on phones: the bar and
@@ -201,7 +209,7 @@ function Canvas({ folder, across, now }: { folder: FolderId | null; across: bool
     if (!outside && status === "waiting" && board.notStarted(t)) {
       meta = (
         <span className="n-meta">
-          <Icon of={CirclePlay} size={12} />
+          <Icon of={Hourglass} size={12} />
           {upperFirst(startLabel(t.start!, t.start_time, now))}
         </span>
       );
@@ -270,7 +278,7 @@ function Canvas({ folder, across, now }: { folder: FolderId | null; across: bool
       <div className="graph-area">
         {across && add}
         <div className="graph-tools">
-          {chip(done, setDone, tr("显示已完成"))}
+          {chip(done, (on) => (setDone(on), keepDone(on)), tr("显示已完成"))}
           {board.subfolders(folder).length > 0 && chip(sub, setSub, tr("包含子文件夹"))}
           {across && !viewing && (
             <>
@@ -307,7 +315,15 @@ function Canvas({ folder, across, now }: { folder: FolderId | null; across: bool
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             className={viewing ? "viewing" : undefined}
-            onEdgeClick={viewing ? undefined : (_, e) => unlink(e.source, e.target)}
+            onEdgeClick={
+              viewing
+                ? undefined
+                : (event, clicked) => {
+                    const id = nearest(event.clientX, event.clientY, clicked.id);
+                    const e = edges.find((e) => e.id === id)!;
+                    void unlink(e.source, e.target);
+                  }
+            }
             onPaneClick={() => setPicked(null)}
             nodesDraggable={false}
             nodesConnectable={false}
@@ -360,6 +376,25 @@ function TaskNodeView({ data, width, height }: NodeProps<TaskNode>) {
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </>
   );
+}
+
+/** Of the dependency `clicked`, whose wide hit area took a click at `x`, `y`, and those whose hit areas are there
+ * too, the one whose line is nearest it: lines close together, as straight or elbowed ones into one task run, share
+ * where a click lands, the one drawn last on top. */
+function nearest(x: number, y: number, clicked: string): string {
+  const lines = new Set([clicked, ...document.elementsFromPoint(x, y).flatMap((el) => el.closest<SVGGElement>(".react-flow__edge")?.dataset.id ?? [])]);
+  if (lines.size === 1) return clicked;
+  let best = { id: clicked, far: Infinity };
+  for (const id of lines) {
+    const path = document.querySelector<SVGPathElement>(`.react-flow__edge[data-id="${CSS.escape(id)}"] .react-flow__edge-path`)!;
+    const screen = path.getScreenCTM()!;
+    for (let at = 0, length = path.getTotalLength(); at <= length; at += 2) {
+      const p = path.getPointAtLength(at).matrixTransform(screen);
+      const far = Math.hypot(p.x - x, p.y - y);
+      if (far < best.far) best = { id, far };
+    }
+  }
+  return best.id;
 }
 
 function DepEdgeView({ data }: EdgeProps<DepEdge>) {

@@ -7,14 +7,15 @@ use nexttodo_core::board::Snapshot;
 use nexttodo_core::holidays::Region;
 use nexttodo_core::model::{
     AiJob, AiJobId, Attachment, AttachmentId, BuiltIn, Change, Completion, Completions, DataKey, Date, Dependency, Device, DeviceId,
-    DeviceName, Due, Enabled, Every, FileId, FileSize, Folder, FolderId, Holder, Language, MediaType, Monthdays, NoteText, Period, Person,
-    Plugin, PluginBadge, PluginData, PluginId, Prefs, Release, Remind, ReminderHandle, Repeat, RepeatFrom, RepeatUnit, Role, Share,
-    SortKey, Tag, Task, TaskId, Time, Weekdays,
+    DeviceName, Due, DueFrom, Enabled, Every, FileId, FileSize, Folder, FolderId, Holder, Language, MediaType, Monthdays, NoteText, Period,
+    Person, Plugin, PluginBadge, PluginData, PluginFolder, PluginId, PluginMark, Prefs, Release, Remind, ReminderHandle, Repeat,
+    RepeatFrom, RepeatUnit, Role, Share, SortKey, Tag, Task, TaskId, Time, Weekdays,
 };
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use serde::{Deserialize, Serialize};
 
-const FOLDER_COLUMNS: &str = "id, parent_id, name, sort_key, created_at, updated_at, color, icon, description, sort_by";
+const FOLDER_COLUMNS: &str =
+    "id, parent_id, name, sort_key, created_at, updated_at, color, icon, description, sort_by, plugin, access, show";
 const JOB_COLUMNS: &str =
     "id, folder_id, kind, text, local_time, state, error, suggestions, created_at, updated_at, reminders, day, time, apply, to_tidy, chat";
 /// Attachments, with what their files are.
@@ -22,7 +23,7 @@ const ATTACHMENTS: &str =
     "SELECT a.id, a.task_id, a.job_id, a.name, f.type, f.size, a.created_at, a.file_id FROM attachments a JOIN files f ON f.id = a.file_id";
 macro_rules! task_columns {
     () => {
-        "id, number, folder_id, title, description, done_at, due_date, due_time, reminders, sort_key, created_at, updated_at, created_via, updated_via, repeat_every, repeat_unit, repeat_from, repeat_days, completion_count, last_completed, repeat_monthdays, start_date, created_by, updated_by, start_time, repeat_until, repeat_lunar, due_after, unlocked_on, dropped, repeat_legal, start_reminders, remind_at, repeat_moved_from, tags, repeat_region, paused"
+        "id, number, folder_id, title, description, done_at, due_date, due_time, reminders, sort_key, created_at, updated_at, created_via, updated_via, repeat_every, repeat_unit, repeat_from, repeat_days, completion_count, last_completed, repeat_monthdays, start_date, created_by, updated_by, start_time, repeat_until, repeat_lunar, due_after, unlocked_on, dropped, repeat_legal, start_reminders, remind_at, repeat_moved_from, tags, repeat_region, paused, due_from_date, due_from_time, due_from_reminders"
     };
 }
 const TASK_COLUMNS: &str = task_columns!();
@@ -52,6 +53,13 @@ fn folder_row(r: &Row) -> rusqlite::Result<Folder> {
         sort_by: r.get(9)?,
         created_at: r.get(4)?,
         updated_at: r.get(5)?,
+        plugin: match (r.get(10)?, r.get(11)?) {
+            (Some(id), Some(access)) => {
+                let show: Option<String> = r.get(12)?;
+                Some(PluginFolder { id, access, show: show.map(|s| json(12, &s)).transpose()? })
+            }
+            _ => None,
+        },
     })
 }
 
@@ -82,6 +90,13 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
         (Some(count), Some(last)) => Some(Completions { count, last }),
         _ => None,
     };
+    let from = match r.get::<_, Option<Date>>(37)? {
+        Some(d) => Some(
+            DueFrom::new(d, r.get(38)?, json_list(r, 39)?)
+                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(39, rusqlite::types::Type::Text, e.into()))?,
+        ),
+        None => None,
+    };
     let due_after: Option<String> = r.get(27)?;
     let assignees: String = r.get("assignees")?;
     Ok(Task {
@@ -104,7 +119,7 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
         remind_at: json_list(r, 32)?,
         tags: json_list(r, 34)?,
         due: date
-            .map(|date| Due::new(date, time, reminders, repeat))
+            .map(|date| Due::new(date, time, reminders, repeat, from))
             .transpose()
             .map_err(|e| rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, e.into()))?,
         completions,
@@ -129,6 +144,10 @@ fn json_list<T: serde::de::DeserializeOwned>(r: &Row, i: usize) -> rusqlite::Res
 }
 
 /// A list as JSON for a column, none when empty.
+fn json<T: serde::de::DeserializeOwned>(i: usize, s: &str) -> rusqlite::Result<T> {
+    serde_json::from_str(s).map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e)))
+}
+
 fn json_column<T: serde::Serialize>(list: &[T]) -> Option<String> {
     (!list.is_empty()).then(|| serde_json::to_string(list).expect("a list serializes"))
 }
@@ -175,7 +194,7 @@ fn dep_row(r: &Row) -> rusqlite::Result<Dependency> {
 }
 
 fn completion_row(r: &Row) -> rusqlite::Result<Completion> {
-    Ok(Completion { task_id: r.get(0)?, due: r.get(1)?, done: r.get(2)?, again: r.get(3)? })
+    Ok(Completion { task_id: r.get(0)?, due: r.get(1)?, done: r.get(2)?, again: r.get(3)?, deleted: r.get(4)? })
 }
 
 fn attachment_row(r: &Row) -> rusqlite::Result<Attachment> {
@@ -247,24 +266,70 @@ fn due_columns(due: &Option<Due>) -> DueColumns<'_> {
     (Some(&d.date), at.map(|at| &at.time), reminders, every, unit, from, days, monthdays, until, lunar, legal, moved_from)
 }
 
+/// The columns of the start of a due date's span: its date, time and reminders.
+fn from_columns(due: &Option<Due>) -> (Option<&Date>, Option<&Time>, Option<String>) {
+    let Some(f) = due.as_ref().and_then(|d| d.from.as_ref()) else { return (None, None, None) };
+    let reminders = f.reminders();
+    (Some(&f.date), f.time(), (!reminders.is_empty()).then(|| serde_json::to_string(&reminders).expect("reminders are JSON")))
+}
+
 /// A folder and its owner.
 pub fn load_folder(c: &Connection, id: FolderId) -> rusqlite::Result<Option<(Folder, String)>> {
-    c.query_row(&format!("SELECT {FOLDER_COLUMNS}, owner_id FROM folders WHERE id = ?1"), [id], |r| Ok((folder_row(r)?, r.get(10)?)))
+    c.query_row(&format!("SELECT {FOLDER_COLUMNS}, owner_id FROM folders WHERE id = ?1"), [id], |r| Ok((folder_row(r)?, r.get(13)?)))
         .optional()
 }
+
+/// As `Folder::named_among`, and the index `folders_name` (migration 078).
+const NAMED_AMONG: &str = "CASE WHEN access = 'hidden' OR instr(show, '\"tree\"') = 0 THEN plugin ELSE '' END";
 
 /// Whether another folder next to `f` already has its name.
 pub fn folder_name_taken(c: &Connection, owner: &str, f: &Folder) -> rusqlite::Result<bool> {
     c.query_row(
-        "SELECT EXISTS (SELECT 1 FROM folders WHERE owner_id = ?1 AND parent_id IS ?2 AND name = ?3 AND id <> ?4)",
-        params![owner, f.parent_id, f.name, f.id],
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM folders WHERE owner_id = ?1 AND parent_id IS ?2 AND name = ?3 AND id <> ?4
+             AND {NAMED_AMONG} = ?5)"
+        ),
+        params![owner, f.parent_id, f.name, f.id, f.named_among()],
         |r| r.get(0),
     )
 }
 
 /// The names of `owner`'s folders at the root.
-pub fn root_folder_names(c: &Connection, owner: &str) -> rusqlite::Result<HashSet<String>> {
-    c.prepare("SELECT name FROM folders WHERE owner_id = ?1 AND parent_id IS NULL")?.query_map([owner], |r| r.get(0))?.collect()
+pub fn root_folder_names(c: &Connection, owner: &str) -> rusqlite::Result<HashSet<(String, String)>> {
+    c.prepare(&format!("SELECT {NAMED_AMONG}, name FROM folders WHERE owner_id = ?1 AND parent_id IS NULL"))?
+        .query_map([owner], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
+/// Whether `owner` has a plugin's hidden folder (docs/design/plugins/folders.md).
+pub fn has_hidden_folders(c: &Connection, owner: &str) -> rusqlite::Result<bool> {
+    c.query_row("SELECT EXISTS (SELECT 1 FROM folders WHERE owner_id = ?1 AND access = 'hidden')", [owner], |r| r.get(0))
+}
+
+/// The plugin's fenced folder `id` is, or is in: view-only, hidden, or not in the folder tree, at the root
+/// (docs/design/plugins/folders.md).
+pub fn plugin_area(c: &Connection, id: FolderId) -> rusqlite::Result<Option<PluginFolder>> {
+    c.query_row(
+        "WITH RECURSIVE up(id, parent_id, plugin, access, show) AS (
+             SELECT id, parent_id, plugin, access, show FROM folders WHERE id = ?1
+             UNION ALL SELECT f.id, f.parent_id, f.plugin, f.access, f.show FROM folders f JOIN up ON f.id = up.parent_id)
+         SELECT plugin, access, show FROM up
+         WHERE parent_id IS NULL
+           AND (access IN ('view', 'hidden') OR (access = 'edit' AND instr(show, '\"tree\"') = 0))",
+        [id],
+        |r| {
+            let show: Option<String> = r.get(2)?;
+            Ok(PluginFolder { id: r.get(0)?, access: r.get(1)?, show: show.map(|s| json(2, &s)).transpose()? })
+        },
+    )
+    .optional()
+}
+
+/// The folders plugin `plugin` made its own among `owner`'s.
+pub fn plugin_folders(c: &Connection, owner: &str, plugin: &PluginId) -> rusqlite::Result<Vec<FolderId>> {
+    c.prepare("SELECT id FROM folders WHERE owner_id = ?1 AND plugin = ?2 ORDER BY id")?
+        .query_map(params![owner, plugin], |r| r.get(0))?
+        .collect()
 }
 
 pub fn folder_id_taken(c: &Connection, id: FolderId) -> rusqlite::Result<bool> {
@@ -274,18 +339,52 @@ pub fn folder_id_taken(c: &Connection, id: FolderId) -> rusqlite::Result<bool> {
 pub fn insert_folder(c: &Connection, owner: &str, f: &Folder) -> rusqlite::Result<()> {
     // Its owner's, as is everything in it: one shared with others too.
     c.execute(
-        "INSERT INTO folders (owner_id, id, parent_id, name, sort_key, created_at, updated_at, color, icon, description, sort_by)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![owner, f.id, f.parent_id, f.name, f.sort_key, f.created_at, f.updated_at, f.color, f.icon, f.description, f.sort_by],
+        "INSERT INTO folders (owner_id, id, parent_id, name, sort_key, created_at, updated_at, color, icon, description, sort_by, plugin, access, show)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            owner,
+            f.id,
+            f.parent_id,
+            f.name,
+            f.sort_key,
+            f.created_at,
+            f.updated_at,
+            f.color,
+            f.icon,
+            f.description,
+            f.sort_by,
+            f.plugin.as_ref().map(|p| &p.id),
+            f.plugin.as_ref().map(|p| p.access),
+            shown_in(f)
+        ],
     )?;
     Ok(())
 }
 
+/// Where what is in folder `f` shows, as kept: everywhere when null.
+fn shown_in(f: &Folder) -> Option<String> {
+    f.plugin.as_ref()?.show.as_ref().map(|s| serde_json::to_string(s).expect("plain data"))
+}
+
 pub fn update_folder(c: &Connection, f: &Folder) -> rusqlite::Result<()> {
     c.execute(
-        "UPDATE folders SET parent_id = ?2, name = ?3, sort_key = ?4, updated_at = ?5, color = ?6, icon = ?7, description = ?8, sort_by = ?9
+        "UPDATE folders SET parent_id = ?2, name = ?3, sort_key = ?4, updated_at = ?5, color = ?6, icon = ?7, description = ?8, sort_by = ?9,
+             plugin = ?10, access = ?11, show = ?12
          WHERE id = ?1",
-        params![f.id, f.parent_id, f.name, f.sort_key, f.updated_at, f.color, f.icon, f.description, f.sort_by],
+        params![
+            f.id,
+            f.parent_id,
+            f.name,
+            f.sort_key,
+            f.updated_at,
+            f.color,
+            f.icon,
+            f.description,
+            f.sort_by,
+            f.plugin.as_ref().map(|p| &p.id),
+            f.plugin.as_ref().map(|p| p.access),
+            shown_in(f)
+        ],
     )?;
     Ok(())
 }
@@ -302,7 +401,8 @@ pub fn subtree_folders(c: &Connection, id: FolderId) -> rusqlite::Result<Vec<Fol
     all(
         c,
         &format!(
-            "{SUBTREE} SELECT f.id, f.parent_id, f.name, f.sort_key, f.created_at, f.updated_at, f.color, f.icon, f.description, f.sort_by
+            "{SUBTREE} SELECT f.id, f.parent_id, f.name, f.sort_key, f.created_at, f.updated_at, f.color, f.icon, f.description, f.sort_by,
+                 f.plugin, f.access, f.show
              FROM folders f JOIN sub ON f.id = sub.id ORDER BY sub.depth DESC"
         ),
         [id],
@@ -370,9 +470,10 @@ pub fn task_id_taken(c: &Connection, id: TaskId) -> rusqlite::Result<bool> {
 
 pub fn insert_task(c: &Connection, owner: &str, t: &Task) -> rusqlite::Result<()> {
     let (date, time, remind, every, unit, from, days, monthdays, until, lunar, legal, moved_from) = due_columns(&t.due);
+    let (from_date, from_time, from_remind) = from_columns(&t.due);
     c.execute(
         &format!(
-            "INSERT INTO tasks (owner_id, {TASK_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)"
+            "INSERT INTO tasks (owner_id, {TASK_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)"
         ),
         params![
             owner,
@@ -412,7 +513,10 @@ pub fn insert_task(c: &Connection, owner: &str, t: &Task) -> rusqlite::Result<()
             moved_from,
             json_column(&t.tags),
             legal.filter(|&r| r != Region::CHINA),
-            t.paused
+            t.paused,
+            from_date,
+            from_time,
+            from_remind
         ],
     )?;
     set_assignees(c, t)
@@ -420,13 +524,15 @@ pub fn insert_task(c: &Connection, owner: &str, t: &Task) -> rusqlite::Result<()
 
 pub fn update_task(c: &Connection, owner: &str, t: &Task) -> rusqlite::Result<()> {
     let (date, time, remind, every, unit, from, days, monthdays, until, lunar, legal, moved_from) = due_columns(&t.due);
+    let (from_date, from_time, from_remind) = from_columns(&t.due);
     c.execute(
         "UPDATE tasks SET folder_id = ?2, title = ?3, description = ?4, done_at = ?5, due_date = ?6, due_time = ?7,
          reminders = ?8, sort_key = ?9, updated_at = ?10, updated_via = ?11, repeat_every = ?12, repeat_unit = ?13,
          repeat_from = ?14, repeat_days = ?15, completion_count = ?16, last_completed = ?17, repeat_monthdays = ?18,
          start_date = ?19, updated_by = ?20, owner_id = ?21, number = ?22, start_time = ?23, repeat_until = ?24, repeat_lunar = ?25,
          due_after = ?26, unlocked_on = ?27, dropped = ?28, repeat_legal = ?29, start_reminders = ?30, remind_at = ?31,
-         repeat_moved_from = ?32, tags = ?33, repeat_region = ?34, paused = ?35 WHERE id = ?1",
+         repeat_moved_from = ?32, tags = ?33, repeat_region = ?34, paused = ?35, due_from_date = ?36, due_from_time = ?37,
+         due_from_reminders = ?38 WHERE id = ?1",
         params![
             t.id,
             t.folder_id,
@@ -462,7 +568,10 @@ pub fn update_task(c: &Connection, owner: &str, t: &Task) -> rusqlite::Result<()
             moved_from,
             json_column(&t.tags),
             legal.filter(|&r| r != Region::CHINA),
-            t.paused
+            t.paused,
+            from_date,
+            from_time,
+            from_remind
         ],
     )?;
     set_assignees(c, t)
@@ -548,7 +657,7 @@ pub fn delete_dependency(c: &Connection, d: &Dependency) -> rusqlite::Result<()>
 /// The record of the time task `task` was due on `due`, done that time for the `again`th time over.
 pub fn load_completion(c: &Connection, task: TaskId, due: &Date, again: u32) -> rusqlite::Result<Option<Completion>> {
     c.query_row(
-        "SELECT task_id, due_date, done_on, again FROM completions WHERE task_id = ?1 AND due_date = ?2 AND again = ?3",
+        "SELECT task_id, due_date, done_on, again, deleted FROM completions WHERE task_id = ?1 AND due_date = ?2 AND again = ?3",
         params![task, due, again],
         completion_row,
     )
@@ -562,9 +671,11 @@ pub fn next_again(c: &Connection, task: TaskId, due: &Date) -> rusqlite::Result<
     })
 }
 
+/// The record of the latest time task `task` was done, deleted or not: what its `completions` goes by.
 pub fn latest_completion(c: &Connection, task: TaskId) -> rusqlite::Result<Option<Completion>> {
     c.query_row(
-        "SELECT task_id, due_date, done_on, again FROM completions WHERE task_id = ?1 ORDER BY done_on DESC, due_date DESC, again DESC LIMIT 1",
+        "SELECT task_id, due_date, done_on, again, deleted FROM completions WHERE task_id = ?1
+         ORDER BY done_on DESC, due_date DESC, again DESC LIMIT 1",
         [task],
         completion_row,
     )
@@ -572,7 +683,12 @@ pub fn latest_completion(c: &Connection, task: TaskId) -> rusqlite::Result<Optio
 }
 
 pub fn task_completions(c: &Connection, task: TaskId) -> rusqlite::Result<Vec<Completion>> {
-    all(c, "SELECT task_id, due_date, done_on, again FROM completions WHERE task_id = ?1 ORDER BY due_date, again", [task], completion_row)
+    all(
+        c,
+        "SELECT task_id, due_date, done_on, again, deleted FROM completions WHERE task_id = ?1 ORDER BY due_date, again",
+        [task],
+        completion_row,
+    )
 }
 
 /// The records of the tasks in the subtree rooted at `id`.
@@ -580,7 +696,7 @@ pub fn subtree_completions(c: &Connection, id: FolderId) -> rusqlite::Result<Vec
     all(
         c,
         &format!(
-            "{SUBTREE} SELECT task_id, due_date, done_on, again FROM completions
+            "{SUBTREE} SELECT task_id, due_date, done_on, again, deleted FROM completions
              WHERE task_id IN (SELECT id FROM tasks WHERE folder_id IN (SELECT id FROM sub)) ORDER BY task_id, due_date, again"
         ),
         [id],
@@ -590,8 +706,8 @@ pub fn subtree_completions(c: &Connection, id: FolderId) -> rusqlite::Result<Vec
 
 pub fn insert_completion(c: &Connection, r: &Completion) -> rusqlite::Result<()> {
     c.execute(
-        "INSERT INTO completions (task_id, due_date, again, done_on) VALUES (?1, ?2, ?3, ?4)",
-        params![r.task_id, r.due, r.again, r.done],
+        "INSERT INTO completions (task_id, due_date, again, done_on, deleted) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![r.task_id, r.due, r.again, r.done, r.deleted],
     )?;
     Ok(())
 }
@@ -774,35 +890,44 @@ pub fn delete_device(c: &Connection, id: DeviceId) -> rusqlite::Result<()> {
 }
 
 fn plugin_row(r: &Row) -> rusqlite::Result<Plugin> {
-    fn json<T: serde::de::DeserializeOwned>(i: usize, s: &str) -> rusqlite::Result<T> {
-        serde_json::from_str(s).map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e)))
-    }
-    let (on, package): (String, Option<String>) = (r.get(1)?, r.get(2)?);
-    Ok(Plugin { id: r.get(0)?, on: json(1, &on)?, package: package.map(|p| json(2, &p)).transpose()? })
+    let (on, package, scope): (String, Option<String>, Option<String>) = (r.get(1)?, r.get(2)?, r.get(3)?);
+    Ok(Plugin {
+        id: r.get(0)?,
+        on: json(1, &on)?,
+        package: package.map(|p| json(2, &p)).transpose()?,
+        scope: scope.map(|s| json(3, &s)).transpose()?,
+        auto_update: r.get(4)?,
+    })
 }
 
 /// The user's plugins whose being on is set.
 pub fn plugins(c: &Connection, owner: &str) -> rusqlite::Result<Vec<Plugin>> {
-    all(c, r#"SELECT id, "on", package FROM plugins WHERE owner_id = ?1 ORDER BY id"#, [owner], plugin_row)
+    all(c, r#"SELECT id, "on", package, scope, auto_update FROM plugins WHERE owner_id = ?1 ORDER BY id"#, [owner], plugin_row)
 }
 
 /// Every user's plugins installed from GitHub, and whose each is.
 pub fn github_plugins(c: &Connection) -> rusqlite::Result<Vec<(String, Plugin)>> {
-    let plugins = all(c, r#"SELECT id, "on", package, owner_id FROM plugins WHERE package IS NOT NULL ORDER BY id"#, [], |r| {
-        Ok((r.get(3)?, plugin_row(r)?))
-    })?;
+    let plugins =
+        all(c, r#"SELECT id, "on", package, scope, auto_update, owner_id FROM plugins WHERE package IS NOT NULL ORDER BY id"#, [], |r| {
+            Ok((r.get(5)?, plugin_row(r)?))
+        })?;
     Ok(plugins.into_iter().filter(|(_, p): &(String, Plugin)| p.id.github()).collect())
 }
 
 pub fn load_plugin(c: &Connection, owner: &str, id: &PluginId) -> rusqlite::Result<Option<Plugin>> {
-    c.query_row(r#"SELECT id, "on", package FROM plugins WHERE owner_id = ?1 AND id = ?2"#, params![owner, id], plugin_row).optional()
+    c.query_row(
+        r#"SELECT id, "on", package, scope, auto_update FROM plugins WHERE owner_id = ?1 AND id = ?2"#,
+        params![owner, id],
+        plugin_row,
+    )
+    .optional()
 }
 
 /// Turns built-in plugin `b` on where `on` says, unless it is so: the change, if any.
 pub fn set_plugin(c: &Connection, owner: &str, b: BuiltIn, on: Enabled) -> rusqlite::Result<Option<Change<Plugin>>> {
     let id = PluginId::from(b);
     let before = load_plugin(c, owner, &id)?;
-    let after = Plugin { id, on, package: None };
+    let after = Plugin { id, on, package: None, scope: None, auto_update: true };
     if before.as_ref() == Some(&after) {
         return Ok(None);
     }
@@ -822,13 +947,15 @@ fn plugin_files(p: Option<&Plugin>) -> HashSet<FileId> {
 /// `before` kept no longer from `now` on.
 pub fn put_plugin(c: &Connection, owner: &str, before: Option<&Plugin>, after: &Plugin, now: i64) -> rusqlite::Result<()> {
     c.execute(
-        r#"INSERT INTO plugins (owner_id, id, "on", package) VALUES (?1, ?2, ?3, ?4)
-           ON CONFLICT (owner_id, id) DO UPDATE SET "on" = ?3, package = ?4"#,
+        r#"INSERT INTO plugins (owner_id, id, "on", package, scope, auto_update) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+           ON CONFLICT (owner_id, id) DO UPDATE SET "on" = ?3, package = ?4, scope = ?5, auto_update = ?6"#,
         params![
             owner,
             after.id,
             serde_json::to_string(&after.on).expect("plain data"),
-            after.package.as_ref().map(|p| serde_json::to_string(p).expect("plain data"))
+            after.package.as_ref().map(|p| serde_json::to_string(p).expect("plain data")),
+            after.scope.as_ref().map(|s| serde_json::to_string(s).expect("plain data")),
+            after.auto_update
         ],
     )?;
     let (was, is) = (plugin_files(before), plugin_files(Some(after)));
@@ -844,6 +971,8 @@ pub fn put_plugin(c: &Connection, owner: &str, before: Option<&Plugin>, after: &
 /// Deletes plugin `p`: the files of its packages are unused from `now` on.
 pub fn delete_plugin(c: &Connection, owner: &str, p: &Plugin, now: i64) -> rusqlite::Result<()> {
     c.execute("DELETE FROM plugins WHERE owner_id = ?1 AND id = ?2", params![owner, p.id])?;
+    // What agents asked of it goes too: none of it runs when it comes back.
+    c.execute("DELETE FROM plugin_runs WHERE owner_id = ?1 AND plugin_id = ?2", params![owner, p.id])?;
     plugin_files(Some(p)).into_iter().try_for_each(|f| unused(c, f, now))
 }
 
@@ -869,9 +998,22 @@ pub fn data_of(c: &Connection, owner: &str, plugin: &PluginId) -> rusqlite::Resu
     )
 }
 
-/// Whether plugin `plugin` keeps anything, installed or removed with its data kept.
+/// Whether plugin `plugin` keeps anything, installed or removed with its data kept: data, or hidden
+/// folders (docs/design/plugins/folders.md).
 pub fn has_plugin_data(c: &Connection, owner: &str, plugin: &PluginId) -> rusqlite::Result<bool> {
-    c.query_row("SELECT EXISTS (SELECT 1 FROM plugin_data WHERE owner_id = ?1 AND plugin_id = ?2)", params![owner, plugin], |r| r.get(0))
+    c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM plugin_data WHERE owner_id = ?1 AND plugin_id = ?2)
+             OR EXISTS (SELECT 1 FROM folders WHERE owner_id = ?1 AND plugin = ?2 AND access = 'hidden')",
+        params![owner, plugin],
+        |r| r.get(0),
+    )
+}
+
+/// The plugins that keep anything, as `has_plugin_data`, by ID.
+pub fn plugins_keeping(c: &Connection, owner: &str) -> rusqlite::Result<Vec<PluginId>> {
+    c.prepare("SELECT plugin_id FROM plugin_data WHERE owner_id = ?1 UNION SELECT plugin FROM folders WHERE owner_id = ?1 AND access = 'hidden' ORDER BY 1")?
+        .query_map([owner], |r| r.get(0))?
+        .collect()
 }
 
 pub fn load_plugin_data(c: &Connection, owner: &str, plugin: &PluginId, key: &DataKey) -> rusqlite::Result<Option<PluginData>> {
@@ -908,10 +1050,10 @@ pub fn delete_plugin_data(c: &Connection, owner: &str, d: &PluginData) -> rusqli
 }
 
 fn plugin_badge_row(r: &Row) -> rusqlite::Result<PluginBadge> {
-    Ok(PluginBadge { plugin: r.get(0)?, task: r.get(1)?, text: r.get(2)?, color: r.get(3)? })
+    Ok(PluginBadge { plugin: r.get(0)?, task: r.get(1)?, text: r.get(2)?, color: r.get(3)?, place: r.get(4)?, rank: r.get(5)? })
 }
 
-const BADGES: &str = "SELECT plugin_id, task_id, text, color FROM plugin_badges";
+const BADGES: &str = "SELECT plugin_id, task_id, text, color, place, rank FROM plugin_badges";
 
 /// The user's plugins' badges, on whichever tasks.
 pub fn plugin_badges(c: &Connection, owner: &str) -> rusqlite::Result<Vec<PluginBadge>> {
@@ -922,9 +1064,9 @@ pub fn plugin_badges(c: &Connection, owner: &str) -> rusqlite::Result<Vec<Plugin
 pub fn task_badges(c: &Connection, task: TaskId) -> rusqlite::Result<Vec<(String, PluginBadge)>> {
     all(
         c,
-        "SELECT plugin_id, task_id, text, color, owner_id FROM plugin_badges WHERE task_id = ?1 ORDER BY owner_id, plugin_id",
+        "SELECT plugin_id, task_id, text, color, place, rank, owner_id FROM plugin_badges WHERE task_id = ?1 ORDER BY owner_id, plugin_id",
         [task],
-        |r| Ok((r.get(4)?, plugin_badge_row(r)?)),
+        |r| Ok((r.get(6)?, plugin_badge_row(r)?)),
     )
 }
 
@@ -933,11 +1075,11 @@ pub fn subtree_badges(c: &Connection, id: FolderId) -> rusqlite::Result<Vec<(Str
     all(
         c,
         &format!(
-            "{SUBTREE} SELECT plugin_id, task_id, text, color, owner_id FROM plugin_badges
+            "{SUBTREE} SELECT plugin_id, task_id, text, color, place, rank, owner_id FROM plugin_badges
              WHERE task_id IN (SELECT id FROM tasks WHERE folder_id IN (SELECT id FROM sub)) ORDER BY task_id, owner_id, plugin_id"
         ),
         [id],
-        |r| Ok((r.get(4)?, plugin_badge_row(r)?)),
+        |r| Ok((r.get(6)?, plugin_badge_row(r)?)),
     )
 }
 
@@ -957,15 +1099,56 @@ pub fn load_plugin_badge(c: &Connection, owner: &str, plugin: &PluginId, task: T
 
 pub fn put_plugin_badge(c: &Connection, owner: &str, b: &PluginBadge) -> rusqlite::Result<()> {
     c.execute(
-        "INSERT INTO plugin_badges (owner_id, plugin_id, task_id, text, color) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (owner_id, plugin_id, task_id) DO UPDATE SET text = ?4, color = ?5",
-        params![owner, b.plugin, b.task, b.text, b.color],
+        "INSERT INTO plugin_badges (owner_id, plugin_id, task_id, text, color, place, rank) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (owner_id, plugin_id, task_id) DO UPDATE SET text = ?4, color = ?5, place = ?6, rank = ?7",
+        params![owner, b.plugin, b.task, b.text, b.color, b.place, b.rank],
     )?;
     Ok(())
 }
 
 pub fn delete_plugin_badge(c: &Connection, owner: &str, b: &PluginBadge) -> rusqlite::Result<()> {
     c.execute("DELETE FROM plugin_badges WHERE owner_id = ?1 AND plugin_id = ?2 AND task_id = ?3", params![owner, b.plugin, b.task])?;
+    Ok(())
+}
+
+fn plugin_mark_row(r: &Row) -> rusqlite::Result<PluginMark> {
+    Ok(PluginMark { plugin: r.get(0)?, day: r.get(1)?, text: r.get(2)?, color: r.get(3)? })
+}
+
+const MARKS: &str = "SELECT plugin_id, day, text, color FROM plugin_marks";
+
+/// The user's plugins' marks.
+pub fn plugin_marks(c: &Connection, owner: &str) -> rusqlite::Result<Vec<PluginMark>> {
+    all(c, &format!("{MARKS} WHERE owner_id = ?1 ORDER BY day, plugin_id"), [owner], plugin_mark_row)
+}
+
+/// Plugin `plugin`'s marks.
+pub fn marks_of(c: &Connection, owner: &str, plugin: &PluginId) -> rusqlite::Result<Vec<PluginMark>> {
+    all(c, &format!("{MARKS} WHERE owner_id = ?1 AND plugin_id = ?2 ORDER BY day"), params![owner, plugin], plugin_mark_row)
+}
+
+/// How many days plugin `plugin` marks.
+pub fn count_marks(c: &Connection, owner: &str, plugin: &PluginId) -> rusqlite::Result<usize> {
+    c.query_row("SELECT count(*) FROM plugin_marks WHERE owner_id = ?1 AND plugin_id = ?2", params![owner, plugin], |r| r.get::<_, i64>(0))
+        .map(|n| n as usize)
+}
+
+pub fn load_plugin_mark(c: &Connection, owner: &str, plugin: &PluginId, day: &Date) -> rusqlite::Result<Option<PluginMark>> {
+    c.query_row(&format!("{MARKS} WHERE owner_id = ?1 AND plugin_id = ?2 AND day = ?3"), params![owner, plugin, day], plugin_mark_row)
+        .optional()
+}
+
+pub fn put_plugin_mark(c: &Connection, owner: &str, m: &PluginMark) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO plugin_marks (owner_id, plugin_id, day, text, color) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (owner_id, plugin_id, day) DO UPDATE SET text = ?4, color = ?5",
+        params![owner, m.plugin, m.day, m.text, m.color],
+    )?;
+    Ok(())
+}
+
+pub fn delete_plugin_mark(c: &Connection, owner: &str, m: &PluginMark) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM plugin_marks WHERE owner_id = ?1 AND plugin_id = ?2 AND day = ?3", params![owner, m.plugin, m.day])?;
     Ok(())
 }
 
@@ -1314,6 +1497,12 @@ pub fn known_by(c: &Connection, user: &str) -> rusqlite::Result<Vec<String>> {
 
 /// All a user can see, in id order: their own data, and the folders shared with them, which there
 /// have no parent.
+/// What the user and their agents see: the snapshot without plugins' hidden folders
+/// (docs/design/plugins/folders.md). The devices get all of it, for the plugins.
+pub fn shown(c: &Connection, user: &str) -> rusqlite::Result<Snapshot> {
+    Ok(snapshot(c, user)?.shown())
+}
+
 pub fn snapshot(c: &Connection, user: &str) -> rusqlite::Result<Snapshot> {
     let shares: Vec<(FolderId, String)> = c
         .prepare_cached(
@@ -1338,17 +1527,22 @@ pub fn snapshot(c: &Connection, user: &str) -> rusqlite::Result<Snapshot> {
     ids.sort();
     ids.dedup();
     let people = people(c, ids)?;
+    let mut folders = all(
+        c,
+        &format!(
+            "{SHARED} SELECT id, CASE WHEN id IN (SELECT folder_id FROM members WHERE user_id = ?1) THEN NULL ELSE parent_id END,
+                 name, sort_key, created_at, updated_at, color, icon, description, sort_by, plugin, access, show
+             FROM folders WHERE owner_id = ?1 OR id IN shared ORDER BY id"
+        ),
+        [user],
+        folder_row,
+    )?;
+    // Shared from within a plugin's fenced folder, it is as that one (docs/api.md#共享).
+    for f in folders.iter_mut().filter(|f| f.plugin.is_none() && shares.iter().any(|s| s.folder_id == f.id && s.owner != user)) {
+        f.plugin = plugin_area(c, f.id)?;
+    }
     Ok(Snapshot {
-        folders: all(
-            c,
-            &format!(
-                "{SHARED} SELECT id, CASE WHEN id IN (SELECT folder_id FROM members WHERE user_id = ?1) THEN NULL ELSE parent_id END,
-                     name, sort_key, created_at, updated_at, color, icon, description, sort_by
-                 FROM folders WHERE owner_id = ?1 OR id IN shared ORDER BY id"
-            ),
-            [user],
-            folder_row,
-        )?,
+        folders,
         tasks,
         dependencies: all(
             c,
@@ -1362,7 +1556,7 @@ pub fn snapshot(c: &Connection, user: &str) -> rusqlite::Result<Snapshot> {
         completions: all(
             c,
             &format!(
-                "{SHARED} SELECT task_id, due_date, done_on, again FROM completions
+                "{SHARED} SELECT task_id, due_date, done_on, again, deleted FROM completions
                  WHERE task_id IN (SELECT id FROM tasks WHERE {visible}) ORDER BY task_id, due_date, again"
             ),
             [user],
@@ -1393,6 +1587,7 @@ pub fn snapshot(c: &Connection, user: &str) -> rusqlite::Result<Snapshot> {
             [user],
             plugin_badge_row,
         )?,
+        plugin_marks: plugin_marks(c, user)?,
         reminder_handles: all(
             c,
             &format!("{SHARED} {HANDLES} WHERE owner_id = ?1 AND task_id IN (SELECT id FROM tasks WHERE {visible}) ORDER BY task_id"),

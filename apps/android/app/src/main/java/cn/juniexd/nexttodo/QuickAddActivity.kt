@@ -29,7 +29,9 @@ class QuickAddActivity : BridgeActivity() {
         if (bridge == null) return
         OldWebView.version(this)?.let { return OldWebView.show(this, it) }
         bridge.webView.setBackgroundColor(Color.TRANSPARENT)
-        open()
+        // Posted: with a downloaded build, Capacitor has also posted a load of its first page
+        // (Bridge.setServerBasePath), which would replace the card if it ran after this one.
+        bridge.webView.post { open() }
     }
 
     /** Opened again while still here, behind a window that did not cover it all: anew, with what is

@@ -18,4 +18,9 @@ actor: string | null,
 /**
  * The plugin that made it, through `nt.apply`.
  */
-plugin: PluginId | null, effects: Array<Effect>, created_at: number, };
+plugin: PluginId | null, effects: Array<Effect>, 
+/**
+ * Where in `effects` what went on in plugins' hidden folders is, which only the plugins are told of
+ * (docs/design/plugins/folders.md).
+ */
+hidden?: Array<number>, created_at: number, };

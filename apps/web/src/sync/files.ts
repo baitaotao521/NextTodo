@@ -16,7 +16,7 @@ import { allStaged, withdraw, withdrawn, withdrawnGone } from "./drafts";
 import { exclusive } from "./locks";
 import { all, db, outbox, unqueue } from "./persist";
 import type { Store } from "./store";
-import { tr } from "../i18n";
+import { tr, UserError } from "../i18n";
 
 /** What is known of a file kept. */
 interface FileInfo {
@@ -147,7 +147,11 @@ export class Files {
     const tx = d.transaction(["files", "fileInfo"], "readwrite");
     const key = [this.user, id];
     const info: FileInfo = { size: blob.size, uploaded, shown: Date.now() };
-    await Promise.all([tx.objectStore("files").put(blob, key), tx.objectStore("fileInfo").put(info, key), tx.done]);
+    // WebKit refuses files in a private window's storage (Safari's private browsing), with this error alone.
+    const kept = tx.objectStore("files").put(blob, key).catch((e: unknown) => {
+      throw e instanceof DOMException && e.name === "UnknownError" ? new UserError(tr("浏览器拒绝保存文件，无痕窗口请改用普通窗口打开")) : e;
+    });
+    await Promise.all([kept, tx.objectStore("fileInfo").put(info, key), tx.done]);
   }
 
   /** Changes what is known of file `id` as it is when written: other tabs change it too. */

@@ -14,7 +14,10 @@ object AppIcon {
     private fun prefs(context: Context) = context.getSharedPreferences("app_icon", Context.MODE_PRIVATE)
 
     /** The icon chosen to show next, or else the one shown. */
-    fun chosen(context: Context) = prefs(context).getString(CHOSEN, null) ?: iconOf(entries(context, 0).first())
+    fun chosen(context: Context) = prefs(context).getString(CHOSEN, null) ?: iconOf(shown(context))
+
+    /** The launcher entry enabled, whose icon shows. */
+    fun shown(context: Context) = entries(context, 0).first()
 
     fun choose(context: Context, icon: String) {
         require(entries(context, PackageManager.MATCH_DISABLED_COMPONENTS).any { iconOf(it) == icon }) { "no app icon $icon" }

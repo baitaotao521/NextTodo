@@ -5,11 +5,13 @@ import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
+import androidx.core.content.PermissionChecker
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.TimeZone
@@ -51,8 +53,11 @@ object DeviceCalendar {
 
     private fun prefs(context: Context) = context.getSharedPreferences("calendar", Context.MODE_PRIVATE)
 
-    private fun allowed(context: Context) = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
-        .all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    /** Whether the calendars may be read and written: the permissions granted, and not turned down by the system's
+     * app ops, as HyperOS's permission manager may do to reads alone. Reads then come back empty while writes go
+     * through: taken for none there, the own calendar would be made again at each update, and the events with it. */
+    fun allowed(context: Context) = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        .all { PermissionChecker.checkSelfPermission(context, it) == PermissionChecker.PERMISSION_GRANTED }
 
     /** Where the events go, if anywhere. Writing ends when a calendar of the device's has gone, as with
      * the account removed, or may no longer be written to; what was written stays noted, for `clear`
@@ -104,9 +109,9 @@ object DeviceCalendar {
         prefs(context).edit().putString(TARGET, value).commit()
     }
 
-    /** Deletes the events written, in the own calendar also those not noted, and the own calendar
-     * unless another app added events to it, keeping where to write: as when signing out. The own calendar goes
-     * whoever made it, such as an earlier install of the app. Without the permission nothing goes,
+    /** Deletes the events written, in the own calendars also those not noted, and each own calendar
+     * unless another app added events to it, keeping where to write: as when signing out. The own calendars go
+     * whoever made them, such as an earlier install of the app. Without the permission nothing goes,
      * and what was written stays noted: the next update, once allowed, deletes what is no longer
      * wanted. */
     @Synchronized
@@ -115,8 +120,7 @@ object DeviceCalendar {
         val ids = written(context).values
         val noted = if (ids.isEmpty()) "" else " OR ${Events._ID} IN (${ids.joinToString()})"
         context.contentResolver.delete(Events.CONTENT_URI, "(${Events.CUSTOM_APP_PACKAGE} = ? AND $OWN)$noted", arrayOf(MARK, *OWN_ARGS))
-        val others = context.contentResolver.query(Events.CONTENT_URI, arrayOf(Events._ID), "$OWN AND ${Events.DELETED} = 0", OWN_ARGS, null)!!.use { it.count }
-        if (others == 0) context.contentResolver.delete(asOwner(Calendars.CONTENT_URI), OWN, OWN_ARGS)
+        dropEmpty(context, owned(context))
         prefs(context).edit().remove(WRITTEN).commit()
     }
 
@@ -124,7 +128,12 @@ object DeviceCalendar {
      * was written, or is no longer there, as when the user deleted or changed it, is written again. */
     @Synchronized
     fun update(context: Context, events: String) {
-        val target = target(context) ?: return
+        val target = target(context)
+        if (target == null) {
+            // Turned off while the calendars could not be read: what was written goes once they can.
+            if (prefs(context).contains(WRITTEN)) clear(context)
+            return
+        }
         if (!allowed(context)) return
         val calendar = when (target) {
             Target.Own -> own(context)
@@ -171,12 +180,35 @@ object DeviceCalendar {
 
     private fun event(id: Long) = ContentUris.withAppendedId(Events.CONTENT_URI, id)
 
-    /** The app's own calendar, made if there is none. Read-only to calendar apps, which then neither
-     * add events to it nor change the app's: changes there would not reach the tasks. */
+    /** The app's own calendar, made if there is none. Copies of it, made while reads came back empty, go,
+     * with the app's events in them, but for those another app added events to. */
     private fun own(context: Context): Long {
-        context.contentResolver.query(Calendars.CONTENT_URI, arrayOf(Calendars._ID), OWN, OWN_ARGS, null)!!.use {
-            if (it.moveToFirst()) return it.getLong(0)
+        val calendars = owned(context)
+        val copies = calendars.drop(1)
+        if (copies.isNotEmpty()) {
+            context.contentResolver.delete(Events.CONTENT_URI, "${Events.CALENDAR_ID} IN (${copies.joinToString()}) AND ${Events.CUSTOM_APP_PACKAGE} = ?", arrayOf(MARK))
+            dropEmpty(context, copies)
         }
+        return calendars.firstOrNull() ?: make(context)
+    }
+
+    /** The app's own calendars, the first made first: one, but for copies. */
+    private fun owned(context: Context): List<Long> =
+        context.contentResolver.query(Calendars.CONTENT_URI, arrayOf(Calendars._ID), OWN, OWN_ARGS, Calendars._ID)!!.use {
+            buildList { while (it.moveToNext()) add(it.getLong(0)) }
+        }
+
+    /** Deletes those of the app's own `calendars` no events are left in. */
+    private fun dropEmpty(context: Context, calendars: List<Long>) {
+        for (id in calendars) {
+            val left = context.contentResolver.query(Events.CONTENT_URI, arrayOf(Events._ID), "${Events.CALENDAR_ID} = ? AND ${Events.DELETED} = 0", arrayOf("$id"), null)!!.use { it.count }
+            if (left == 0) context.contentResolver.delete(asOwner(Calendars.CONTENT_URI), "$OWN AND ${Calendars._ID} = ?", arrayOf(*OWN_ARGS, "$id"))
+        }
+    }
+
+    /** Makes the app's own calendar. Read-only to calendar apps, which then neither add events to it nor
+     * change the app's: changes there would not reach the tasks. */
+    private fun make(context: Context): Long {
         val values = ContentValues().apply {
             put(Calendars.ACCOUNT_NAME, ACCOUNT)
             put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
@@ -204,15 +236,23 @@ object DeviceCalendar {
         return o.keys().asSequence().associateWith { o.getLong(it) }
     }
 
-    /** A date alone is that day's all-day event; one with a time, an event at that moment, here. */
+    /** A date alone is that day's all-day event; one with a time, an event at that moment, here; one with a span
+     * (`due.from`), from its start, all-day from the day it starts for one of dates (docs/android.md#写入系统日历). */
     private fun parse(events: String): Map<String, Event> {
         val list = JSONArray(events)
         return (0 until list.length()).associate { i ->
             val o = list.getJSONObject(i)
             val due = Due.from(o.getJSONObject("due"))
+            val from = due.spanStart
             val (start, end) = when (val time = due.time) {
-                null -> due.date.atStartOfDay(ZoneOffset.UTC).let { it to it.plusDays(1) }
-                else -> due.date.atTime(time).atZone(ZoneId.systemDefault()).let { it to it }
+                null -> (from ?: due).date.atStartOfDay(ZoneOffset.UTC) to due.date.plusDays(1).atStartOfDay(ZoneOffset.UTC)
+                else -> {
+                    val at = { d: LocalDate, t: LocalTime -> d.atTime(t).atZone(ZoneId.systemDefault()) }
+                    val end = at(due.date, time)
+                    // A start in the hour the clocks skip comes out an hour later, maybe past the end: the moment alone then.
+                    val begin = from?.time?.let { at(from.date, it) }?.takeIf { it.isBefore(end) }
+                    (begin ?: end) to end
+                }
             }
             o.getString("task") to Event(o.getString("title"), o.getString("description"), start.toInstant().toEpochMilli(), end.toInstant().toEpochMilli(), due.time == null)
         }

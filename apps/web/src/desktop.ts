@@ -20,6 +20,9 @@ import { digestTime } from "./builtins";
 import { cardShown, onRemindSettings, remindAgain, telling } from "./remind-settings";
 import type { Store } from "./sync/store";
 import { invoke } from "./native";
+import { busy } from "./reload";
+import { typing } from "./ui/typing";
+import { signedIn } from "./plugins/auth";
 import type { Scheme } from "./theme";
 
 /** Changes coming close together are handled once, at most this long after the first: a stream of
@@ -31,6 +34,11 @@ type Digest = { at: number; title: string; body: string; task: null };
 
 /** What the app shows, on the reminder card too: a task's reminder, as the phones take it, or a digest. */
 export type Reminder = DeviceReminder | Digest;
+
+/** What is on the reminder card: a reminder, or a plugin's notification (docs/desktop.md#弹窗提醒). */
+export type OnCard = Reminder | DeviceNotice;
+
+export const isNotice = (c: OnCard): c is DeviceNotice => "key" in c;
 
 /** Whether `r`'s task is still to start `now`, by this computer's clock. */
 export const starts = (r: DeviceReminder, now: Date) => r.start !== null && new Date(`${r.start}T${r.start_time ?? "00:00"}`) > now;
@@ -54,10 +62,11 @@ const doneFromCard = (r: DeviceReminder): Op[] => [{ op: "task.update", id: r.ta
  * the app takes the first handover as which of those it kept from before are still wanted, and shows
  * those missed meanwhile (docs/desktop.md#提醒). Asked anew as one comes due, hands them over once it has
  * `caughtUp` again. A handover that fails is reported to `failed`; the next change tries again. Tasks done
- * on the reminder card are marked done by `commit`. Returns how to stop and clear them. */
+ * on the reminder card are marked done by `commit`; the buttons of the plugins' notifications clicked there go to
+ * `notices.tap`, by the links they would open. Returns how to stop and clear them. */
 export function watch(
   store: Store,
-  notices: Notices,
+  notices: Notices & { tap(link: string): void },
   settled: Promise<void>,
   caughtUp: () => Promise<void>,
   commit: (ops: Op[]) => void,
@@ -94,7 +103,8 @@ export function watch(
   const shown = () => document.visibilityState === "visible" && changed();
   const unsubscribe = store.subscribe(changed);
   const unset = onRemindSettings(changed);
-  const unnoticed = notices.on(changed);
+  // At once: one a plugin takes back in the moments before it comes would come still, its window up.
+  const unnoticed = notices.on(() => void (handing && update().catch(failed)));
   // At once: a reminder due in the meantime would say what it is of.
   const unwatch = onLock(() => void (handing && update().catch(failed)));
   document.addEventListener("visibilitychange", shown);
@@ -139,9 +149,20 @@ export function watch(
       }
     })
     .catch(failed);
+  const tapped = getCurrentWindow()
+    .listen<string>("notice-tapped", ({ payload }) => {
+      try {
+        notices.tap(payload);
+      } catch (e) {
+        failed(e);
+      }
+    })
+    .catch(failed);
   const widgets = desktopWidget.onChange((removed) => {
     if (removed) {
       localStorage.removeItem(widgetPageKey(removed));
+      localStorage.removeItem(widgetThroughKey(removed));
+      localStorage.removeItem(widgetLockedKey(removed));
       widgetRemoved(removed);
     }
   });
@@ -160,6 +181,7 @@ export function watch(
     (await asked)?.();
     (await completed)?.();
     (await handled)?.();
+    (await tapped)?.();
     // Those due but not shown yet go too.
     await invoke("clear_reminders", { made: notices.made() });
   };
@@ -174,14 +196,13 @@ export const inWidget = widgetLabel !== null;
  * same, rather than the main window. */
 export const inPanel = label === "panel" || inWidget;
 
+/** In the app on Windows 10, as the app tells its pages (src-tauri/src/lib.rs): the panel's page draws its
+ * rounded corners there (docs/desktop.md#菜单栏小窗). */
+export const windows10 = app === "desktop" && window.nexttodoWindows10 === true;
+
 /** Whether the desktop can show through this window, in the system's material (docs/ui/themes.md#玻璃): the
- * main window, on macOS, and on Windows from 11, whose builds WebView2 gives as platform version 13 on. */
-export const desktopShows: Promise<boolean> =
-  app !== "desktop" || inPanel || desktopOs === "Linux"
-    ? Promise.resolve(false)
-    : desktopOs === "macOS"
-      ? Promise.resolve(true)
-      : (navigator.userAgentData?.getHighEntropyValues(["platformVersion"]).then((v) => Number(v.platformVersion.split(".")[0]) >= 13) ?? Promise.resolve(false));
+ * main window, on macOS, and on Windows from 11. */
+export const desktopShows = app === "desktop" && !inPanel && (desktopOs === "macOS" || (desktopOs === "Windows" && !windows10));
 
 /** Has the desktop show through this window, as light or dark as the page's `scheme`; or not, without one. */
 export async function showDesktop(scheme: Scheme | undefined) {
@@ -196,17 +217,18 @@ export async function showDesktop(scheme: Scheme | undefined) {
 export const setLanguage = (language: Language) => invoke<void>("set_language", { language });
 
 /** The reminder card's (docs/desktop.md#弹窗提醒): what is on it, which its page is told has changed, and
- * what is done with each, which takes it off. Placed `height` high once drawn, it shows; closed, the tray
- * keeps what is on it. */
+ * what is done with each, which takes it off: a plugin's notification's button `tap`ped, its plugin's background
+ * hears of it. Placed `height` high once drawn, it shows; closed, the tray keeps what is on it. */
 export const reminderCard = {
-  list: () => invoke<Reminder[]>("reminder_cards"),
+  list: () => invoke<OnCard[]>("reminder_cards"),
   onChange: (changed: () => void) => getCurrentWindow().listen("cards-changed", changed),
   place: (height: number) => invoke<void>("place_card", { height }),
   close: () => invoke<void>("close_card"),
-  dismiss: (r: Reminder) => invoke<void>("dismiss_card", { task: r.task, at: r.at }),
+  dismiss: (c: OnCard) => (isNotice(c) ? invoke<void>("dismiss_notice", { key: c.key, made: c.made }) : invoke<void>("dismiss_card", { task: c.task, at: c.at })),
   complete: (r: DeviceReminder) => invoke<void>("complete_card", { task: r.task, at: r.at }),
-  snooze: (r: DeviceReminder, minutes: number) => invoke<void>("snooze_card", { task: r.task, at: r.at, minutes }),
-  open: (r: Reminder) => invoke<void>("open_card", { task: r.task, at: r.at }),
+  snooze: (r: DeviceReminder, until: number) => invoke<void>("snooze_card", { task: r.task, at: r.at, until }),
+  open: (c: OnCard) => (isNotice(c) ? invoke<void>("open_notice", { key: c.key, made: c.made }) : invoke<void>("open_card", { task: c.task, at: c.at })),
+  tap: (n: DeviceNotice, action: number) => invoke<void>("tap_notice", { key: n.key, made: n.made, action }),
 };
 
 /** Shows `path` in the main window: the panel's task or page, which it closes for. */
@@ -328,15 +350,20 @@ export function whenRemoved(f: () => Promise<boolean>) {
 }
 
 /** Listens, each window only to what is sent to it: the panel for being opened, to quick add; the main
- * window for what to show, from the panel or a click on a reminder, and for the menu's 锁定, which
- * with no lock set opens its settings; a widget for being removed. */
+ * window for what to show, from the panel, a click on a reminder or a plugin's notification come, for a
+ * plugin's sign-in on another site coming back, and for the menu's 锁定, which with no lock set opens its
+ * settings; a widget for being removed. */
 export async function listen() {
   const here = getCurrentWindow();
   if (inWidget) return void (await here.listen("widget-remove", async () => (await beforeRemove()) && (await invoke("close_widget"))));
   // Not under what covers it, the details or a list, which it shows again as they were.
   if (inPanel) return void (await here.listen("shown", () => document.querySelector(".sheet") || navigate(`${location.pathname}?add`, { replace: true })));
   // Each time anew, for the page to show it over a search (views/Desktop.tsx).
-  await here.listen<string>("open", (e) => navigate(e.payload, { state: { opened: Date.now() } }));
+  const open = (path: string) => navigate(path, { state: { opened: Date.now() } });
+  await here.listen<string>("open", (e) => open(e.payload));
+  await here.listen<string>("oauth", (e) => signedIn(new URLSearchParams(e.payload)));
+  // Come up for a plugin's notification, it stays where something is typed or asked, the notification on the card.
+  await here.listen<string>("bring", (e) => busy() || open(e.payload));
   await here.listen("lock", () => (privacyLock() ? lockNow() : void openMain("/settings/lock")));
 }
 
@@ -355,12 +382,18 @@ declare global {
   interface Window {
     /** The page a desktop widget just added was chosen to show, set by the app as it opens it. */
     nexttodoFirstPage?: string;
+    /** Set by the app on Windows 10. */
+    nexttodoWindows10?: true;
     /** WebView2's, in the Windows app. */
     chrome?: { webview: { postMessageWithAdditionalObjects(message: string, objects: File[]): void } };
   }
 }
 
 export const widgetPageKey = (label: string) => `nexttodo.widgetPage.${label}`;
+/** Kept while the pointer goes through the widget `label` (widget.ts). */
+export const widgetThroughKey = (label: string) => `nexttodo.widgetThrough.${label}`;
+/** Kept while the widget `label` is locked in place (widget.ts). */
+export const widgetLockedKey = (label: string) => `nexttodo.widgetLocked.${label}`;
 
 type Widgets = { labels: string[]; full: boolean; dock: boolean };
 
@@ -384,12 +417,9 @@ export function reportUse() {
   // Not taken for out of use: the page may have loaded again while in use.
   let was: boolean | undefined;
   const check = () => {
-    const a = document.activeElement;
-    const typing =
-      a instanceof HTMLTextAreaElement || (a instanceof HTMLInputElement && !["checkbox", "radio", "button"].includes(a.type)) || (a instanceof HTMLElement && a.isContentEditable);
     const now =
       document.querySelector(".sheet[aria-modal]") !== null ||
-      (document.hasFocus() && (typing || document.querySelector("[role=menu], [role=dialog], [role=alertdialog]") !== null));
+      (document.hasFocus() && (typing() || document.querySelector("[role=menu], [role=dialog], [role=alertdialog]") !== null));
     if (now === was) return;
     was = now;
     void invoke("widget_in_use", { inUse: now });
@@ -405,41 +435,49 @@ export function reportUse() {
 /** A way into the edge of the screen or out, as the app tells a widget's page (docs/desktop.md#桌面小组件,
  * 贴边收起), in logical pixels: from and to how far on the way in, of which the window goes `travel`, then
  * each end of the strip left in sight, `strip` wide, goes `cut`; the window `side` long along the edge;
- * over `ms` from when it `started`, in milliseconds since 1970. */
-type Way = { edge: "left" | "right" | "top"; from: number; to: number; travel: number; cut: number; strip: number; side: number; ms: number; started: number };
+ * over `ms` milliseconds, of which `elapsed` had gone as the app told it. */
+type Way = { edge: "left" | "right" | "top"; from: number; to: number; travel: number; cut: number; strip: number; side: number; ms: number; elapsed: number };
 
 /** As the card's corners (styles/desktop.css). */
 const RADIUS = 12;
 
+/** The strip along the page's side at `edge`, which stays in sight, `k` cut off each end, and `i` in from its
+ * ends and the side away from the edge (CSS pixels, page `w` by `h`). */
+function strip(edge: Way["edge"], w: number, h: number, k: number, i: number) {
+  const r = RADIUS - i;
+  return edge === "left"
+    ? `M0 ${k + i}H${w - i - r}A${r} ${r} 0 0 1 ${w - i} ${k + i + r}V${h - k - i - r}A${r} ${r} 0 0 1 ${w - i - r} ${h - k - i}H0Z`
+    : edge === "right"
+      ? `M${w} ${k + i}V${h - k - i}H${i + r}A${r} ${r} 0 0 1 ${i} ${h - k - i - r}V${k + i + r}A${r} ${r} 0 0 1 ${i + r} ${k + i}Z`
+      : `M${k + i} 0H${w - k - i}V${h - i - r}A${r} ${r} 0 0 1 ${w - k - i - r} ${h - i}H${k + i + r}A${r} ${r} 0 0 1 ${k + i} ${h - i - r}Z`;
+}
+
 /** What of the page is drawn, `k` cut off each end of the strip `c` wide along its side at `edge`, which
  * stays in sight: the rest whole, should the window be moving yet (CSS pixels, page `w` by `h`). */
 function clip(edge: Way["edge"], w: number, h: number, c: number, k: number) {
-  const r = RADIUS;
-  const [rest, strip] =
-    edge === "left"
-      ? [`M0 0H${w - c}V${h}H0Z`, `M0 ${k}H${w - r}A${r} ${r} 0 0 1 ${w} ${k + r}V${h - k - r}A${r} ${r} 0 0 1 ${w - r} ${h - k}H0Z`]
-      : edge === "right"
-        ? [`M${c} 0H${w}V${h}H${c}Z`, `M${w} ${k}V${h - k}H${r}A${r} ${r} 0 0 1 0 ${h - k - r}V${k + r}A${r} ${r} 0 0 1 ${r} ${k}Z`]
-        : [`M0 0H${w}V${h - c}H0Z`, `M${k} 0H${w - k}V${h - r}A${r} ${r} 0 0 1 ${w - k - r} ${h}H${k + r}A${r} ${r} 0 0 1 ${k} ${h - r}Z`];
-  return `path("${rest}${strip}")`;
+  const rest = edge === "left" ? `M0 0H${w - c}V${h}H0Z` : edge === "right" ? `M${c} 0H${w}V${h}H${c}Z` : `M0 0H${w}V${h - c}H0Z`;
+  return `path("${rest}${strip(edge, w, h, k, 0)}")`;
 }
 
 /** Shortens the strip of this widget left in sight at the edge to a bar, tinting it, and back, as the
- * app moves the window: on the same curve and the same clock; drawn anew as the page is sized anew, by
+ * app moves the window: on the same curve, from the same start; drawn anew as the page is sized anew, by
  * the text size say. */
 export async function followDock() {
   const root = document.documentElement;
   let way: Way | undefined;
+  /** When `way` started on this page's clock, which drifts from the system's by seconds a day. */
+  let start = 0;
   let frame = 0;
   const draw = (now: number) => {
     if (!way) return;
-    const part = way.ms === 0 ? 1 : Math.min(1, Math.max(0, (now - (way.started - performance.timeOrigin)) / way.ms));
+    const part = way.ms === 0 ? 1 : Math.min(1, Math.max(0, (now - start) / way.ms));
     const cut = way.from + (way.to - way.from) * (1 - (1 - part) ** 3) - way.travel;
     if (cut > 0) {
       const { width, height } = document.body.getBoundingClientRect();
       const px = (way.edge === "top" ? width : height) / way.side;
       root.dataset.dock = way.edge;
       root.style.setProperty("--dock-clip", clip(way.edge, width, height, way.strip * px, cut * px));
+      root.style.setProperty("--dock-core", `path("${strip(way.edge, width, height, cut * px, 1)}")`);
       root.style.setProperty("--dock-strip", `${way.strip * px}px`);
       root.style.setProperty("--dock-tint", `${(cut / way.cut) * 100}%`);
     } else delete root.dataset.dock;
@@ -449,17 +487,16 @@ export async function followDock() {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(draw);
   };
-  addEventListener("resize", redraw);
-  await getCurrentWindow().listen<Way>("dock", ({ payload }) => {
-    way = payload;
+  const follow = (told: Way) => {
+    way = told;
+    start = performance.now() - told.elapsed;
     redraw();
-  });
+  };
+  addEventListener("resize", redraw);
+  await getCurrentWindow().listen<Way>("dock", ({ payload }) => follow(payload));
   // On its way since before this page listened, or in already as it loads.
   const last = await invoke<Way | null>("widget_dock");
-  if (!way && last) {
-    way = last;
-    redraw();
-  }
+  if (!way && last) follow(last);
 }
 
 /** The panel's global shortcut, as `control+alt+KeyK`, and whether another app had it when the app

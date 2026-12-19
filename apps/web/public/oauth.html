@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Where the website's callback page (apps/site/public/oauth/) brings a plugin's sign-in on another site
+     back to on the web, the result in the hash: handed to the page that asked (src/plugins/auth.ts), which
+     tells back that it took it. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>NextTodo</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.6 system-ui, sans-serif; }
+      p { max-width: 26rem; padding: 1.5rem; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <p id="said"></p>
+    <script>
+      const zh = /^zh/i.test(navigator.language);
+      const say = (zhText, enText) => (document.getElementById("said").textContent = zh ? zhText : enText);
+      const result = location.hash.slice(1);
+      history.replaceState(null, "", location.pathname);
+      const state = new URLSearchParams(result).get("state");
+      const channel = new BroadcastChannel("nexttodo-oauth");
+      // Gone, reloaded, or apart from this browser's storage, as a web app opened from an iPhone's home screen.
+      const unheard = setTimeout(() => say("未找到发起登录的 NextTodo 页面，请回到该页面重新登录。", "The NextTodo page that started this sign-in wasn't found. Go back to it and sign in again."), 3000);
+      channel.onmessage = (e) => {
+        if (e.data !== `got ${state}`) return;
+        clearTimeout(unheard);
+        say("登录结果已交给 NextTodo，可关闭此页。", "The sign-in result has gone to NextTodo. This page can be closed.");
+        window.close();
+      };
+      say("正在交给 NextTodo…", "Handing the result to NextTodo…");
+      channel.postMessage(result);
+    </script>
+  </body>
+</html>

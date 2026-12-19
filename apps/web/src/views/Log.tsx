@@ -3,7 +3,7 @@
 // that delete something. As the `log` tool gives them, fetched from the top again as changes come in,
 // and undone by the `undo` tool: the local log has only the latest.
 
-import { ArrowRight, Ban, Check, ChevronDown, type LucideIcon, Pause, Pencil, Play, Plus, Repeat, RotateCcw, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { ArrowRight, Ban, Check, ChevronDown, type LucideIcon, Pause, Pencil, Play, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../api/http";
 import type { ChangedField } from "../api/types/ChangedField";
@@ -15,7 +15,7 @@ import { Seg } from "../ui/controls";
 import { Modal, forUser, useFeedback } from "../ui/feedback";
 import { Fold, FoldTitle } from "../ui/fold";
 import { useNow } from "../ui/hooks";
-import { Icon } from "../ui/icons";
+import { Icon, Plus, Repeat, Trash2, Undo2 } from "../ui/icons";
 import { type LogGroup, setGroupClosed, useClosedGroups } from "./closed-groups";
 import { LookValue } from "./folder-look";
 import { tr } from "../i18n";
@@ -190,7 +190,7 @@ export function LogPage() {
         return (
           list.length > 0 && (
             <section key={group}>
-              <FoldTitle label={label} open={open} folded={tr("{{count}} 条", { count: list.length })} onToggle={() => setGroupClosed(board.me, group, open)} />
+              <FoldTitle label={label} open={open} count={tr("{{count}} 条", { count: list.length })} onToggle={() => setGroupClosed(board.me, group, open)} />
               <Fold open={open}>
                 <div className="group log-list">
                   {bursts(list).map((run) =>

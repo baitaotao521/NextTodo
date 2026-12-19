@@ -5,11 +5,6 @@ interface ImportMetaEnv {
   readonly WEB_DEV: boolean;
 }
 
-/** Chromium's client hints, WebView2's on Windows, which the DOM library leaves out. */
-interface Navigator {
-  readonly userAgentData?: { getHighEntropyValues(hints: ["platformVersion"]): Promise<{ platformVersion: string }> };
-}
-
 /** A module as the code of a script of its own (vite.config.ts). */
 declare module "*?script" {
   const code: string;

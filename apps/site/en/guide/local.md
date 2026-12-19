@@ -19,7 +19,7 @@ Choose "Use on this device" the first time the app opens. If you're signed in to
 
 ## Sync through a cloud drive {#drive}
 
-When phones and computers all work on their own, a cloud drive can sync them, without a server. WebDAV drives (like Nutstore, or OpenList 4.2.8 or newer) and S3-compatible object storage (like Qiniu, Aliyun OSS and MinIO) work. Turning it on first checks the drive can be used for syncing, and says why if not.
+When phones and computers all work on their own, a cloud drive can sync them, without a server. WebDAV drives (like Nutstore, or OpenList 4.2.8 or newer) and S3-compatible object storage (like Qiniu, Tencent Cloud COS, Aliyun OSS and MinIO) work. Turning it on first checks the drive can be used for syncing, and says why if not.
 
 <img class="light-only" src="../../../../docs/images/en/steps-drive-light.svg" width="400" alt="Three steps: get the drive ready; on the first device, fill it in under Settings → Local mode → Sync through a cloud drive and tap Turn on sync; on other devices, fill in the same drive and folder, and they take the data on it">
 <img class="dark-only" src="../../../../docs/images/en/steps-drive-dark.svg" width="400" alt="Three steps: get the drive ready; on the first device, fill it in under Settings → Local mode → Sync through a cloud drive and tap Turn on sync; on other devices, fill in the same drive and folder, and they take the data on it">
@@ -29,7 +29,7 @@ When phones and computers all work on their own, a cloud drive can sync them, wi
 1. Open "Settings", tap "Local mode" at the top, then "Sync through a cloud drive".
 2. Pick the drive and fill in:
    - **WebDAV**: the address, username and password. Nutstore's address is filled in already; its password must be an app password, not your sign-in password, see below. For a WebDAV server on your own computer without a password, leave the username and password empty.
-   - **S3**: the API URL, region, bucket, Access Key ID and Secret Access Key. "Address style" can usually stay as it is; for self-hosted ones like MinIO, pick "Path". An Alibaba Cloud OSS bucket can't have versioning on, or syncing won't work. For Qiniu, see below.
+   - **S3**: the API URL, region, bucket, Access Key ID and Secret Access Key. "Address style" can usually stay as it is; for self-hosted ones like MinIO, pick "Path". An Alibaba Cloud OSS bucket can't have versioning on, or syncing won't work. For Qiniu and Tencent Cloud COS, see below.
    - **Folder**: the folder on the drive the data goes in, `NextTodo` by default, made if it doesn't exist. Use an empty one.
 3. Tap "Turn on sync". This device's data goes up to the drive.
 
@@ -58,6 +58,18 @@ For Qiniu's object storage, pick S3 and fill in:
 - **Address style**: leave it as it is.
 
 Set the bucket's access to private, or anyone who knows a file's address can download it.
+
+### Tencent Cloud COS {#cos}
+
+For Tencent Cloud's object storage, pick S3 and fill in:
+
+- **API URL**: `https://cos.<region>.myqcloud.com`, e.g. `https://cos.ap-guangzhou.myqcloud.com` for Guangzhou. Pasting the bucket's own domain from its overview in the console (`https://<bucket>.cos.<region>.myqcloud.com`) works too.
+- **Region**: the region's code, such as `ap-guangzhou`.
+- **Bucket**: the bucket's full name, with the APPID after it, such as `notes-1250000000`.
+- **Access Key ID** and **Secret Access Key**: the SecretId and SecretKey in "CAM → API Keys"; better those of a sub-user that can only use object storage.
+- **Address style**: leave it as it is.
+
+Set the bucket's access to private read and write.
 
 ### While syncing
 

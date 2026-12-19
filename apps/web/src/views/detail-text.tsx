@@ -9,7 +9,7 @@ import type { Task } from "../api/types/Task";
 import type { TaskId } from "../api/types/TaskId";
 import type { Board } from "../domain/board";
 import { dropped, filesPasted, reference } from "../attach";
-import { checkDescription, checkTitle } from "../domain/text";
+import { checkDescription, checkTitle, oneLine } from "../domain/text";
 import { useSession, useUndo } from "../session";
 import { forUser, useFeedback } from "../ui/feedback";
 import { app } from "../api/http";
@@ -17,7 +17,8 @@ import { reveal } from "../desktop";
 import { composing } from "../ui/keys";
 import { Description } from "../ui/lazy-markdown";
 import { caretAt, sourceAt } from "../ui/md-caret";
-import { ListButtons } from "../ui/md-lists";
+import { DescriptionBox } from "../ui/description-box";
+import { startsEdit, useEditTwice } from "../ui/edit-tap";
 import { OpenFully } from "../ui/Sheet";
 import type { Adding } from "./attachments";
 import { tr } from "../i18n";
@@ -101,6 +102,7 @@ function useTaskField(field: "title" | "description") {
 /** The title, edited in place. */
 export function Title({ task, onSave }: { task: Task; onSave: Save }) {
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [twice] = useEditTwice();
   const { snack } = useFeedback();
   const keep = useKeepEdit(tr("标题"));
   const title = useTaskField("title");
@@ -130,6 +132,7 @@ export function Title({ task, onSave }: { task: Task; onSave: Save }) {
         <button
           type="button"
           onClick={(e) => {
+            if (!startsEdit(e, twice)) return;
             // From the keyboard (no `detail`), at the end.
             const at = e.detail ? caretAt(e.clientX, e.clientY) : null;
             caret.current = at && at[0] === e.currentTarget.firstChild ? at[1] : task.title.length;
@@ -149,14 +152,18 @@ export function Title({ task, onSave }: { task: Task; onSave: Save }) {
       rows={1}
       value={draft.text}
       aria-label={tr("标题")}
-      onChange={(e) => setDraft({ ...draft, text: e.target.value.replace(/\n/g, "") })}
+      onChange={(e) => setDraft({ ...draft, text: oneLine(e.target.value) })}
       onBlur={() => {
         finish();
         setDraft(null);
       }}
       onKeyDown={(e) => {
         if (composing(e)) return;
-        if (e.key === "Enter") e.currentTarget.blur();
+        // Taken here, the key goes no further: not onto the first button of the dialog saving may open.
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
         // Taken here: not also what closes the details, as Esc does in the desktop panel.
         if (e.key === "Escape") {
           e.preventDefault();
@@ -247,6 +254,7 @@ export function DescriptionEdit({
 }) {
   const [draft, setDraft] = useState<Draft | null>(start === undefined ? null : { text, base: text });
   const showPath = useShowPath();
+  const [twice] = useEditTwice();
   // How many times another's description was taken instead of the draft: undo starts again from it.
   const [taken, setTaken] = useState(0);
   // Untouched, it follows the description as written elsewhere meanwhile.
@@ -255,31 +263,14 @@ export function DescriptionEdit({
     setTaken(taken + 1);
   }
   const area = useRef<HTMLTextAreaElement>(null);
-  /** Where the cursor goes as the box opens, until it has. */
-  const caret = useRef<number | null>(start ?? null);
-  /** How tall the box's group was last, kept while the box is measured (below). */
-  const held = useRef(0);
+  const preview = useRef<HTMLDivElement>(null);
+  /** Where the cursor goes as the box opens, and how tall the preview it takes the place of was: the text
+   * stays where it was clicked. */
+  const [opened, setOpened] = useState<{ at: number; height?: number }>({ at: start ?? 0 });
   const edit = (at: number) => {
-    caret.current = at;
-    held.current = group.current!.offsetHeight;
+    setOpened({ at, height: preview.current?.offsetHeight });
     setDraft({ text, base: text });
   };
-  // As tall as what is written, as the preview: the text stays where it was clicked. The group keeps
-  // its height while the box is measured, or the page, cut short, would scroll.
-  useLayoutEffect(() => {
-    const box = area.current;
-    if (!box) return;
-    const around = group.current!;
-    around.style.minHeight = `${held.current}px`;
-    box.style.height = "auto";
-    box.style.height = `${box.scrollHeight}px`;
-    around.style.minHeight = "";
-    held.current = around.offsetHeight;
-    if (caret.current === null) return;
-    box.focus({ preventScroll: true });
-    box.setSelectionRange(caret.current, caret.current);
-    caret.current = null;
-  });
   const openFully = useContext(OpenFully);
   const { snack } = useFeedback();
   const keep = useKeepEdit(tr("描述"));
@@ -399,6 +390,7 @@ export function DescriptionEdit({
         ) : (
           <>
             <div
+              ref={preview}
               className="md"
               // From the keyboard, Enter writes at the end.
               tabIndex={0}
@@ -409,9 +401,11 @@ export function DescriptionEdit({
                 e.preventDefault();
                 edit(text.length);
               }}
+              // Two clicks to edit select no word.
+              onMouseDown={(e) => twice && e.detail > 1 && e.preventDefault()}
               onClick={(e) => {
                 // Links and references open, and text being selected stays so.
-                if ((e.target instanceof Element && e.target.closest("a, button")) || !getSelection()?.isCollapsed) return;
+                if ((e.target instanceof Element && e.target.closest("a, button")) || !getSelection()?.isCollapsed || !startsEdit(e, twice)) return;
                 // Between the blocks, at the end.
                 const at = e.target === e.currentTarget ? null : caretAt(e.clientX, e.clientY);
                 const inText = at && at[0].nodeType === Node.TEXT_NODE && e.currentTarget.contains(at[0]);
@@ -426,13 +420,14 @@ export function DescriptionEdit({
           </>
         )
       ) : (
-        <textarea
-          ref={area}
-          className="md-edit"
-          value={draft.text}
-          placeholder={tr("添加描述，支持 Markdown")}
-          aria-label={tr("描述")}
-          onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+        <DescriptionBox
+          area={area}
+          text={draft.text}
+          onText={(text) => setDraft({ ...draft, text })}
+          initial={opened.height}
+          start={opened.at}
+          version={taken}
+          onDone={() => leave(draft)}
           onFocus={openFully}
           onBlur={() => void blur()}
           // Files are added to a task's only: a folder's refers to none.
@@ -457,7 +452,6 @@ export function DescriptionEdit({
           }
         />
       )}
-      {draft !== null && <ListButtons key={taken} area={area} onDone={() => leave(draft)} />}
     </div>
   );
 }

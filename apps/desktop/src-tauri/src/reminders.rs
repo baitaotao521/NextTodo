@@ -3,7 +3,7 @@
 //! app catch up and hand them over anew, and shows it: on the reminder card (`card.rs`), or as a
 //! notification. Those not shown yet are kept on disk, for the ones that come due while the app is not
 //! running; and those on the card not handled yet, and those put off from it. The plugins' notifications
-//! come with them, and show as notifications (docs/design/plugins.md#运行).
+//! come with them, and show as the reminders do (docs/design/plugins/runtime.md).
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,11 @@ const LOOK_HELD: Duration = Duration::from_secs(5);
 /// How long after its time a reminder missed is still shown (docs/design/dates.md#提醒).
 const CATCH_UP_MS: i64 = 72 * 3600 * 1000;
 
+/// How late a plugin's notification may come for the main window to open with it: later, the computer slept or the
+/// app was closed meanwhile, and the user is at something else by then (docs/design/plugins/runtime.md).
+#[cfg(not(target_os = "linux"))]
+const WINDOW_LATE_MS: i64 = 60 * 1000;
+
 /// How many times a reminder not handled comes again at most.
 const MOST_AGAIN: u32 = 5;
 
@@ -44,6 +49,9 @@ const COMPLETE: &str = "complete-reminder";
 /// Tells the main window's page a reminder on the card was seen or put off, for the user's other devices to
 /// follow (docs/design/dates.md#提醒).
 const HANDLED: &str = "reminder-handled";
+/// Has the main window's page hand a button of a plugin's notification clicked on the card to the plugin's
+/// background, by the link the button would open, the page staying where it is.
+const TAPPED: &str = "notice-tapped";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Reminder {
@@ -79,7 +87,8 @@ impl Reminder {
 
 /// A plugin's notification as `apps/web/src/plugins/here.ts` gives it: `key`, which it is; `made`, when it was
 /// scheduled; `from`, the plugin's name, none where the content is hidden; `open`, the `nexttodo://page` link to
-/// the page a click opens.
+/// the page a click opens; `actions`, its buttons, which only the card shows; `card`, false where the plugin
+/// has it a notification only.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Notice {
     key: String,
@@ -89,6 +98,20 @@ pub struct Notice {
     body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     from: Option<String>,
+    open: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    actions: Vec<NoticeAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    card: Option<bool>,
+    /// The link to the page the main window opens on as it comes, where the plugin asks to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<String>,
+}
+
+/// A button of a plugin's notification: what it says, and the link to its page that says which it was.
+#[derive(Clone, Deserialize, Serialize)]
+struct NoticeAction {
+    title: String,
     open: String,
 }
 
@@ -145,12 +168,35 @@ struct Queue {
     held: bool,
 }
 
-/// The reminder card's: those shown and not handled yet, in the order they came, a task's latest and the
-/// latest daily digest; and those put off from it, to come again `until` then.
+/// The reminder card's: those shown and not handled yet, in the order they came, a task's latest, the latest
+/// daily digest and the plugins' notifications; and those put off from it, to come again `until` then.
 #[derive(Default, Deserialize, Serialize)]
 struct Cards {
-    shown: Vec<Reminder>,
+    shown: Vec<OnCard>,
     snoozed: Vec<Snoozed>,
+}
+
+/// One on the card. Told apart by their fields, a notice first: a reminder has no `key`, `made` nor `open`,
+/// whereas it would take a notice in, keeping what it doesn't know. So the card kept before notices came on
+/// it reads as it was.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum OnCard {
+    Notice(Notice),
+    Reminder(Reminder),
+}
+
+impl OnCard {
+    fn reminder(&self) -> Option<&Reminder> {
+        match self {
+            OnCard::Reminder(r) => Some(r),
+            OnCard::Notice(_) => None,
+        }
+    }
+
+    fn is_notice(&self, key: &str, made: i64) -> bool {
+        matches!(self, OnCard::Notice(n) if n.key == key && n.made == made)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -192,7 +238,12 @@ impl Queue {
         }
         self.every = every;
         let shown = std::mem::take(&mut self.cards.shown);
-        self.cards.shown = if card { shown.iter().filter_map(handed).collect() } else { Vec::new() };
+        // The plugins' notifications go on as they are handed over (`take_notices`).
+        let on_card = |c: OnCard| match c {
+            OnCard::Reminder(r) => handed(&r).map(OnCard::Reminder),
+            notice => Some(notice),
+        };
+        self.cards.shown = if card { shown.into_iter().filter_map(on_card).collect() } else { Vec::new() };
         let snoozed = std::mem::take(&mut self.cards.snoozed);
         self.cards.snoozed = snoozed.into_iter().filter_map(|s| Some(Snoozed { reminder: handed(&s.reminder)?, ..s })).collect();
         self.card = card;
@@ -205,7 +256,7 @@ impl Queue {
             if self.cards.snoozed.iter().any(|s| s.reminder.is(r.task.as_deref(), r.at) && s.until == until) {
                 continue;
             }
-            self.cards.shown.retain(|c| !(c.task == r.task && c.at <= r.at));
+            self.cards.shown.retain(|c| !c.reminder().is_some_and(|c| c.task == r.task && c.at <= r.at));
             self.again.retain(|a| !(a.reminder.task == r.task && a.reminder.at <= r.at));
             self.cards.snoozed.retain(|s| s.reminder.task != r.task);
             self.cards.snoozed.push(Snoozed { reminder: r, until, listed: true });
@@ -222,8 +273,15 @@ impl Queue {
         self.handed = true;
     }
 
-    /// The page handed over the plugins' notifications.
+    /// The page handed over the plugins' notifications: those on the card go on as handed over; not those
+    /// cancelled, scheduled anew or taken away with their plugin since.
     fn take_notices(&mut self, notices: Notices, now: i64) {
+        let shown = std::mem::take(&mut self.cards.shown);
+        let handed = |c: OnCard| match c {
+            OnCard::Notice(n) => notices.list.iter().find(|h| h.key == n.key && h.made == n.made).cloned().map(OnCard::Notice),
+            reminder => Some(reminder),
+        };
+        self.cards.shown = shown.into_iter().filter_map(handed).collect();
         self.notices = Notices { list: kept_notices(&self.notices, notices.list, self.looked, now), made: notices.made };
     }
 
@@ -235,9 +293,25 @@ impl Queue {
         if !self.card {
             return false;
         }
-        match self.cards.shown.iter_mut().find(|c| c.task == r.task) {
-            Some(on) => *on = r.clone(),
-            None => self.cards.shown.push(r.clone()),
+        match self.cards.shown.iter_mut().find(|c| c.reminder().is_some_and(|c| c.task == r.task)) {
+            Some(on) => *on = OnCard::Reminder(r.clone()),
+            None => self.cards.shown.push(OnCard::Reminder(r.clone())),
+        }
+        self.away = false;
+        self.ring = true;
+        true
+    }
+
+    /// Puts the plugin's notification `n`, come due, on the card, in place of the one of the same ID there,
+    /// and has the card show and ring; unless reminders are notifications here, or the plugin has it one.
+    /// Returns whether it went on the card.
+    fn notice_on_card(&mut self, n: &Notice) -> bool {
+        if !self.card || n.card == Some(false) {
+            return false;
+        }
+        match self.cards.shown.iter_mut().find(|c| matches!(c, OnCard::Notice(o) if o.key == n.key)) {
+            Some(on) => *on = OnCard::Notice(n.clone()),
+            None => self.cards.shown.push(OnCard::Notice(n.clone())),
         }
         self.away = false;
         self.ring = true;
@@ -246,9 +320,17 @@ impl Queue {
 
     /// Takes `task`'s reminder at `at` off the card, handled: it no longer comes again.
     fn handled(&mut self, task: Option<&str>, at: i64) -> Option<Reminder> {
-        let i = self.cards.shown.iter().position(|c| c.is(task, at))?;
+        let i = self.cards.shown.iter().position(|c| c.reminder().is_some_and(|c| c.is(task, at)))?;
         self.again.retain(|a| a.reminder.task.as_deref() != task);
-        Some(self.cards.shown.remove(i))
+        let OnCard::Reminder(r) = self.cards.shown.remove(i) else { unreachable!("found as a reminder") };
+        Some(r)
+    }
+
+    /// Takes the plugin's notification `key` scheduled as `made` off the card.
+    fn notice_handled(&mut self, key: &str, made: i64) -> Option<Notice> {
+        let i = self.cards.shown.iter().position(|c| c.is_notice(key, made))?;
+        let OnCard::Notice(n) = self.cards.shown.remove(i) else { unreachable!("found as a notice") };
+        Some(n)
     }
 
     /// Whether the card is to be in sight: there are reminders on it, and it wasn't closed.
@@ -275,6 +357,13 @@ impl Queue {
     fn update(&self, app: &AppHandle) {
         card::update(app, self.cards.shown.len(), self.showing());
     }
+}
+
+/// The link to the page the main window opens on for the plugins' notifications `noticed`, come due at `now`: the
+/// latest's of those asking to, should several come at once, but not of those come late.
+#[cfg(not(target_os = "linux"))]
+fn window_page(noticed: &[Notice], now: i64) -> Option<&str> {
+    noticed.iter().filter(|n| n.at > now - WINDOW_LATE_MS && n.window.is_some()).max_by_key(|n| n.at).and_then(|n| n.window.as_deref())
 }
 
 /// Shows `r`, come due: on the card, or as a notification.
@@ -322,12 +411,17 @@ fn link(task: Option<&str>) -> String {
 }
 
 /// The page of the web app a `nexttodo://` link opens: a task's; a plugin's or its settings, as a plugin's
-/// notification's link has it (`nexttodo://page/plugins/…`); 接下来 for any other.
+/// notification's link has it (`nexttodo://page/plugins/…`), with which notification it is for the plugin;
+/// 接下来 for any other.
 #[cfg(windows)]
 pub fn page_of(url: &tauri::Url) -> String {
     let path = url.path();
     let plugin = url.host_str() == Some("page") && (path.starts_with("/plugins/") || path.starts_with("/settings/plugins/"));
-    if plugin { path.to_owned() } else { page(task_of(url)) }
+    match url.query() {
+        _ if !plugin => page(task_of(url)),
+        Some(query) => format!("{path}?{query}"),
+        None => path.to_owned(),
+    }
 }
 
 /// The task a `nexttodo://` link opens; none for any other, as a daily digest's. Anyone can start the
@@ -359,7 +453,6 @@ fn notify_notice(app: &AppHandle, n: &Notice) -> tauri_plugin_notification::Resu
 }
 
 /// What a plugin's notification's `open` starts with, before the page.
-#[cfg(not(windows))]
 const PAGE_LINK: &str = "nexttodo://page";
 
 #[cfg(windows)]
@@ -506,7 +599,7 @@ pub fn opened(app: &AppHandle, task: Option<&str>) {
 
 /// What is on the reminder card, for its page.
 #[tauri::command]
-pub fn reminder_cards(state: State<Reminders>) -> Vec<Reminder> {
+pub fn reminder_cards(state: State<Reminders>) -> Vec<OnCard> {
     state.queue.lock().expect("never poisoned").cards.shown.clone()
 }
 
@@ -602,11 +695,10 @@ pub fn complete_card(app: AppHandle, task: String, at: i64) {
     });
 }
 
-/// Puts the reminder off `minutes`, in place of the task's put off before.
+/// Puts the reminder off `until` (ms), in place of the task's put off before.
 #[tauri::command]
-pub fn snooze_card(app: AppHandle, task: String, at: i64, minutes: u32) {
+pub fn snooze_card(app: AppHandle, task: String, at: i64, until: i64) {
     handle(&app, Some(&task), at, |queue, reminder| {
-        let until = now_ms() + i64::from(minutes) * 60_000;
         handled(&app, &reminder, Some(until));
         queue.cards.snoozed.retain(|s| s.reminder.task.as_deref() != Some(&task));
         queue.cards.snoozed.push(Snoozed { reminder, until, listed: false });
@@ -617,6 +709,42 @@ pub fn snooze_card(app: AppHandle, task: String, at: i64, minutes: u32) {
 #[tauri::command]
 pub fn open_card(app: AppHandle, task: Option<String>, at: i64) {
     handle(&app, task.as_deref(), at, |_, _| crate::open_main(app.clone(), page(task.as_deref())));
+}
+
+/// Takes the plugin's notification `key` scheduled as `made` off the card, and does `then` with it.
+fn handle_notice(app: &AppHandle, key: &str, made: i64, then: impl FnOnce(Notice)) {
+    let state = app.state::<Reminders>();
+    let mut queue = state.queue.lock().expect("never poisoned");
+    // Gone meanwhile, as cancelled by its plugin.
+    let Some(n) = queue.notice_handled(key, made) else { return };
+    then(n);
+    queue.keep_cards();
+    queue.update(app);
+}
+
+/// “知道了” on a plugin's notification: off the card, its plugin not told (docs/design/plugins/runtime.md).
+#[tauri::command]
+pub fn dismiss_notice(app: AppHandle, key: String, made: i64) {
+    handle_notice(&app, &key, made, |_| {});
+}
+
+/// Opens the page of a plugin's notification in the main window, as a click on the notification does: the page
+/// hands the click to the plugin's background.
+#[tauri::command]
+pub fn open_notice(app: AppHandle, key: String, made: i64) {
+    handle_notice(&app, &key, made, |n| crate::open_main(app.clone(), n.open.trim_start_matches(PAGE_LINK).to_owned()));
+}
+
+/// The plugin's notification's button `action`, the how manyth, clicked: the main window's page hands it to the
+/// plugin's background, the window not coming to the front.
+#[tauri::command]
+pub fn tap_notice(app: AppHandle, key: String, made: i64, action: usize) {
+    handle_notice(&app, &key, made, |n| {
+        let Some(a) = n.actions.get(action) else { return };
+        if let Err(e) = app.emit_to("main", TAPPED, &a.open) {
+            tracing::warn!("button of a plugin's notification not handed to its background: {e}");
+        }
+    });
 }
 
 fn now_ms() -> i64 {
@@ -709,14 +837,22 @@ pub fn start(app: AppHandle) {
                     queue.shown(&r, 0, now);
                 }
             }
-            if came {
+            let mut carded = false;
+            for n in noticed.iter().filter(|n| n.at > now - CATCH_UP_MS) {
+                if queue.notice_on_card(n) {
+                    carded = true;
+                } else if let Err(e) = notify_notice(&app, n) {
+                    tracing::warn!("plugin's notification not shown: {e}");
+                }
+            }
+            if came || carded {
                 queue.keep_cards();
                 queue.update(&app);
             }
-            for n in noticed.iter().filter(|n| n.at > now - CATCH_UP_MS) {
-                if let Err(e) = notify_notice(&app, n) {
-                    tracing::warn!("plugin's notification not shown: {e}");
-                }
+            // Linux's page never asks: its windows can't come to the front by themselves (`can.notifyWindow`).
+            #[cfg(not(target_os = "linux"))]
+            if let Some(page) = window_page(&noticed, now) {
+                crate::bring_main(&app, page.trim_start_matches(PAGE_LINK).to_owned());
             }
             let next = queue
                 .list
@@ -767,7 +903,28 @@ mod tests {
     }
 
     fn notice(key: &str, at: i64, made: i64) -> Notice {
-        Notice { key: key.into(), at, made, title: key.into(), body: String::new(), from: None, open: String::new() }
+        Notice {
+            key: key.into(),
+            at,
+            made,
+            title: key.into(),
+            body: String::new(),
+            from: None,
+            open: String::new(),
+            actions: Vec::new(),
+            card: None,
+            window: None,
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn the_main_window_opens_on_the_page_of_the_latest_notice_asking_to_but_not_for_one_come_late() {
+        let asking = |key: &str, at: i64| Notice { window: Some(format!("{PAGE_LINK}/plugins/{key}")), ..notice(key, at, 1) };
+        let now = 10 * WINDOW_LATE_MS;
+        let noticed = [asking("a", now - 2000), asking("b", now - 1000), notice("c", now, 1)];
+        assert_eq!(window_page(&noticed, now), Some("nexttodo://page/plugins/b"));
+        assert_eq!(window_page(&[asking("slept", now - WINDOW_LATE_MS), notice("c", now, 1)], now), None);
     }
 
     #[test]
@@ -844,7 +1001,7 @@ mod tests {
     }
 
     fn shown(queue: &Queue) -> Vec<(Option<&str>, i64)> {
-        queue.cards.shown.iter().map(|r| (r.task.as_deref(), r.at)).collect()
+        queue.cards.shown.iter().filter_map(OnCard::reminder).map(|r| (r.task.as_deref(), r.at)).collect()
     }
 
     #[test]
@@ -872,7 +1029,7 @@ mod tests {
         let handed = vec![renamed, reminder("moved", 200), digest(100), reminder("put-off", 100)];
         queue.hand(handed.clone(), None, true, 300);
         assert_eq!(shown(&queue), [(Some("kept"), 100), (None, 100)]);
-        assert_eq!(queue.cards.shown[0].title, "renamed");
+        assert_eq!(queue.cards.shown[0].reminder().map(|r| r.title.as_str()), Some("renamed"));
         assert_eq!(queue.cards.snoozed.iter().map(|s| (s.reminder.task.as_deref(), s.until)).collect::<Vec<_>>(), [(Some("put-off"), 500)]);
         // Turned off, the card shows nothing; what is put off still comes, as a notification.
         queue.hand(handed, None, false, 300);
@@ -973,5 +1130,66 @@ mod tests {
         queue.shown(&reminder("a", 100), 0, 150);
         queue.hand(vec![reminder("a", 100), Reminder { until: Some(400), ..reminder("a", 200) }], Some(5), true, 220);
         assert!(queue.cards.shown.is_empty() && queue.again.is_empty());
+    }
+
+    /// What is on the card, in order: a reminder by its task, a digest as `digest`, a notice by its key and made.
+    fn on(queue: &Queue) -> Vec<String> {
+        let one = |c: &OnCard| match c {
+            OnCard::Notice(n) => format!("{} {}", n.key, n.made),
+            OnCard::Reminder(r) => r.task.clone().unwrap_or_else(|| "digest".into()),
+        };
+        queue.cards.shown.iter().map(one).collect()
+    }
+
+    #[test]
+    fn a_plugins_notice_goes_on_the_card_in_place_of_its_own_unless_it_is_for_a_notification() {
+        let mut queue = on_card();
+        assert!(queue.notice_on_card(&notice("p a", 100, 1)));
+        assert!(queue.on_card(&reminder("t", 150)));
+        assert!(queue.notice_on_card(&notice("p a", 200, 2)));
+        assert!(!queue.notice_on_card(&Notice { card: Some(false), ..notice("p b", 200, 3) }));
+        assert_eq!(on(&queue), ["p a 2", "t"]);
+        // Notifications here, it is one.
+        assert!(!Queue::default().notice_on_card(&notice("p a", 100, 1)));
+    }
+
+    #[test]
+    fn a_notice_on_the_card_goes_on_as_handed_over_and_leaves_it_cancelled_or_scheduled_anew() {
+        let mut queue = on_card();
+        for n in [notice("kept", 100, 1), notice("cancelled", 100, 2), notice("anew", 100, 3)] {
+            queue.notice_on_card(&n);
+        }
+        queue.on_card(&reminder("t", 100));
+        // Locked now, it says only whose it is.
+        let hidden = Notice { title: "Plugin".into(), ..notice("kept", 100, 1) };
+        queue.hand(vec![reminder("t", 100)], None, true, 300);
+        queue.take_notices(Notices { list: vec![hidden, notice("anew", 400, 4)], made: 4 }, 300);
+        assert_eq!(on(&queue), ["kept 1", "t"]);
+        assert!(matches!(&queue.cards.shown[0], OnCard::Notice(n) if n.title == "Plugin"));
+        // Handled, it leaves the card; the reminder stays.
+        assert!(queue.notice_handled("kept", 2).is_none());
+        assert_eq!(queue.notice_handled("kept", 1).map(|n| n.made), Some(1));
+        assert_eq!(on(&queue), ["t"]);
+        // Turned off, the card shows none of them.
+        queue.notice_on_card(&notice("anew", 400, 4));
+        queue.hand(vec![reminder("t", 100)], None, false, 500);
+        assert!(queue.cards.shown.is_empty());
+    }
+
+    #[test]
+    fn the_card_kept_reads_as_it_was_with_notices_and_without() {
+        let before: Cards = serde_json::from_str(r#"{"shown":[{"title":"t","body":"","at":100,"task":"t","completable":true},{"title":"d","body":"","at":100,"task":null}],"snoozed":[]}"#)
+            .expect("kept before notices came on the card");
+        assert!(
+            matches!(&before.shown[..], [OnCard::Reminder(t), OnCard::Reminder(d)] if t.task.as_deref() == Some("t") && t.card.contains_key("completable") && d.task.is_none())
+        );
+        let mut queue = on_card();
+        queue.notice_on_card(&Notice {
+            actions: vec![NoticeAction { title: "Go".into(), open: "nexttodo://page/x".into() }],
+            ..notice("n", 100, 1)
+        });
+        queue.on_card(&digest(100));
+        let kept: Cards = serde_json::from_str(&serde_json::to_string(&queue.cards).expect("written")).expect("read back");
+        assert!(matches!(&kept.shown[..], [OnCard::Notice(n), OnCard::Reminder(d)] if n.actions.len() == 1 && d.task.is_none()));
     }
 }

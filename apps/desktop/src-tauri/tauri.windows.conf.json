@@ -10,14 +10,5 @@
         "template": "windows/installer.nsi"
       }
     }
-  },
-  "plugins": {
-    "deep-link": {
-      "desktop": {
-        "schemes": [
-          "nexttodo"
-        ]
-      }
-    }
   }
 }

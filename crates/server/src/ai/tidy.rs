@@ -8,7 +8,7 @@ use nexttodo_core::board::{Board, Now, Snapshot};
 use nexttodo_core::dag::find_path;
 use nexttodo_core::i18n;
 use nexttodo_core::model::{
-    AiJob, Attachment, CompletionMark, Date, DefaultReminders, Description, Folder, FolderColor, FolderIcon, FolderId, FolderLook,
+    AiJob, Attachment, CompletionMark, Date, DefaultReminders, Description, Due, Folder, FolderColor, FolderIcon, FolderId, FolderLook,
     Language, MAX_TAGS, NewTask, Period, Reorder, Repeat, RepeatFrom, Restyle, Suggestion, Tag, Task, TaskDeletion, TaskEdit, TaskId,
     Title, Was,
 };
@@ -20,11 +20,11 @@ use uuid::Uuid;
 
 use super::asked;
 use super::llm::Prompt;
-use super::organize::{DESCRIPTIONS, NOTES, PICTURE_SIZE, PICTURE_TYPES, PICTURES, PictureFile, descriptions, due_text, unwrap};
+use super::organize::{DESCRIPTIONS, NOTES, PICTURE_SIZE, PICTURE_TYPES, PICTURES, PictureFile, descriptions, unwrap};
 use crate::error::{ApiError, from_value};
 use crate::tools::args::{
-    EditArgs, LEGAL_WORKDAYS, PeriodText, PlanRef, RemindText, RepeatText, TaskRef, WhenText, due_after_text, remind_text,
-    start_remind_text, task_ref,
+    DueText, EditArgs, LEGAL_WORKDAYS, PeriodText, PlanRef, RemindText, RepeatText, TaskRef, WhenText, by_remind_text, due_after_text,
+    due_typed, remind_text, task_ref,
 };
 use crate::tools::{Edit, RepeatGiven, defaults_for, edit_fields, new_due, others, text, when};
 
@@ -44,7 +44,7 @@ pub const SYSTEM: &str = r#"你负责按用户的要求整理一个文件夹里�
 - request：用户这次的要求；
 - subfolders：这个文件夹下的子文件夹，可以把事项移进去；
 - looks：能改颜色和图标的文件夹，即这个文件夹和子文件夹，根目录和别人共享给我的文件夹本身除外；color、icon 是现在的，没写的是默认的；
-- open_tasks：文件夹里未完成的事项，按现在的顺序。number 是编号；requires 是它已有的前置事项的编号，那些事项要先做完才能做它；start 是开始时间；due 是截止时间，due_after 是前置都完成后几天内截止（如 "30d"、"3d 18:00"，从前置都完成那天算），前置都完成以后才有 due，remind 是提醒（数字是提前多少分钟，"09:00" 是截止那天的几点，"1d 20:00" 是提前 1 天的 20:00；start 开头的按开始时间算，如 "start 30" 是开始前 30 分钟；"2026-12-15 10:00" 是在那个时刻提醒一次；几个时是列表），repeat 是重复，写成间隔数加单位 d（天）、w（周）、m（月）或 y（年，就是 12 个月），如 1d 每天、2w 每两周、1m 每月、3m 每三个月、1y 每年；workdays 是每个工作日（周一到周五，跳过放假、算上补班的周末）；按周重复在某几天的，冒号后写周几（1 是周一，7 是周日），如 1w:1,2,3,4,5 每周一到周五（放假也照常）、1w:1,3,5 每周一三五、2w:2,4 每两周的周二和周四；按月重复在某几号的，冒号后写几号（1–31，没有这天的月份取最后一天），如 1m:1,15 每月 1 号和 15 号、1m:31 每月最后一天；按农历的在单位前加 l，冒号后是农历的几号（1–30，初一到三十），如 1lm:1,15 农历每月初一和十五、12lm:15 每年农历的十五（在截止日期的那个农历月），设置时不写几号的 1ly 是每年农历的这一天（截止日期的农历月和日）；repeat_from 为 done 表示下一次从完成那天算；repeat_until 是重复到哪天（含这天），做完这天以前的最后一次，事项就完成了；tags 是它的标签；description_omitted 为 true 的事项描述太长，没有发来；
+- open_tasks：文件夹里未完成的事项，按现在的顺序。number 是编号；requires 是它已有的前置事项的编号，那些事项要先做完才能做它；start 是可做时间，没到这时事项不出现在“接下来”里；due 是截止时间，有时段的写成开始和截止用 - 隔开，如 "2026-12-21 14:00-15:00"、"2026-12-21 - 2026-12-23"，due_after 是前置都完成后几天内截止（如 "30d"、"3d 18:00"，从前置都完成那天算），前置都完成以后才有 due，remind 是提醒（数字是提前多少分钟，"09:00" 是截止那天的几点，"1d 20:00" 是提前 1 天的 20:00；from 开头的按时段的开始算，如 "from 30" 是开始前 30 分钟；start 开头的按可做时间算，如 "start 30" 是可做时间前 30 分钟；"2026-12-15 10:00" 是在那个时刻提醒一次；几个时是列表），repeat 是重复，写成间隔数加单位 d（天）、w（周）、m（月）或 y（年，就是 12 个月），如 1d 每天、2w 每两周、1m 每月、3m 每三个月、1y 每年；workdays 是每个工作日（周一到周五，跳过放假、算上补班的周末）；按周重复在某几天的，冒号后写周几（1 是周一，7 是周日），如 1w:1,2,3,4,5 每周一到周五（放假也照常）、1w:1,3,5 每周一三五、2w:2,4 每两周的周二和周四；按月重复在某几号的，冒号后写几号（1–31，没有这天的月份取最后一天），如 1m:1,15 每月 1 号和 15 号、1m:31 每月最后一天；按农历的在单位前加 l，冒号后是农历的几号（1–30，初一到三十），如 1lm:1,15 农历每月初一和十五、12lm:15 每年农历的十五（在截止日期的那个农历月），设置时不写几号的 1ly 是每年农历的这一天（截止日期的农历月和日）；repeat_from 为 done 表示下一次从完成那天算；repeat_until 是重复到哪天（含这天），做完这天以前的最后一次，事项就完成了；tags 是它的标签；description_omitted 为 true 的事项描述太长，没有发来；
 - subfolder_tasks：子文件夹里未完成的事项，写法同 open_tasks，另有 folder，是它所在文件夹的完整路径；子文件夹里没有时不发；
 - done_tasks：最近完成的事项，只有编号和标题，子文件夹里的另有 folder。
 
@@ -61,11 +61,11 @@ pub const SYSTEM: &str = r#"你负责按用户的要求整理一个文件夹里�
 1. 修改已有的事项（open_tasks、subfolder_tasks 里的都可以）：写 number，再只写要改的字段，不改的省略，不要写空字符串或 null。同一个事项的几处修改写在同一条里，每个事项最多出现一次：
    - title：新标题，一行，简短（最好不超过 30 个字），以动作开头；原标题没说是什么动作的，不要为了以动作开头而猜一个动作或删词。
    - description：新描述，是改好后的完整内容，不是修改说明；Markdown，步骤可以写成清单“- [ ] ”。
-   - start：开始时间，没到这时事项不出现在“接下来”里，写法同 due；只在 request 要求设或改开始时间时写，不能晚于截止时间。“截止前 3 天开始”按事项的截止日期算出那天，每个事项各算各的；没说几点的不加几点。
-   - due：截止时间，"YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM"。request 按农历说的日子（“腊月二十三”“中秋”“除夕”），不要自己换算成公历，写农历日期，如 "农历八月十五"、"农历腊月廿三 18:00"，会换算成今天起最近的那一天；request 说了更晚的年份、或从以后某天起算的，按 local_time 最后写的今天的农历日子自己换算成公历日期；除夕写 "农历腊月三十"（腊月只有 29 天的年份就是廿九）；没说月份的写 "农历初一"，是今天起的第一个初一；local_time 最后是今天的农历日子。原来有几点几分、这次只改日期的，带上原来的几点几分；原来和 request 都没说几点的，不要加；原来的提醒和重复保留，新的截止时间不带具体时间的，提前多久的提醒去掉，说了几点的留着。有 due_after 的事项，截止时间和按截止算的提醒不要改，request 明说要改成某个日期的除外，那时写 due。
-   - remind：提醒，整个换掉原来的。提前多久写 "30m"、"2h"、"1d"、"1w"（提前 30 分钟、2 小时、1 天、1 周）或分钟数，0 表示到截止时间时提醒；提前几分钟、几小时的要有带具体时间的截止时间，只有日期的截止上 "1d" 这类整天的是提前那么多天的 09:00；说了在几点提醒的写几点："09:00" 是截止那天的几点，"1d 20:00" 是提前 1 天的 20:00。按开始时间提醒的前面加 start，如 "start 30m"、"start 0"、"start 12:00"（开始那天的 12 点），只给有 start 或同一条建议里写了 start 的事项；另有截止、又要在别的某个时刻提醒一次的，写那个时刻，如 "2026-12-15 10:00"。几个提醒写成列表。“不用提醒了”是去掉提醒，写 clear: ["remind"]，不是写 0。
+   - start：可做时间，没到这时事项不出现在“接下来”里，写法同 due，但不能是时段；只在 request 要求设或改可做时间时写（“下周一以后才能做”“截止前 3 天才显示”），不能晚于截止时间；它不是时段的开始，几点到几点的写在 due 里。“截止前 3 天才显示”按事项的截止日期算出那天，每个事项各算各的；没说几点的不加几点。
+   - due：截止时间，"YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM"；request 说了几点到几点、哪天到哪天的写成时段，写法同输入，两头都带几点或都只有日期，开始早于截止；只说了几点的（“组会定在下午三点”）只写那个时刻，不要猜要开多久。due 写的是整个截止：有时段的事项改日子或时间时，整个时段一起写，只挪日子的开始和截止挪同样的天数；只写一个时刻会去掉原来的开始。request 按农历说的日子（“腊月二十三”“中秋”“除夕”），不要自己换算成公历，写农历日期，如 "农历八月十五"、"农历腊月廿三 18:00"，会换算成今天起最近的那一天；request 说了更晚的年份、或从以后某天起算的，按 local_time 最后写的今天的农历日子自己换算成公历日期；除夕写 "农历腊月三十"（腊月只有 29 天的年份就是廿九）；没说月份的写 "农历初一"，是今天起的第一个初一；local_time 最后是今天的农历日子。原来有几点几分、这次只改日期的，带上原来的几点几分；原来和 request 都没说几点的，不要加；原来的提醒和重复保留，新的截止时间不带具体时间的，提前多久的提醒去掉，说了几点的留着。有 due_after 的事项，截止时间和按截止算的提醒不要改，request 明说要改成某个日期的除外，那时写 due。
+   - remind：提醒，整个换掉原来的。提前多久写 "30m"、"2h"、"1d"、"1w"（提前 30 分钟、2 小时、1 天、1 周）或分钟数，0 表示到截止时间时提醒；提前几分钟、几小时的要有带具体时间的截止时间，只有日期的截止上 "1d" 这类整天的是提前那么多天的 09:00；说了在几点提醒的写几点："09:00" 是截止那天的几点，"1d 20:00" 是提前 1 天的 20:00。按时段的开始提醒的前面加 from，如 "from 30m"、"from 0"，只给有时段或同一条建议里写了时段的事项；按可做时间提醒的前面加 start，如 "start 30m"、"start 0"、"start 12:00"（可做那天的 12 点），只给有 start 或同一条建议里写了 start 的事项；另有截止、又要在别的某个时刻提醒一次的，写那个时刻，如 "2026-12-15 10:00"。几个提醒写成列表。“不用提醒了”是去掉提醒，写 clear: ["remind"]，不是写 0。
    - repeat、repeat_from、repeat_until：重复，只在 request 要求设或改重复时写，写法同输入；要有截止时间，事项原来没有截止时间的，同时写 due（第一次）。按天数说的照天数写（每 90 天是 90d，不是 3m）；在一周里某几天的写周几，“每个工作日”是 workdays（周一到周五，跳过放假、算上补班的周末），说了“周一到周五”、放假也照常的才是 1w:1,2,3,4,5，都不是 1d（1d 周末也会出现）。request 说了重复到哪天为止的写 repeat_until，截止时间不能晚于它。这三项也只写要改的，不写的照旧，如只改间隔时不写 repeat_from 和 repeat_until；新设的重复不写 repeat_from 就是从截止日期算，不写 repeat_until 就是一直重复。
-   - clear：要清除的设置，是一个列表，可以包含 "start"、"due"、"remind"、"repeat"、"repeat_until"（不再重复到哪天，一直重复下去），如 "clear": ["due"]；清除截止时间时，提醒和重复一起清除。去掉前置用 drop_requires，不用 clear。
+   - clear：要清除的设置，是一个列表，可以包含 "start"、"due"、"remind"、"repeat"、"repeat_until"（不再重复到哪天，一直重复下去），如 "clear": ["due"]；"start" 是可做时间；清除截止时间时，时段的开始、提醒和重复一起清除。去掉前置用 drop_requires，不用 clear。
    - done：true 标为完成（重复的事项会顺延到下一次，做的是 repeat_until 以前的最后一次的直接完成；request 说这件事整个做完了、不再重复的，如书读完了，同时在 clear 里写 "repeat"），false 重新打开 done_tasks 里的事项。request 明确说哪天做完（如“组会昨天就开完了”），不要写 true 或 due：按 local_time 换成公历日期，只写 "YYYY-MM-DD"，即使说了几点也不要带时间；不能晚于当地今天。也可这样改 done_tasks 里的完成日期；要改其他字段，先重新打开。
    - folder：移进 subfolders 里的哪个文件夹，写它的完整路径；subfolder_tasks 里的事项也可以移回这个文件夹，写输入里 folder 的路径。别的文件夹移不进去，这样的移动不要提。
    - tags：这一项要加上的标签，不带 #，如 ["电话"]；标签里不能有空格和标点，每个事项最多 10 个。drop_tags：要去掉的这一项已有的标签。只在 request 要求加、去掉或换标签时写；把一个标签换成另一个，tags 写新的，drop_tags 写旧的。
@@ -77,7 +77,7 @@ pub const SYSTEM: &str = r#"你负责按用户的要求整理一个文件夹里�
 5. 改文件夹的颜色和图标：写 folder，照抄 looks 里的一个路径，不在 looks 里的文件夹不能改；再只写要改的 color、icon，每个文件夹最多出现一次。color 是 red、orange、amber、yellow、lime、green、teal、cyan、blue、indigo、purple、pink、brown、gray 之一，或 # 加六位十六进制数，如 #3478f6；icon 是 briefcase、graduation-cap、book、pen、file、laptop、code、flask、calculator、lightbulb、target、house、cart、utensils、coffee、shirt、baby、paw、heart、gift、dumbbell、bike、heart-pulse、pill、wallet、piggy-bank、plane、car、map-pin、music、camera、palette、gamepad、star、flag、rocket、trophy、wrench、leaf、users 之一，只能用这些名字，没有贴切的就选意思最接近的。改回默认的写 clear: ["color"] 或 clear: ["icon"]。
 
 整理时：
-1. 只做 request 说了的事，没说的一律不做。例如 request 是“把交报告推迟到周五”，就只改“交报告”的 due：别的事项不列出，也不要顺手改标题，或给“写报告”这类相关的事项补先后。request 要求把标题改清楚、描述改成书面语、补上先后时，才做这些整理；这时标题或描述里写明了要在什么时候之前完成、事项又还没有截止时间的，加上 due；只是提到某个时间（如“周四下午有空”）不算截止时间，也不要自己编出原文没有的几点几分。新建、删除、完成、重新打开、移动、改已有的截止时间、设置或改开始时间、提醒和重复、加减标签、去掉前置、调整顺序、改文件夹的颜色和图标，都只在 request 要求时才做；“每月 5 号前”这类说法写在描述里就行，request 没要求就不设重复。
+1. 只做 request 说了的事，没说的一律不做。例如 request 是“把交报告推迟到周五”，就只改“交报告”的 due：别的事项不列出，也不要顺手改标题，或给“写报告”这类相关的事项补先后。request 要求把标题改清楚、描述改成书面语、补上先后时，才做这些整理；这时标题或描述里写明了要在什么时候之前完成、事项又还没有截止时间的，加上 due；只是提到某个时间（如“周四下午有空”）不算截止时间，也不要自己编出原文没有的几点几分。新建、删除、完成、重新打开、移动、改已有的截止时间、设置或改可做时间、提醒和重复、加减标签、去掉前置、调整顺序、改文件夹的颜色和图标，都只在 request 要求时才做；“每月 5 号前”这类说法写在描述里就行，request 没要求就不设重复。
 2. request 说的是一类事项（如“写文档的”“买东西的”“今天到期的”“复习相关的”）时，逐条对照 open_tasks 和 subfolder_tasks，属于这一类的都包括进来，不要只挑标题里有那个词的；不属于的不动。“今天到期”“过期”按 local_time 和事项的 due 判断，没有 due 的事项不算。
 3. 改写不能丢信息：原标题和描述里的每一条要求、细节、理由、背景和疑问，都要留在新标题或新描述里，不要概括掉；不要编造原文没有的内容。改了标题时，原标题提到的每个对象都要留在新标题里，例如“报销单和发票整理”改成“整理报销单和发票”，不能只剩“整理报销单”；放不下的细节写进描述。
 4. 描述常是语音输入的口语。改写成简洁的书面语：去掉语气词、重复、说到一半的改口和“我觉得”“就是说”这类口头填充，但不能因此丢掉信息：改口只留改过的说法，改口的理由（如“周三有课”）要留下。
@@ -173,7 +173,7 @@ pub fn prompt(
                 v["description"] = text.into();
             }
             if let Some(d) = &t.due {
-                v["due"] = due_text(d).into();
+                v["due"] = due_typed(d).into();
                 if let Some(r) = &d.repeat {
                     v["repeat"] = repeat_text(r).into();
                     if r.from == RepeatFrom::Done {
@@ -194,7 +194,8 @@ pub fn prompt(
                 .reminders()
                 .iter()
                 .map(remind_text)
-                .chain(t.start_reminders.iter().map(|r| start_remind_text(r).into()))
+                .chain(t.due.iter().flat_map(Due::from_reminders).map(|r| by_remind_text("from", &r).into()))
+                .chain(t.start_reminders.iter().map(|r| by_remind_text("start", r).into()))
                 .chain(t.remind_at.iter().map(|r| text::moment(&r.date, Some(&r.time)).into()))
                 .collect();
             match remind.as_slice() {
@@ -296,7 +297,12 @@ pub fn prompt(
     {
         sent["local_time"] = format!("{local} 农历{lunar}").into();
     }
-    let mut prompt = Prompt { system, user: serde_json::to_string_pretty(&sent).expect("JSON values serialize"), pictures: Vec::new() };
+    let mut prompt = Prompt {
+        system,
+        earlier: Vec::new(),
+        user: serde_json::to_string_pretty(&sent).expect("JSON values serialize"),
+        pictures: Vec::new(),
+    };
     if referring {
         prompt.system = format!("{}\n\n{REFERENCES}", prompt.system);
     }
@@ -374,7 +380,7 @@ struct Suggested {
     title: Option<Title>,
     description: Option<Description>,
     start: Option<WhenText>,
-    due: Option<WhenText>,
+    due: Option<DueText>,
     remind: Option<RemindText>,
     repeat: Option<RepeatText>,
     repeat_from: Option<RepeatFrom>,
@@ -696,14 +702,16 @@ impl Reading<'_> {
                 title = title.as_str()
             ));
         }
-        let timed = |w: &Option<WhenText>| w.as_ref().map(|w| w.time.is_some());
-        let remind = s.remind.unwrap_or_else(|| defaults_for(self.shown.reminders.as_ref(), timed(&s.due), timed(&s.start)));
+        let (due, from, start) =
+            (s.due.as_ref().map(DueText::timed), s.due.as_ref().and_then(DueText::span), s.start.as_ref().map(|w| w.time.is_some()));
+        let remind = s.remind.unwrap_or_else(|| defaults_for(self.shown.reminders.as_ref(), due, from, start));
         let repeat = RepeatGiven { rule: s.repeat, from: s.repeat_from, until: s.repeat_until, region: self.shown.snap.prefs.region() };
         let failed = |e: ApiError| tr!("新事项“{{title}}”：{{problem}}", title = title.as_str(), problem = e.describe());
         let start = s.start.map(|s| when(s, &self.shown.now, None, "start")).transpose().map_err(failed)?;
         let starts = start.as_ref().map(|(date, time)| (date, time.as_ref()));
         let (start_reminders, remind_at) = others(remind.start, remind.at, starts, &self.shown.now).map_err(failed)?;
-        let (due, _) = new_due(s.due, None, remind.due, repeat, starts.map(|(date, _)| date), &self.shown.now).map_err(failed)?;
+        let (due, _) =
+            new_due(s.due, None, remind.due, remind.from, repeat, starts.map(|(date, _)| date), &self.shown.now).map_err(failed)?;
         let done = s.done.filter(|d| *d != CompletionMark::State(false));
         if done.is_some() && due.as_ref().is_some_and(|d| d.repeat.is_some()) {
             return Err(tr!("新事项“{{title}}”不能同时标为完成和设置重复", title = title.as_str()));
@@ -1350,7 +1358,7 @@ mod tests {
         let (_, on_a_day, _) = prompt(&job(), dated, "me", vec![], &[], false);
         assert_eq!(
             parse(r#"{"suggestions": [{"number": 1, "remind": "start 30m", "reason": ""}]}"#, &on_a_day).err().unwrap(),
-            "事项 #1：提前多久的提醒需要具体的开始时间（remind）"
+            "事项 #1：提前多久的提醒需要具体的可做时间（remind）"
         );
         assert_eq!(err(r#"{"number": 1, "requires": [2], "reason": ""}"#), "建议将 #2 设为 #1 的前置，但这样依赖将成环");
         // Turned round, there is no cycle.

@@ -45,6 +45,14 @@
       "value": "保存附件"
     },
     {
+      "name": "sharing",
+      "value": "分享"
+    },
+    {
+      "name": "vibrating",
+      "value": "震动"
+    },
+    {
       "name": "no_app_for_file",
       "value": "无可打开此类文件的应用"
     },
@@ -291,6 +299,18 @@
     {
       "name": "setting_language",
       "value": "设置语言"
+    },
+    {
+      "name": "locating",
+      "value": "获取位置"
+    },
+    {
+      "name": "location_reason",
+      "value": "供插件使用大致位置，比如天气插件查当地的天气"
+    },
+    {
+      "name": "location_off",
+      "value": "位置信息已关闭，请在系统设置中打开"
     }
   ]
 }

@@ -18,6 +18,10 @@ import { textScale } from "../text-scale";
 
 /** How many are listed before “还有 N 项”. */
 const MOST = 8;
+
+/** Whether a chain in “接下来” goes on through `a`: not a paused one, which waits for nothing, nor one in a plugin's
+ * folder that leaves it out of “接下来” (docs/design/plugins/folders.md). */
+export const goesOn = (board: Board) => (a: Task) => !a.paused && board.shows(a.folder_id, "next");
 const ITEM = 40;
 
 /** How many unfolded tasks are kept. Ended ones stay, so that undoing or reopening one brings it back
@@ -46,7 +50,7 @@ export function Chain({ task: t, board, now, selected, actions, off }: { task: T
   const wide = useWideWindow();
   const color = useTaskColor();
   const countdown = useCountdown();
-  const after = board.order([t, ...board.openAfter(t, false)], () => false).slice(1);
+  const after = board.order([t, ...board.openAfter(t, goesOn(board))], () => false).slice(1);
   const shown = all ? after : after.slice(0, MOST);
   // The task's own row is above; its lines leave from the top, bending within the first item's height.
   const item = ITEM * textScale();

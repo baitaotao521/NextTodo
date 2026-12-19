@@ -10,6 +10,7 @@ pub mod i18n;
 pub mod lunar;
 pub mod model;
 pub mod ops;
+pub mod recap;
 pub mod reminders;
 pub mod repeat;
 pub mod sort_key;

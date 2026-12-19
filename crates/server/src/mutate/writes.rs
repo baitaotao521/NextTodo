@@ -5,14 +5,15 @@ use std::iter::successors;
 
 use nexttodo_core::dag::find_path;
 use nexttodo_core::model::{
-    AiJob, AiJobId, Attachment, AttachmentId, BuiltIn, Change, Completion, Dependency, Device, DeviceId, Effect, Enabled, FileId, FileSize,
-    Folder, FolderId, Holder, JobKind, Link, MediaType, NewTasks, Person, Plugin, PluginBadge, PluginData, PluginId, ReminderHandle, Role,
-    Share, SortKey, Task, TaskId,
+    Access, AiJob, AiJobId, Attachment, AttachmentId, BuiltIn, Change, Completion, Dependency, Device, DeviceId, Effect, Enabled, FileId,
+    FileSize, Folder, FolderId, Holder, JobKind, Link, MediaType, Name, NewTasks, Person, Plugin, PluginBadge, PluginData, PluginFolder,
+    PluginId, PluginMark, ReminderHandle, Role, Share, Show, SortKey, Task, TaskId,
 };
 use nexttodo_core::tr;
 
 use crate::error::ApiError;
 use crate::store;
+use crate::tools::write::copy_name;
 
 use super::check::{check_task, due_after};
 use super::{Cx, Side, Space};
@@ -24,7 +25,7 @@ fn share_side(s: &Share) -> Side {
 
 impl Cx<'_> {
     /// The shared folder `id` is in, or is.
-    fn root(&self, id: FolderId) -> Result<Option<FolderId>, ApiError> {
+    pub(super) fn root(&self, id: FolderId) -> Result<Option<FolderId>, ApiError> {
         if let Some(root) = self.roots.borrow().get(&id) {
             return Ok(*root);
         }
@@ -33,34 +34,50 @@ impl Cx<'_> {
         Ok(root)
     }
 
+    /// The plugin's fenced folder `id` is, or is in: one at the root.
+    pub(super) fn area(&self, id: FolderId) -> Result<Option<PluginFolder>, ApiError> {
+        if let Some(area) = self.areas.borrow().get(&id) {
+            return Ok(area.clone());
+        }
+        let area = store::plugin_area(self.c, id)?;
+        self.areas.borrow_mut().insert(id, area.clone());
+        Ok(area)
+    }
+
     /// Where something of `owner`'s in `folder` is, to be changed: not where the user can only view it,
-    /// which every change of anything finds out by (docs/design/sharing.md).
+    /// which every change of anything finds out by (docs/design/sharing.md), nor in a plugin's view-only
+    /// folder but by that plugin (docs/design/plugins/folders.md).
     pub(super) fn space(&self, owner: &str, folder: Option<FolderId>) -> Result<Space, ApiError> {
         let space = self.place(owner, folder)?;
         if space.viewers.iter().any(|v| v == self.user) {
             return Err(ApiError::forbidden(tr!("只能查看该共享文件夹，不能修改")));
+        }
+        if space.barred == Some(Access::View) {
+            return Err(ApiError::forbidden(tr!("只能查看插件的文件夹，不能修改")));
         }
         Ok(space)
     }
 
     /// Where something of `owner`'s in `folder` is.
     pub(super) fn place(&self, owner: &str, folder: Option<FolderId>) -> Result<Space, ApiError> {
-        let root = match folder {
-            Some(f) => self.root(f)?,
-            None => None,
+        let (root, area) = match folder {
+            Some(f) => (self.root(f)?, self.area(f)?),
+            None => (None, None),
         };
         let (members, viewers) = match root {
             Some(r) => (store::members(self.c, r)?, store::viewers(self.c, r)?),
             None => Default::default(),
         };
-        Ok(Space { owner: owner.to_owned(), root, members, viewers })
+        let hidden = area.as_ref().filter(|a| a.access == Access::Hidden).map(|a| a.id.clone());
+        let barred = area.filter(|a| !self.unbarred && a.access != Access::Edit && self.plugin.as_ref() != Some(&a.id)).map(|a| a.access);
+        Ok(Space { owner: owner.to_owned(), root, members, viewers, hidden, barred })
     }
 
     /// A folder the user can see, and its owner.
     pub(super) fn folder(&self, id: FolderId) -> Result<(Folder, String), ApiError> {
         let found = store::load_folder(self.c, id)?;
         match found {
-            Some((f, owner)) if owner == self.user || self.space(&owner, Some(id))?.sees(self.user) => Ok((f, owner)),
+            Some((f, owner)) if self.space(&owner, Some(id))?.sees(self.user) => Ok((f, owner)),
             _ => Err(ApiError::not_found(tr!("文件夹不存在"))),
         }
     }
@@ -68,7 +85,7 @@ impl Cx<'_> {
     /// A folder the user can see, and its owner, be it where they can only view it.
     pub(super) fn seen_folder(&self, id: FolderId) -> Result<(Folder, String), ApiError> {
         match store::load_folder(self.c, id)? {
-            Some((f, owner)) if owner == self.user || self.place(&owner, Some(id))?.sees(self.user) => Ok((f, owner)),
+            Some((f, owner)) if self.place(&owner, Some(id))?.sees(self.user) => Ok((f, owner)),
             _ => Err(ApiError::not_found(tr!("文件夹不存在"))),
         }
     }
@@ -77,7 +94,7 @@ impl Cx<'_> {
     pub(super) fn task(&self, id: TaskId) -> Result<(Task, String), ApiError> {
         let found = store::load_task(self.c, id)?;
         match found {
-            Some((t, owner)) if owner == self.user || self.space(&owner, t.folder_id)?.sees(self.user) => Ok((t, owner)),
+            Some((t, owner)) if self.space(&owner, t.folder_id)?.sees(self.user) => Ok((t, owner)),
             _ => Err(ApiError::not_found(tr!("事项不存在"))),
         }
     }
@@ -85,7 +102,7 @@ impl Cx<'_> {
     /// A task the user sees, even where they can only view it.
     pub(super) fn seen_task(&self, id: TaskId) -> Result<Task, ApiError> {
         match store::load_task(self.c, id)? {
-            Some((t, owner)) if owner == self.user || self.place(&owner, t.folder_id)?.sees(self.user) => Ok(t),
+            Some((t, owner)) if self.place(&owner, t.folder_id)?.sees(self.user) => Ok(t),
             _ => Err(ApiError::not_found(tr!("事项不存在"))),
         }
     }
@@ -165,9 +182,10 @@ impl Cx<'_> {
         Ok(self.tops.get_mut(&folder).and_then(Vec::pop).expect("one for each counted"))
     }
 
-    /// Who sees a folder, it being in `space`.
-    fn folder_side(f: &Folder, space: &Space) -> Side {
-        Side { users: space.people(), root_of: (space.root == Some(f.id)).then(|| space.owner.clone()) }
+    /// Who sees a folder, it being in `space`, and how.
+    fn folder_side(&self, f: &Folder, space: &Space) -> Result<Side, ApiError> {
+        let root_of = if space.root == Some(f.id) { Some((space.owner.clone(), self.area(f.id)?)) } else { None };
+        Ok(Side { users: space.people(), root_of })
     }
 
     fn check_name(&self, owner: &str, f: &Folder) -> Result<(), ApiError> {
@@ -177,11 +195,55 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// The plugin's fenced folder what is in folder `f`, as it is to be, is in.
+    fn area_of(&self, f: &Folder) -> Result<Option<PluginFolder>, ApiError> {
+        match f.parent_id {
+            Some(p) => self.area(p),
+            None => Ok(f.plugin.clone().filter(PluginFolder::fenced)),
+        }
+    }
+
+    /// What is in a plugin's fenced folder stays in it, and nothing comes in from outside: where something is
+    /// tells for good whom it is for and where it shows (docs/design/plugins/folders.md).
+    fn stays(was: Option<PluginFolder>, is: Option<PluginFolder>, field: &str) -> Result<(), ApiError> {
+        if was != is {
+            return Err(ApiError::invalid(tr!("不能移进或移出插件 view、hidden 或不在文件夹树里显示的文件夹"), Some(field.into())));
+        }
+        Ok(())
+    }
+
+    /// Checks that folder `f`, a plugin's, is where it may be: a fenced one at the root, and none in one
+    /// (docs/design/plugins/folders.md).
+    fn placed(&self, f: &Folder) -> Result<(), ApiError> {
+        let (Some(p), Some(parent)) = (&f.plugin, f.parent_id) else { return Ok(()) };
+        if p.fenced() {
+            return Err(at_root());
+        }
+        if self.area(parent)?.is_some() {
+            return Err(nested());
+        }
+        Ok(())
+    }
+
+    /// Plugin folder `f` as `owner`'s own, its plugin gone: one out of the folder tree, at the root with a name
+    /// apart from the user's there, takes one free among them, as an import does.
+    pub(super) fn disowned(&self, f: Folder, owner: &str) -> Result<Folder, ApiError> {
+        let name = if f.named_among().is_empty() {
+            f.name.clone()
+        } else {
+            let roots = store::root_folder_names(self.c, owner)?;
+            Name::try_from(copy_name(f.name.as_str(), |n| roots.contains(&(String::new(), n.to_owned())))).expect("cut short to fit")
+        };
+        Ok(Folder { plugin: None, name, ..f })
+    }
+
     pub(super) fn create_folder(&mut self, f: Folder, owner: &str) -> Result<(), ApiError> {
+        self.placed(&f)?;
         self.check_name(owner, &f)?;
         let space = self.space(owner, f.parent_id)?;
         store::insert_folder(self.c, owner, &f)?;
         self.roots.borrow_mut().insert(f.id, space.root);
+        self.areas.borrow_mut().clear();
         self.push(Effect::Folder(Change::Created(f)), Side::default(), space.side(), false);
         Ok(())
     }
@@ -215,6 +277,8 @@ impl Cx<'_> {
             if there.shared() && !store::shared_within(self.c, before.id)?.is_empty() {
                 return Err(ApiError::invalid(tr!("共享的文件夹不能移入另一个共享的文件夹"), None));
             }
+            self.placed(&after)?;
+            Self::stays(self.area_of(&before)?, self.area_of(&after)?, "parent_id")?;
             (new_owner, if shared { from.clone() } else { there })
         };
         if after.parent_id != before.parent_id || after.name != before.name {
@@ -223,7 +287,10 @@ impl Cx<'_> {
         if shared && after.name != before.name && store::shared_name_taken(self.c, owner, after.name.as_str(), after.id)? {
             return Err(ApiError::conflict(tr!("已共享过名为“{{name}}”的文件夹", name = after.name.as_str())));
         }
-        let before_side = Self::folder_side(&before, &from);
+        let before_side = self.folder_side(&before, &from)?;
+        // A folder shared from within this one is, to its members, as the plugin's folder it is in
+        // (Side::folder): that changing, they are told anew.
+        let area = (after.plugin != before.plugin).then(|| self.area(before.id)).transpose()?;
         let across = to != from;
         if across {
             self.cut_off(before.id, &from)?;
@@ -234,10 +301,18 @@ impl Cx<'_> {
             store::give_subtree(self.c, after.id, &new_owner)?;
         }
         self.roots.borrow_mut().clear();
+        self.areas.borrow_mut().clear();
         if across {
             self.carry(after.id, &from, &to)?;
         }
-        let after_side = Self::folder_side(&after, &to);
+        if let Some(area) = area
+            && self.area(after.id)? != area
+        {
+            for shared in store::shared_within(self.c, after.id)?.into_iter().filter(|&s| s != after.id) {
+                self.done.resync.extend(store::members(self.c, shared)?);
+            }
+        }
+        let after_side = self.folder_side(&after, &to)?;
         self.push(Effect::Folder(Change::Updated { before, after }), before_side, after_side, false);
         Ok(())
     }
@@ -366,8 +441,8 @@ impl Cx<'_> {
             self.delete_job(j, &owner)?;
         }
         for f in store::subtree_folders(self.c, id)? {
+            let side = self.folder_side(&f, &space)?;
             store::delete_folder(self.c, f.id)?;
-            let side = Self::folder_side(&f, &space);
             self.push(Effect::Folder(Change::Deleted(f)), side, Side::default(), false);
         }
         self.roots.borrow_mut().clear();
@@ -403,6 +478,8 @@ impl Cx<'_> {
         } else {
             let new_owner = self.owner_in(after.folder_id)?;
             let to = self.space(&new_owner, after.folder_id)?;
+            let area = |f: Option<FolderId>| f.map_or(Ok(None), |f| self.area(f));
+            Self::stays(area(before.folder_id)?, area(after.folder_id)?, "folder_id")?;
             (new_owner, to)
         };
         if to != from {
@@ -480,6 +557,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn create_job(&mut self, j: AiJob) -> Result<(), ApiError> {
+        self.job_target(j.folder_id)?;
         store::insert_job(self.c, self.user, &j)?;
         let side = Side::of(vec![self.user.to_owned()]);
         self.push(Effect::AiJob(Change::Created(Box::new(j))), Side::default(), side, false);
@@ -491,10 +569,24 @@ impl Cx<'_> {
         if after == before {
             return Ok(());
         }
+        if after.folder_id != before.folder_id {
+            self.job_target(after.folder_id)?;
+        }
         after.updated_at = self.now;
         store::update_job(self.c, &after)?;
         let side = Side::of(vec![owner.to_owned()]);
         self.push(Effect::AiJob(Change::Updated { before: Box::new(before), after: Box::new(after) }), side.clone(), side, false);
+        Ok(())
+    }
+
+    /// Where a job's results go: not in a plugin's hidden folder, whose request the change log and other plugins would
+    /// see (docs/design/plugins/folders.md). Checked as jobs are made or moved, however: an op, an undo, an import.
+    fn job_target(&self, folder: Option<FolderId>) -> Result<(), ApiError> {
+        if let Some(f) = folder
+            && self.area(f)?.is_some_and(|a| a.access == Access::Hidden)
+        {
+            return Err(ApiError::invalid(tr!("AI 整理不能用在插件隐藏的文件夹里"), Some("folder_id".into())));
+        }
         Ok(())
     }
 
@@ -539,7 +631,7 @@ impl Cx<'_> {
     pub(super) fn set_plugin(&mut self, b: BuiltIn, on: Enabled) -> Result<(), ApiError> {
         let id = PluginId::from(b);
         let before = store::load_plugin(self.c, self.user, &id)?;
-        self.put_plugin(before, Plugin { id, on, package: None })
+        self.put_plugin(before, Plugin { id, on, package: None, scope: None, auto_update: true })
     }
 
     /// Puts plugin `after` in place of `before`, the user's: installed, turned on elsewhere, updated.
@@ -589,6 +681,23 @@ impl Cx<'_> {
     pub(super) fn delete_plugin_badge(&mut self, b: PluginBadge) -> Result<(), ApiError> {
         store::delete_plugin_badge(self.c, self.user, &b)?;
         self.push(Effect::PluginBadge(Change::Deleted(b)), Side::of(vec![self.user.to_owned()]), Side::default(), false);
+        Ok(())
+    }
+
+    /// Puts `after` in place of `before`, a mark of one of the user's plugins.
+    pub(super) fn put_plugin_mark(&mut self, before: Option<PluginMark>, after: PluginMark) -> Result<(), ApiError> {
+        if before.as_ref() == Some(&after) {
+            return Ok(());
+        }
+        store::put_plugin_mark(self.c, self.user, &after)?;
+        self.push_own(Effect::PluginMark, before, after);
+        Ok(())
+    }
+
+    /// Takes mark `m` off, the user's.
+    pub(super) fn delete_plugin_mark(&mut self, m: PluginMark) -> Result<(), ApiError> {
+        store::delete_plugin_mark(self.c, self.user, &m)?;
+        self.push(Effect::PluginMark(Change::Deleted(m)), Side::of(vec![self.user.to_owned()]), Side::default(), false);
         Ok(())
     }
 
@@ -673,6 +782,10 @@ impl Cx<'_> {
     /// dependencies on those outside it, as only what is in it is shared.
     pub(super) fn add_member(&mut self, f: &Folder, owner: &str, person: Person) -> Result<(), ApiError> {
         let space = self.space(owner, Some(f.id))?;
+        // Members would find it nowhere either (docs/design/plugins/folders.md).
+        if self.area(f.id)?.is_some_and(|a| !a.shows(Show::Tree)) {
+            return Err(ApiError::invalid(tr!("插件隐藏或不在文件夹树里显示的文件夹不能共享"), None));
+        }
         if space.root.is_some_and(|r| r != f.id) {
             return Err(ApiError::invalid(tr!("共享的文件夹中的文件夹不能再共享"), None));
         }
@@ -770,4 +883,12 @@ impl Cx<'_> {
         self.push(Effect::Share(change), space.side(), share_side(&after), false);
         Ok(())
     }
+}
+
+fn at_root() -> ApiError {
+    ApiError::invalid(tr!("插件 view、hidden 或不在文件夹树里显示的文件夹只能在根目录"), Some("parent_id".into()))
+}
+
+fn nested() -> ApiError {
+    ApiError::invalid(tr!("插件 view、hidden 或不在文件夹树里显示的文件夹里不能再有插件的文件夹"), Some("parent_id".into()))
 }

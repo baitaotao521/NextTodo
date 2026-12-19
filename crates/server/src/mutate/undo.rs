@@ -1,10 +1,10 @@
 //! Undoing a change: setting back what it changed, part by part, and leaving what changed since.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use nexttodo_core::model::{
-    AiJob, Attachment, AttachmentId, Change, Completions, Due, Effect, Folder, FolderId, Holder, JobState, Link, MutationId, Repeat, Role,
-    Share, Tag, Task, TaskId, Updated,
+    Access, AiJob, Attachment, AttachmentId, Change, Completion, Completions, Date, Due, Effect, Folder, FolderId, Holder, JobState, Link,
+    MutationId, PluginId, Repeat, Role, Share, Tag, Task, TaskId, Updated,
 };
 use nexttodo_core::tr;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -15,16 +15,18 @@ use crate::store;
 use super::Cx;
 
 /// `cur`'s due date with what changed from `b` to `a` set back to `b`, part by part: the date, the
-/// time with the reminders, and the repeat, the day this time was moved from going with the date
-/// under the same repeat. Undoing moving a repeating task on so keeps reminders or a repeat changed
-/// since, or cleared since with the due date; without a date to go on, the other parts have nothing
-/// to come back to.
+/// time with the reminders, the start of its span with the reminders by it, and the repeat, the day
+/// this time was moved from going with the date under the same repeat. Undoing moving a repeating task
+/// on so keeps reminders or a repeat changed since, or cleared since with the due date; without a date
+/// to go on, the other parts have nothing to come back to. The parts may not fit together, changed
+/// since (`Due::check_span`).
 fn restore_due(cur: &Option<Due>, b: &Option<Due>, a: &Option<Due>) -> Option<Due> {
     let (Some(b), Some(a)) = (b, a) else { return if b != a { b.clone() } else { cur.clone() } };
     let cur = cur.as_ref();
     let date = if b.date != a.date { Some(&b.date) } else { cur.map(|c| &c.date) };
     let timed = |d: &Due| (d.at.clone(), d.remind_on.clone());
     let (at, remind_on) = if timed(b) != timed(a) { timed(b) } else { cur.map(timed).unwrap_or_default() };
+    let from = if b.from != a.from { b.from.clone() } else { cur.and_then(|c| c.from.clone()) };
     let rule = |d: &Due| d.repeat.clone().map(|r| Repeat { moved_from: None, ..r });
     let moved = |d: &Due| (d.date.clone(), d.repeat.as_ref().and_then(|r| r.moved_from.clone()));
     // The day it was moved from comes back with its date, or alone unless changed since.
@@ -36,7 +38,7 @@ fn restore_due(cur: &Option<Due>, b: &Option<Due>, a: &Option<Due>) -> Option<Du
     } else {
         cur.and_then(|c| c.repeat.clone())
     };
-    Some(Due { date: date?.clone(), at, remind_on, repeat })
+    Some(Due { date: date?.clone(), at, remind_on, repeat, from })
 }
 
 /// `cur` with the people added between `b` and `a` taken off again and those taken off put back,
@@ -65,19 +67,72 @@ fn restore_tags(cur: &[Tag], b: &[Tag], a: &[Tag]) -> Vec<Tag> {
 /// How often a task was done before a change and after it.
 type Counted = (Option<Completions>, Option<Completions>);
 
+/// How `effects`, one change, took how often task `id` was done, in order: before each change of it and after.
+fn counted(effects: &[Effect], id: TaskId) -> impl Iterator<Item = Counted> + '_ {
+    effects.iter().filter_map(move |e| match e {
+        Effect::Task(Change::Updated { before, after }) if after.id == id && before.completions != after.completions => {
+            Some((before.completions.clone(), after.completions.clone()))
+        }
+        _ => None,
+    })
+}
+
+/// A change as undoing reads it: its number, all it did, what the user was given of that when only some of
+/// it, its operations, and the plugin that made it.
+type Logged = (i64, String, Option<String>, String, Option<PluginId>, Option<String>);
+
 /// Whether a change that took how often a task was done from `before` to `after` is still the last
 /// that counts, as `later`, how changes since took it, have it: each since took back the one before
 /// it that still counted, or counted itself (docs/design/history.md).
 fn still_last<T: PartialEq>(before: &T, after: &T, later: Vec<(T, T)>) -> bool {
     let changes: Vec<(&T, &T)> = std::iter::once((before, after)).chain(later.iter().map(|(b, a)| (b, a))).collect();
+    still_counting(&changes) == [0]
+}
+
+/// Which of `changes`, in order, still count: those no change after took back. As `stillCounting` in
+/// apps/web/src/domain/apply.ts.
+/// Of `seen`, the change that marked task `task` done as it is now, as `doneBy` in apps/web/src/domain/apply.ts finds
+/// it.
+fn done_by(seen: &[Vec<Effect>], task: TaskId) -> Option<usize> {
+    struct Turn {
+        at: usize,
+        was: Option<i64>,
+        now: Option<i64>,
+        counted: bool,
+    }
+    let mut turns: Vec<Turn> = Vec::new();
+    for (at, effects) in seen.iter().enumerate() {
+        for e in effects {
+            let Effect::Task(Change::Updated { before, after }) = e else { continue };
+            if after.id != task {
+                continue;
+            }
+            let (was, now, counted) = (before.done_at, after.done_at, before.completions != after.completions);
+            if was.is_some() && now.is_some() {
+                if let Some(top) = turns.last_mut().filter(|t| t.now == was) {
+                    top.now = now;
+                }
+            } else if was != now {
+                if turns.last().is_some_and(|t| t.was == now && t.now == was && t.counted == counted) {
+                    turns.pop();
+                } else {
+                    turns.push(Turn { at, was, now, counted });
+                }
+            }
+        }
+    }
+    turns.last().filter(|t| t.was.is_none()).map(|t| t.at)
+}
+
+fn still_counting<T: PartialEq>(changes: &[(T, T)]) -> Vec<usize> {
     let mut counting: Vec<usize> = Vec::new();
     for (i, (b, a)) in changes.iter().enumerate() {
         match counting.last() {
-            Some(&top) if changes[top] == (*a, *b) => _ = counting.pop(),
+            Some(&top) if changes[top].0 == *a && changes[top].1 == *b => _ = counting.pop(),
             _ => counting.push(i),
         }
     }
-    counting == [0]
+    counting
 }
 
 macro_rules! restore {
@@ -98,24 +153,93 @@ fn was(j: AiJob, now: i64) -> AiJob {
 }
 
 impl Cx<'_> {
+    /// Folder `f` as it comes back into `owner`'s data: a plugin's, the plugin removed there since, as theirs,
+    /// as the removal left the plugin's others; but a hidden one, which no one else sees
+    /// (docs/design/plugins/folders.md).
+    pub(super) fn unclaimed(&self, f: Folder, owner: &str) -> Result<Folder, ApiError> {
+        let gone = match &f.plugin {
+            Some(p) if p.access != Access::Hidden => store::load_plugin(self.c, owner, &p.id)?.is_none_or(|p| p.package.is_none()),
+            _ => false,
+        };
+        if gone { self.disowned(f, owner) } else { Ok(f) }
+    }
+
+    /// The change whose undoing takes back the last time task `task` was done, as `lastDone` in
+    /// apps/web/src/domain/apply.ts finds it (docs/ui/dialogs.md).
+    pub(super) fn completed_at(&self, task: &Task) -> Result<Option<MutationId>, ApiError> {
+        if if task.done_at.is_none() { task.due.as_ref().and_then(|d| d.repeat.as_ref()).is_none() } else { task.dropped } {
+            return Ok(None);
+        }
+        let mut rows = self.c.prepare(
+            "SELECT m.id, m.effects, d.effects, m.plugin, m.hidden FROM mutations m JOIN deliveries d ON d.seq = m.seq AND d.user_id = ?2
+             WHERE m.effects LIKE ?1 ORDER BY m.seq",
+        )?;
+        let logged = rows
+            .query_map(params![format!("%{}%", task.id), self.user], |r| {
+                Ok((
+                    r.get::<_, MutationId>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<PluginId>>(3)?,
+                    r.get(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<(MutationId, String, Option<String>, Option<PluginId>, Option<String>)>>>()?;
+        let mut seen = Vec::new();
+        let mut changes: Vec<(usize, Counted)> = Vec::new();
+        for (i, (_, all, own, _, _)) in logged.iter().enumerate() {
+            let effects: Vec<Effect> = serde_json::from_str(own.as_ref().unwrap_or(all))?;
+            changes.extend(counted(&effects, task.id).map(|c| (i, c)));
+            seen.push(effects);
+        }
+        let pairs: Vec<Counted> = changes.iter().map(|(_, c)| c.clone()).collect();
+        let Some(&last) = still_counting(&pairs).last() else { return Ok(None) };
+        let (i, (was, now)) = &changes[last];
+        let count = |c: &Option<Completions>| c.as_ref().map_or(0, |c| c.count.get());
+        let done = count(now) > count(was) && *now == task.completions;
+        let (id, all, own, plugin, hidden) = &logged[*i];
+        // What undoing it leaves, in a plugin's hidden folders, is no other change.
+        // As undoing it leaves them.
+        let left = if plugin.is_some() && *plugin != self.plugin {
+            super::hidden_seen(&seen[*i], own.as_ref().map(|_| all.clone()), hidden.clone())?
+        } else {
+            Vec::new()
+        };
+        let its = |e: &Effect| match e {
+            Effect::Task(Change::Updated { after, .. }) => after.id == task.id,
+            Effect::Completion(Link::Added(r) | Link::Removed(r)) => r.task_id == task.id,
+            Effect::ReminderHandle(Change::Created(h) | Change::Deleted(h) | Change::Updated { before: h, .. }) => h.task == task.id,
+            _ => false,
+        };
+        let alone = seen[*i].iter().enumerate().all(|(n, e)| left.contains(&n) || its(e));
+        // The records it left as it left them: else undoing it fails.
+        let mut left: BTreeMap<(&Date, u32), Option<&Completion>> = BTreeMap::new();
+        for e in &seen[*i] {
+            match e {
+                Effect::Completion(Link::Added(r)) if r.task_id == task.id => left.insert((&r.due, r.again), Some(r)),
+                Effect::Completion(Link::Removed(r)) if r.task_id == task.id => left.insert((&r.due, r.again), None),
+                _ => None,
+            };
+        }
+        let mut kept = true;
+        for r in left.into_values().flatten() {
+            kept &= store::load_completion(self.c, r.task_id, &r.due, r.again)?.as_ref() == Some(r);
+        }
+        Ok((done && alone && kept && (task.done_at.is_none() || done_by(&seen, task.id) == Some(*i))).then_some(*id))
+    }
+
     /// How often task `id` was done, as each change since changed it, in order, up to this one so far:
     /// `rest`, what came after in the mutation numbered `seq`, then the mutations after it.
     fn completions_since(&self, seq: i64, id: TaskId, rest: &[Effect]) -> Result<Vec<Counted>, ApiError> {
         let mut since = self.c.prepare("SELECT effects FROM mutations WHERE seq > ?1 AND effects LIKE ?2 ORDER BY seq")?;
-        let mut effects = rest.to_vec();
+        let mut changes: Vec<Counted> = counted(rest, id).collect();
         for logged in since.query_map(params![seq, format!("%{id}%")], |r| r.get::<_, String>(0))? {
-            effects.extend(serde_json::from_str::<Vec<Effect>>(&logged?)?);
+            let effects: Vec<Effect> = serde_json::from_str(&logged?)?;
+            changes.extend(counted(&effects, id));
         }
-        effects.extend(self.done.seen.iter().map(|s| s.effect.clone()));
-        Ok(effects
-            .into_iter()
-            .filter_map(|e| match e {
-                Effect::Task(Change::Updated { before, after }) if after.id == id && before.completions != after.completions => {
-                    Some((before.completions, after.completions))
-                }
-                _ => None,
-            })
-            .collect())
+        let done: Vec<Effect> = self.done.seen.iter().map(|s| s.effect.clone()).collect();
+        changes.extend(counted(&done, id));
+        Ok(changes)
     }
 
     /// Restores what a mutation changed, newest change first. Entities that were removed come back
@@ -126,38 +250,50 @@ impl Cx<'_> {
     /// AI jobs in it aside, with their attachments: those are each their owner's, who undoes their
     /// own. An attachment moved from a job to a task is, to everyone else, made there.
     pub(super) fn undo(&mut self, id: MutationId) -> Result<(), ApiError> {
-        let row: Option<(i64, String, Option<String>, String)> = self
+        let row: Option<Logged> = self
             .c
             .query_row(
-                "SELECT m.seq, m.effects, d.effects, m.ops FROM mutations m JOIN deliveries d ON d.seq = m.seq AND d.user_id = ?2
+                "SELECT m.seq, m.effects, d.effects, m.ops, m.plugin, m.hidden FROM mutations m JOIN deliveries d ON d.seq = m.seq AND d.user_id = ?2
                  WHERE m.id = ?1 AND m.effects IS NOT NULL",
                 params![id, self.user],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
             .optional()?;
-        let Some((seq, all, own, ops)) = row else {
+        let Some((seq, all, own, ops, plugin, hidden)) = row else {
             return Err(ApiError::not_found(tr!("待撤销的改动不存在或已过期")));
         };
+        // A change not by a plugin went into plugins' view-only and hidden folders only as the rules have it:
+        // the deadlines prerequisites give, an import; so does the user undoing it, not a plugin
+        // (docs/design/plugins/folders.md).
+        let unbarred = std::mem::replace(&mut self.unbarred, plugin.is_none() && self.plugin.is_none());
         // Settings changed as such are not undone (docs/ui/settings.md#跟着账号的设置); what renaming or
         // deleting a tag changed in them is, and so is that undone again.
         let settings_only = serde_json::from_str::<Vec<serde_json::Value>>(&ops)?.iter().all(|o| o["op"] == "prefs.set");
+        let seen: Vec<Effect> = serde_json::from_str(own.as_ref().unwrap_or(&all))?;
+        // Undone by others than the plugin that made it, what went on in hidden folders stays, as they see none
+        // of it (docs/design/plugins/folders.md); so it does when a plugin undoes the user's change.
+        let unseen = if plugin != self.plugin { super::hidden_seen(&seen, own.map(|_| all.clone()), hidden)? } else { Vec::new() };
         let all: Vec<Effect> = serde_json::from_str(&all)?;
-        let seen: Vec<Effect> = match own {
-            Some(own) => serde_json::from_str(&own)?,
-            None => all.clone(),
-        };
         let owner = |c: &Change<Share>| match c {
             Change::Created(s) | Change::Deleted(s) | Change::Updated { before: s, .. } => s.owner.clone(),
         };
         if all.iter().any(|e| matches!(e, Effect::Share(c) if owner(c) != self.user)) {
             return Err(ApiError::forbidden(tr!("仅共享人可添加、移除成员或修改权限")));
         }
+        // A request is its owner's alone: a change that made one, as handing a task back to AI add does, is
+        // theirs to undo.
+        let made = |list: &[Effect]| list.iter().filter(|e| matches!(e, Effect::AiJob(Change::Created(_)))).count();
+        if made(&all) != made(&seen) {
+            return Err(ApiError::forbidden(tr!("该批次中有无权查看的改动，无法撤销")));
+        }
         let of_job = |a: &Attachment| matches!(a.holder, Holder::Job(_));
         let jobs: BTreeSet<AttachmentId> = all
             .iter()
             .filter_map(|e| match e {
                 Effect::Attachment(Change::Created(a) | Change::Deleted(a)) if of_job(a) => Some(a.id),
-                Effect::Attachment(Change::Updated { before, after }) if of_job(before) || of_job(after) => Some(before.id),
+                // Taken from a request to the tasks it made. Moved into one, a task's would be gone to the
+                // others undoing it, the request keeping it.
+                Effect::Attachment(Change::Updated { before, .. }) if of_job(before) => Some(before.id),
                 _ => None,
             })
             .collect();
@@ -171,6 +307,7 @@ impl Cx<'_> {
                     | Effect::Plugin(_)
                     | Effect::PluginData(_)
                     | Effect::PluginBadge(_)
+                    | Effect::PluginMark(_)
                     | Effect::ReminderHandle(_) => false,
                     Effect::Attachment(Change::Created(a) | Change::Deleted(a) | Change::Updated { before: a, .. }) => {
                         !jobs.contains(&a.id)
@@ -178,12 +315,13 @@ impl Cx<'_> {
                     _ => true,
                 })
                 .map(|e| match e {
-                    // A folder shared from within another has no parent for its members: where it stayed,
-                    // that is all they don't see of it.
+                    // A folder shared from within another has no parent for its members, and is as the
+                    // plugin's folder it is in (Side::folder): where it stayed, that is all they don't see
+                    // of it.
                     Effect::Folder(Change::Updated { before, after }) if before.parent_id == after.parent_id => {
                         Effect::Folder(Change::Updated {
-                            before: Folder { parent_id: None, ..before.clone() },
-                            after: Folder { parent_id: None, ..after.clone() },
+                            before: Folder { parent_id: None, plugin: None, ..before.clone() },
+                            after: Folder { parent_id: None, plugin: None, ..after.clone() },
                         })
                     }
                     e => e.clone(),
@@ -223,9 +361,17 @@ impl Cx<'_> {
             })
             .collect();
         let edited: HashSet<_> = seen.windows(2).filter_map(|e| Effect::completion_edit(&e[0], &e[1]).map(|(r, _)| r.task_id)).collect();
+        // Made by it, a task goes with its records: whatever they are now.
+        let made_tasks: HashSet<TaskId> = seen
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Task(Change::Created(t)) => Some(t.id),
+                _ => None,
+            })
+            .collect();
         let mut skip = None;
         for (i, effect) in seen.iter().cloned().enumerate().rev() {
-            if skip == Some(i) {
+            if skip == Some(i) || unseen.contains(&i) {
                 continue;
             }
             match effect {
@@ -246,12 +392,18 @@ impl Cx<'_> {
                         let owner = self
                             .owner_in(f.parent_id)
                             .map_err(|_| ApiError::not_found(tr!("文件夹“{{name}}”原所在的文件夹已删除", name = f.name.as_str())))?;
+                        let f = self.unclaimed(f, &owner)?;
                         self.create_folder(Folder { updated_at: self.now, ..f }, &owner)?;
                     }
                 }
                 Effect::Folder(Change::Updated { before: b, after: a }) => {
                     if let Some((cur, owner)) = self.visible_folder(b.id)? {
-                        let restored = restore!(cur, b, a, parent_id, name, sort_key, sort_by, color, icon, description);
+                        let mut restored = restore!(cur, b, a, parent_id, name, sort_key, sort_by, color, icon, description);
+                        // Where it shows, which its plugin set, while it is as that left it: not one made again with
+                        // its ID since, nor one whose plugin is gone; a plugin's folder made the user's stays theirs.
+                        if b.plugin.is_some() && a.plugin.is_some() && b.plugin != a.plugin && cur.plugin == a.plugin {
+                            restored.plugin = b.plugin.clone();
+                        }
                         self.update_folder(cur, &owner, restored)?;
                     }
                 }
@@ -317,6 +469,8 @@ impl Cx<'_> {
                         // A due date `due_after` gave is given again.
                         let set = |t: &Task| t.due.clone().filter(|_| t.due_after.is_none());
                         restored.due = restore_due(&set(&cur), &set(&b), &set(&a));
+                        // Set back part by part, the times may no longer fit together (docs/design/history.md).
+                        super::check::check_times(&restored).map_err(|_| ApiError::conflict(tr!("之后又改了时间，无法撤销")))?;
                         restored.assignees = restore_people(&cur.assignees, &b.assignees, &a.assignees);
                         restored.tags = restore_tags(&cur.tags, &b.tags, &a.tags);
                         self.update_task(cur, &owner, restored, Some(b.number))?;
@@ -350,7 +504,7 @@ impl Cx<'_> {
                         && let Some((t, owner)) = self.visible_task(r.task_id)?
                     {
                         let space = self.space(&owner, t.folder_id)?;
-                        if replaced.is_some() && cur != r {
+                        if !made_tasks.contains(&r.task_id) && cur != r {
                             return Err(ApiError::conflict(tr!("该完成记录此后又被修改，请先撤销之后的改动")));
                         }
                         self.delete_completion(cur, &space)?;
@@ -411,7 +565,7 @@ impl Cx<'_> {
                 // retry): as it was, while as it was left, if brought back since; back if gone, deleted or
                 // handed to tidying (docs/ai.md#添加).
                 Effect::AiJob(Change::Updated { before, after })
-                    if after.state == JobState::Failed && (before.to_tidy || after.to_tidy) =>
+                    if after.state == JobState::Failed && (before.to_tidy || after.to_tidy) && before.folder_id == after.folder_id =>
                 {
                     match store::load_job(self.c, self.user, after.id)? {
                         Some(cur) if AiJob { updated_at: after.updated_at, ..cur.clone() } == *after => {
@@ -438,6 +592,7 @@ impl Cx<'_> {
                 | Effect::Plugin(_)
                 | Effect::PluginData(_)
                 | Effect::PluginBadge(_)
+                | Effect::PluginMark(_)
                 | Effect::ReminderHandle(_) => {}
                 Effect::Share(change) => {
                     let unshared = |s: &Share| Share { members: Vec::new(), viewers: Vec::new(), ..s.clone() };
@@ -477,10 +632,10 @@ impl Cx<'_> {
             }
         }
         self.numbers.clear();
+        self.unbarred = unbarred;
         Ok(())
     }
 
-    /// Job `j` back as it was, gone since, in its folder if that is still there.
     fn job_back(&mut self, j: AiJob) -> Result<(), ApiError> {
         if let Some(f) = j.folder_id
             && self.visible_folder(f)?.is_none()

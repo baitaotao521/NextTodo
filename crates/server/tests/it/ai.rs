@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::common::{TestApp, id};
+use crate::plugins::{check, install, zipped};
 use axum::http::StatusCode;
 use nexttodo_core::model::{AiJobId, JobState};
 use nexttodo_server::ai::llm::{Api, Calling, Config, Failure, Prompt, Reply, Spent, Usage};
-use nexttodo_server::ai::organize::{DESCRIPTIONS, JUDGE_PICTURES};
+use nexttodo_server::ai::organize::{DESCRIPTIONS, JUDGE_PICTURES, KEPT_PICTURES};
 use nexttodo_server::ai::secret::SecretKey;
 use nexttodo_server::ai::{ACTOR, Ai, interrupted, run_queue};
 use nexttodo_server::mutate::{Actor, set_job_state};
@@ -59,8 +60,7 @@ impl Fake {
 }
 
 impl Api for Fake {
-    fn chat(&self, c: Config, prompt: Prompt, json: bool, _: Duration) -> Calling<'_, Reply> {
-        assert!(json);
+    fn chat(&self, c: Config, prompt: Prompt, _: bool, _: Duration) -> Calling<'_, Reply> {
         self.asked.lock().unwrap().push((c.api_key, prompt.user));
         self.systems.lock().unwrap().push(prompt.system);
         self.pictures.lock().unwrap().push(prompt.pictures.into_iter().map(|p| (p.caption, p.url)).collect());
@@ -361,6 +361,44 @@ async fn a_jobs_attachments_go_to_its_task_and_back_with_undo() {
 }
 
 #[tokio::test]
+async fn a_task_goes_back_to_ai_add_with_its_attachments_and_undo_brings_it_back() {
+    let (t, fake) = server();
+    let s = t.admin().await;
+    t.call("PUT", "/ai/settings", Some(&s), Some(settings(config()))).await;
+    let (task, a, job) = (id(), id(), id());
+    t.upload(&s, &a, "image/png", b"png").await;
+    let add = json!({ "op": "attachment.add", "id": a, "name": "发票.png", "type": "image/png", "size": 3, "task_id": task });
+    assert_eq!(t.mutate(&s, json!([{ "op": "task.create", "id": task, "title": "报销 周五前交" }, add])).await.status, StatusCode::OK);
+    let both = json!({ "op": "attachment.update", "id": a, "task_id": task, "job_id": job });
+    assert_eq!(t.mutate(&s, json!([create(&job, "报销 周五前交", None), both])).await.status, StatusCode::BAD_REQUEST);
+
+    // As “AI 重新添加” hands it over (docs/ai.md#重新添加): one change.
+    fake.answer(Ok(r#"{"tasks": [{"title": "交报销", "attachments": "1"}]}"#));
+    let moved = json!({ "op": "attachment.update", "id": a, "job_id": job });
+    let readd = json!([create(&job, "报销 周五前交", None), moved, { "op": "task.delete", "id": task }]);
+    assert_eq!(t.mutate(&s, readd).await.status, StatusCode::OK);
+    let snap = until(&t, &s, |s| s["ai_jobs"].as_array().unwrap().is_empty()).await;
+    let organized = &snap["tasks"][0];
+    assert_eq!((&organized["title"], &snap["attachments"][0]["task_id"]), (&json!("交报销"), &organized["id"]));
+    let shown: Value = serde_json::from_str(&fake.asked().pop().unwrap().1).unwrap();
+    assert_eq!(shown["attachments"][0]["name"], "发票.png");
+
+    // The organizing undone, then the handing over: the task and its picture as they were.
+    let log = t.call("GET", "/changes?since=0", Some(&s), None).await.body;
+    // The last change is organizing's; the user's last is handing it over (the job's start is one too).
+    let changes = log["changes"].as_array().unwrap();
+    let readd = changes.iter().rfind(|c| c["actor"].is_null()).unwrap()["id"].clone();
+    let ids = [changes.last().unwrap()["id"].clone(), readd];
+    for change in ids {
+        assert_eq!(t.mutate(&s, json!([{ "op": "undo", "mutation": change }])).await.status, StatusCode::OK);
+    }
+    let snap = t.snapshot(&s).await;
+    assert_eq!((&snap["tasks"][0]["title"], snap["tasks"].as_array().unwrap().len()), (&json!("报销 周五前交"), 1));
+    assert_eq!((&snap["attachments"][0]["task_id"], &snap["attachments"][0]["job_id"]), (&json!(task), &Value::Null));
+    assert!(snap["ai_jobs"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_model_that_sees_pictures_is_shown_the_jobs_and_puts_its_attachments_under_its_tasks() {
     let (t, fake) = server();
     let s = t.admin().await;
@@ -426,7 +464,8 @@ async fn pictures_seen_are_kept_where_the_model_puts_them_or_all_as_the_user_has
     // with the undo.
     let (receipt, screenshot) = (id(), id());
     let (job, snap) = organized(&[&receipt, &screenshot], r#"{"tasks": [{"title": "报销", "attachments": ["1"]}]}"#).await;
-    assert!(fake.systems().pop().unwrap().contains(JUDGE_PICTURES));
+    let system = fake.systems().pop().unwrap();
+    assert!(system.contains(JUDGE_PICTURES) && system.contains(KEPT_PICTURES));
     assert_eq!(held(&snap), [(json!(receipt), snap["tasks"][0]["id"].clone(), Value::Null)]);
     let log = t.call("GET", "/changes?since=0", Some(&s), None).await.body;
     let done = log["changes"].as_array().unwrap().last().unwrap()["id"].clone();
@@ -434,11 +473,12 @@ async fn pictures_seen_are_kept_where_the_model_puts_them_or_all_as_the_user_has
     assert_eq!(held(&t.snapshot(&s).await), [(json!(receipt), Value::Null, json!(job)), (json!(screenshot), Value::Null, json!(job))]);
     assert_eq!(t.mutate(&s, json!([{ "op": "ai_job.delete", "id": job }])).await.status, StatusCode::OK);
 
-    // Kept, those listed nowhere under the first task, the model not asked to choose.
+    // Kept, those listed nowhere under the first task, the model not asked to choose but told they stay.
     t.mutate(&s, json!([{ "op": "prefs.set", "ai_pictures": "keep" }])).await;
     let picture = id();
     let (_, snap) = organized(&[&picture], r#"{"tasks": [{"title": "报销"}]}"#).await;
-    assert!(!fake.systems().pop().unwrap().contains(JUDGE_PICTURES));
+    let system = fake.systems().pop().unwrap();
+    assert!(!system.contains(JUDGE_PICTURES) && system.contains(KEPT_PICTURES));
     let task = snap["tasks"].as_array().unwrap().iter().find(|t| t["title"] == "报销").unwrap()["id"].clone();
     assert_eq!(held(&snap), [(json!(picture), task, Value::Null)]);
 }
@@ -913,7 +953,7 @@ async fn undoing_the_deletion_of_a_job_being_organized_brings_it_back_failed() {
         .call(move |c| {
             set_job_state(
                 c,
-                &Actor { user: &owner, token_id: "", via: Some(ACTOR) },
+                &Actor { user: &owner, token_id: "", via: Some(ACTOR), plugin: None },
                 job_id,
                 JobState::Waiting,
                 JobState::Running,
@@ -948,7 +988,7 @@ async fn a_restart_fails_the_jobs_it_cut_short_in_their_owners_language() {
             .call(move |c| {
                 set_job_state(
                     c,
-                    &Actor { user: &owner, token_id: "", via: Some(ACTOR) },
+                    &Actor { user: &owner, token_id: "", via: Some(ACTOR), plugin: None },
                     job_id,
                     JobState::Waiting,
                     JobState::Running,
@@ -1357,4 +1397,151 @@ async fn a_chat_message_keeps_its_attachments_and_their_files_can_be_downloaded(
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, b"png");
     assert_eq!(headers.get("content-type").unwrap().to_str().unwrap(), "image/png");
+}
+// Plugins asking the user's model.
+
+/// Installs a plugin named `name` in English, asking for `permissions`: its id.
+async fn plugin(t: &TestApp, s: &str, name: &str, permissions: &[&str]) -> String {
+    let manifest = json!({
+        "name": { "zh": name, "en": name }, "description": { "zh": "问 AI" }, "author": { "name": "A" }, "version": "1.0.0",
+        "api": "1.2", "categories": ["focus"], "icon": "icon.svg", "screens": ["phone"], "permissions": permissions,
+        "pages": [{ "id": "ask", "title": { "zh": name }, "icon": "icon.svg", "file": "ask.html" }]
+    });
+    let files = [("plugin.json", manifest.to_string()), ("icon.svg", "<svg/>".into()), ("ask.html", "<p></p>".into())];
+    let (status, checked) = check(t, s, &zipped(&files)).await;
+    assert_eq!(status, StatusCode::OK, "{checked}");
+    assert_eq!(t.mutate(s, json!([install(&checked)])).await.status, StatusCode::OK);
+    checked["plugin"].as_str().unwrap().to_owned()
+}
+
+fn ask(plugin: &str, text: &str) -> Value {
+    json!({ "plugin": plugin, "system": "", "messages": [{ "role": "user", "content": text }], "images": [], "json": false,
+            "thinking": null, "config": null })
+}
+
+#[tokio::test]
+async fn a_plugin_asks_the_model_in_use_and_each_call_is_kept_as_its() {
+    let (t, fake) = server();
+    let s = t.admin().await;
+    let asker = plugin(&t, &s, "Asker", &["ai"]).await;
+    let other = plugin(&t, &s, "Other", &["read"]).await;
+
+    // No model set up yet.
+    assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(ask(&asker, "你好"))).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    t.call("PUT", "/ai/settings", Some(&s), Some(settings(config()))).await;
+
+    // A chat so far, answered in JSON, the model's thinking left out of the text.
+    fake.answer(Ok("<think>想一想</think>```json\n{\"ok\": true}\n```"));
+    let mut chat = ask(&asker, "接着说");
+    chat["system"] = "只输出 JSON".into();
+    chat["json"] = true.into();
+    chat["thinking"] = "high".into();
+    chat["messages"] = json!([{ "role": "user", "content": "你好" }, { "role": "assistant", "content": "你好！" }, { "role": "user", "content": "接着说" }]);
+    let r = t.call("POST", "/ai/complete", Some(&s), Some(chat)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body,
+        json!({ "text": "```json\n{\"ok\": true}\n```", "json": { "ok": true }, "usage": { "input": 1200, "output": 300 } })
+    );
+    assert_eq!(fake.asked().last().unwrap(), &("sk-test-1234".to_owned(), "接着说".to_owned()), "the server's config, its key opened");
+
+    // JSON asked for and not given: answered all the same, the call kept as failed.
+    fake.answer(Ok("好的"));
+    let mut json_asked = ask(&asker, "说个 JSON");
+    json_asked["json"] = true.into();
+    let r = t.call("POST", "/ai/complete", Some(&s), Some(json_asked)).await;
+    assert_eq!(r.body, json!({ "text": "好的", "usage": { "input": 1200, "output": 300 } }));
+
+    // The device's own config, handed over for the call; the model turning it down, its words, which may say
+    // where it is, kept for the user only.
+    fake.answer(Err("invalid key for https://api.deepseek.com"));
+    let mut own = ask(&asker, "你好");
+    own["config"] = config();
+    own["config"]["api_key"] = "sk-own-5678".into();
+    let r = t.call("POST", "/ai/complete", Some(&s), Some(own)).await;
+    assert_eq!(
+        (r.status, r.body["message"].as_str()),
+        (StatusCode::BAD_GATEWAY, Some("模型接口出错（HTTP 401），原因见 AI 整理的调用记录"))
+    );
+    assert_eq!(fake.asked().last().unwrap().0, "sk-own-5678");
+
+    // Not a plugin allowed to, nor an agent's token, nor the last message the model's, nor pictures to a model
+    // that sees none.
+    assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(ask(&other, "你好"))).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(ask("file/gone", "你好"))).await.status, StatusCode::FORBIDDEN);
+    let token = t.call("POST", "/tokens", Some(&s), Some(json!({ "name": "Claude Code", "scope": "write" }))).await.body["secret"].clone();
+    assert_eq!(t.call("POST", "/ai/complete", token.as_str(), Some(ask(&asker, "你好"))).await.status, StatusCode::FORBIDDEN);
+    let mut said = ask(&asker, "你好");
+    said["messages"][0]["role"] = "assistant".into();
+    assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(said)).await.status, StatusCode::BAD_REQUEST);
+    let mut pictured = ask(&asker, "这是什么");
+    pictured["images"] = json!([{ "type": "image/png", "data": "iVBORw0KGgo=" }]);
+    assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(pictured.clone())).await.status, StatusCode::CONFLICT);
+    pictured["images"][0]["type"] = "image/svg+xml".into();
+    assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(pictured)).await.status, StatusCode::BAD_REQUEST);
+
+    let usage = t.call("GET", &format!("/ai/usage?plugin={asker}"), Some(&s), None).await.body;
+    assert_eq!(usage["total"], json!({ "calls": 3, "failed": 2, "input_tokens": 2400, "output_tokens": 600 }));
+    let calls: Vec<_> =
+        usage["calls"].as_array().unwrap().iter().map(|c| (c["kind"].clone(), c["plugin"].clone(), c["error"].clone())).collect();
+    assert_eq!(calls[0], (json!("plugin"), json!(asker), json!("invalid key for https://api.deepseek.com")));
+    assert_eq!(calls[1], (json!("plugin"), json!(asker), json!("模型的回复不符合要求")));
+    let tool = t.ok(&s, "ai_usage", json!({ "kind": "plugin" })).await;
+    assert!(tool["text"].as_str().unwrap().contains(&format!("插件 {asker} · model-a")), "{}", tool["text"]);
+
+    // The device stops waiting once the model was asked: the call goes on, the plugin's turn held, and
+    // counts once answered.
+    let go = fake.hold();
+    fake.answer(Ok("晚了"));
+    let asked = fake.asked().len();
+    tokio::select! {
+        _ = t.call("POST", "/ai/complete", Some(&s), Some(ask(&asker, "等不及"))) => panic!("answered while held"),
+        () = async { while fake.asked().len() == asked { tokio::time::sleep(Duration::from_millis(5)).await } } => {}
+    }
+    assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(ask(&asker, "再问"))).await.status, StatusCode::TOO_MANY_REQUESTS);
+    go.send(()).unwrap();
+    let mut calls = Value::Null;
+    for _ in 0..300 {
+        calls = t.call("GET", &format!("/ai/usage?plugin={asker}"), Some(&s), None).await.body["total"]["calls"].clone();
+        if calls == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(calls, 4);
+}
+
+#[tokio::test]
+async fn a_plugin_asks_one_at_a_time_and_so_often_only() {
+    let (t, fake) = server();
+    let s = t.admin().await;
+    let asker = plugin(&t, &s, "Asker", &["ai"]).await;
+    let other = plugin(&t, &s, "Other", &["ai"]).await;
+    t.call("PUT", "/ai/settings", Some(&s), Some(settings(config()))).await;
+
+    // Asked again before it was answered: turned down, while another plugin is not.
+    let go = fake.hold();
+    fake.answer(Ok("一"));
+    fake.answer(Ok("别的"));
+    let (first, ()) = tokio::join!(t.call("POST", "/ai/complete", Some(&s), Some(ask(&asker, "一"))), async {
+        while fake.asked().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(ask(&asker, "二"))).await.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(ask(&other, "别的"))).await.status, StatusCode::OK);
+        go.send(()).unwrap();
+    });
+    assert_eq!(first.status, StatusCode::OK);
+
+    // 60 in an hour, the first a minute in; the next once that one is an hour old.
+    t.advance(60_000);
+    for _ in 0..59 {
+        fake.answer(Ok("好"));
+        assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(ask(&asker, "再来"))).await.status, StatusCode::OK);
+    }
+    let r = t.call("POST", "/ai/complete", Some(&s), Some(ask(&asker, "再来"))).await;
+    assert_eq!((r.status, r.body["message"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("插件调用 AI 太频繁，请 59 分钟后再试")));
+    t.advance(59 * 60_000);
+    fake.answer(Ok("好"));
+    assert_eq!(t.call("POST", "/ai/complete", Some(&s), Some(ask(&asker, "再来"))).await.status, StatusCode::OK);
 }

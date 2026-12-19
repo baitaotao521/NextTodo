@@ -108,6 +108,24 @@
     "expect": { "allowed": ["due"], "due": [[1, "2026-11-15 17:00 !30"], [2, "2026-11-13"], [4, "2026-12-02 10:00"]], "untouched": [3] }
   },
   {
+    "id": "span-postpone",
+    "note": "推迟有时段的事项：整个时段一起挪，开始前的提醒照旧",
+    "input": { "local_time": "2026-12-16 10:00 星期三", "folder": "/工作", "request": "评审会推迟一天", "subfolders": [], "open_tasks": [{ "number": 1, "title": "开项目评审会", "due": "2026-12-21 14:00-15:00", "remind": "from 15" }, { "number": 2, "title": "写评审材料", "due": "2026-12-20" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-12-22 14:00-15:00 f!15"]], "untouched": [2] }
+  },
+  {
+    "id": "span-set",
+    "note": "改成几点到几点：写成时段",
+    "input": { "local_time": "2026-12-16 10:00 星期三", "folder": "/学习", "request": "和导师的讨论改到周四下午 3 点到 4 点", "subfolders": [], "open_tasks": [{ "number": 1, "title": "和导师讨论开题", "due": "2026-12-17 10:00" }, { "number": 2, "title": "改开题报告" }], "done_tasks": [], "looks": [{ "folder": "/学习" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-12-17 15:00-16:00"]], "untouched": [2] }
+  },
+  {
+    "id": "span-postpone-all",
+    "note": "批量推迟，几点和时段的长短都不变：跨天的和只有日期的时段也整个挪",
+    "input": { "local_time": "2026-12-16 10:00 星期三", "folder": "/工作", "request": "所有有截止时间的事项都往后推两天，时间不变", "subfolders": [], "open_tasks": [{ "number": 1, "title": "写周报", "due": "2026-12-18 17:00" }, { "number": 2, "title": "去杭州出差", "due": "2026-12-17 - 2026-12-18" }, { "number": 3, "title": "值夜班", "due": "2026-12-18 22:00 - 2026-12-19 02:00" }, { "number": 4, "title": "整理名片" }], "done_tasks": [], "looks": [{ "folder": "/工作" }] },
+    "expect": { "allowed": ["due"], "due": [[1, "2026-12-20 17:00"], [2, "2026-12-19 - 2026-12-20"], [3, "2026-12-20 22:00 - 2026-12-21 02:00"]], "untouched": [4] }
+  },
+  {
     "id": "overdue-subfolders",
     "note": "在根目录把逾期的改到今天：子文件夹里的也算，几点和提醒、重复留着，今天到期和以后的不动",
     "input": { "local_time": "2026-11-20 10:00 星期五", "folder": "/", "request": "把逾期的待办都延期到今天", "subfolders": ["/工作", "/学习", "/学习/英语", "/生活"], "open_tasks": [{ "number": 1, "title": "交水电费", "due": "2026-11-18" }], "subfolder_tasks": [{ "number": 2, "title": "写周报", "folder": "/工作", "due": "2026-11-19 17:00", "remind": 30 }, { "number": 3, "title": "准备季度汇报", "folder": "/工作", "due": "2026-11-25 10:00" }, { "number": 4, "title": "交例会纪要", "folder": "/工作", "due": "2026-11-16 18:00", "repeat": "1w" }, { "number": 5, "title": "整理错题本", "folder": "/学习" }, { "number": 6, "title": "背单词", "folder": "/学习/英语", "due": "2026-11-17" }, { "number": 7, "title": "给猫买粮", "folder": "/生活", "due": "2026-11-20 20:00" }], "done_tasks": [], "looks": [{ "folder": "/工作" }, { "folder": "/学习" }, { "folder": "/学习/英语" }, { "folder": "/生活" }] },

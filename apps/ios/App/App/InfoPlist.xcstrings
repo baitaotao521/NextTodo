@@ -34,6 +34,23 @@
           }
         }
       }
+    },
+    "NSLocationWhenInUseUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lets plugins use your approximate location, such as a weather plugin showing the local weather"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "供插件使用大致位置，比如天气插件查当地的天气"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

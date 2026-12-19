@@ -1,6 +1,6 @@
 # Use plugins
 
-Plugins add features to NextTodo, such as a Pomodoro timer or habits. A plugin and the data it keeps sync to all your devices, and you choose which devices it is on.
+Plugins add features to NextTodo, such as a Pomodoro timer or habits. Plugins are installed on your account: install one on a device and all your devices have it, along with the data it keeps. You choose which devices it is on.
 
 Built-in features such as the calendar, the Chinese calendar, holidays, countdowns and AI are plugins too, turned on and off in Settings → Plugins.
 
@@ -8,7 +8,7 @@ Built-in features such as the calendar, the Chinese calendar, holidays, countdow
 
 In Settings → Plugins → Add plugin:
 
-- **Community plugins**: plugins other people publish. Search them by name, filter them by category, and tap one to install it.
+- **Community plugins**: plugins other people publish. Search them by name, filter them by category, sort them by downloads, stars or when they were last updated, and tap one to install it.
 - **Install from GitHub**: enter the plugin's repository, such as `https://github.com/JunieXD/nexttodo-pomodoro`, or just `JunieXD/nexttodo-pomodoro`.
 - **Install from file**: pick the `plugin.zip` its author gave you. Plugins installed from a file don't update by themselves: when there is a new version, use Update from file on the plugin's page.
 
@@ -26,20 +26,22 @@ Before installing, a dialog shows the plugin's introduction and screenshots, and
 | Connect to a website | It can send data to and get data from that website, for the reason its author gives in the dialog. If it can also read your tasks, they may be sent there |
 | Send notifications | It can send notifications on this device at the times it sets |
 
+For plugins that read or change tasks, set **Can read and change** when installing or on the plugin's page: all tasks by default; with **Chosen folders**, the plugin can only read and change tasks in those folders, their subfolders and its own folders.
+
 ## Where plugins show up
 
 <img src="../../../../docs/images/en/guide-plugin-places.webp" width="560" alt="Above Next, the Pomodoro and Habits panels; a badge with the number of pomodoros on a task's row; the plugins' pages under Plugins in the bottom bar; Focus on this as a menu item under … at the top right of a task's details">
 
 | What a plugin adds | Where |
 |---|---|
-| Pages | On a computer, in the sidebar under Calendar; on a phone, under Plugins in the bottom bar |
+| Pages | On a computer, in the sidebar under Calendar; on a phone, the bottom bar's item before Settings: a tap opens the page you used last; tap again or press and hold for a grid of your pages, which you can drag to reorder. Reorder them in Settings → Plugins → Pages too, or hide them there to leave them out of the sidebar and the grid |
 | Folder views | In the List and Graph switch on a folder's page |
 | Panels | At the top of Next, or under the description in a task's details |
 | Menu items | In tasks' and folders' menus; on a phone, under "…" at the top right of a task's details |
 | Badges | On tasks' rows and in their details |
 | Settings | On the plugin's page, and under Settings next to the title of its pages |
 
-Plugins don't run in the desktop app's menu bar panel, the desktop widgets or Android's quick add card.
+The desktop app's menu bar mini window has only the panels plugins put there; plugins don't run in the desktop widgets or Android's quick add card, the widgets showing only their badges and marks on the calendar.
 
 ## Which devices a plugin is on
 
@@ -49,7 +51,7 @@ Plugins don't run in the desktop app's menu bar panel, the desktop widgets or An
 
 ## Updates and rolling back
 
-- Plugins installed from GitHub update by themselves every day. On their page, Check for updates looks now, and Release notes says what changed. A new version that needs more permissions waits for you to confirm it there.
+- Plugins installed from GitHub update by themselves every day. On their page, Check for updates looks now, and Release notes says what changed. A new version that needs more permissions waits for you to confirm it there. To update a plugin only when you say so, turn off Auto-update on its page: new versions then wait for you to confirm them too.
 - If a new version has problems, roll back to the one before on the plugin's page: the plugin's data goes back to what it was before the update, and it won't update again to the version you rolled back from.
 - Plugins found to be malicious go on a block list: they turn off on every device, and their page says why.
 

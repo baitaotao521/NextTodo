@@ -5,17 +5,21 @@
 import type { Attachment } from "../api/types/Attachment";
 import type { Base } from "./apply";
 import type { Completion } from "../api/types/Completion";
+import type { Due } from "../api/types/Due";
 import type { Folder } from "../api/types/Folder";
 import type { FolderId } from "../api/types/FolderId";
 import type { Person } from "../api/types/Person";
 import type { PluginBadge } from "../api/types/PluginBadge";
+import type { PluginFolder } from "../api/types/PluginFolder";
+import type { PluginId } from "../api/types/PluginId";
+import type { Show } from "../api/types/Show";
 import type { ReminderHandle } from "../api/types/ReminderHandle";
 import type { Share } from "../api/types/Share";
 import type { SortBy } from "../api/types/SortBy";
 import type { Task } from "../api/types/Task";
 import type { TaskId } from "../api/types/TaskId";
 import { isoDate, isoTime } from "./dates";
-import { nextDue, nextStart } from "./repeat";
+import { nextDue, nextStart, shifted } from "./repeat";
 import { tr } from "../i18n";
 
 export type Status = "ready" | "waiting" | "paused" | "done" | "dropped";
@@ -27,9 +31,30 @@ const compare = (a: Key, b: Key) => a[0] - b[0] || cmp(a[1], b[1]) || cmp(a[2], 
 
 /** What a task goes by among those at its level before its manual order (`Board.order`): a deadline or
  * start, none last, then a number. */
-type Lead = [string | null, number];
+type Lead = [number | null, string | null, number];
 
-const compareLead = (a: Lead, b: Lead) => (a[0] === b[0] ? 0 : a[0] === null ? 1 : b[0] === null ? -1 : cmp(a[0], b[0])) || a[1] - b[1];
+const lastNone = <T extends number | string>(a: T | null, b: T | null) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1);
+
+const compareLead = (a: Lead, b: Lead) => lastNone(a[0], b[0]) || lastNone(a[1], b[1]) || a[2] - b[2];
+
+/** What the user and their agents see of `s`: without plugins' hidden folders and all in them
+ * (docs/design/plugins/folders.md). As `Snapshot::shown`. */
+export function shown<S extends Base>(s: S): S {
+  const hidden = new Set(s.folders.filter((f) => f.plugin?.access === "hidden").map((f) => f.id));
+  for (const id of hidden) for (const f of s.folders) if (f.parent_id === id) hidden.add(f.id);
+  if (!hidden.size) return s;
+  const gone = new Set(s.tasks.filter((t) => t.folder_id !== null && hidden.has(t.folder_id)).map((t) => t.id));
+  return {
+    ...s,
+    folders: s.folders.filter((f) => !hidden.has(f.id)),
+    tasks: s.tasks.filter((t) => !gone.has(t.id)),
+    dependencies: s.dependencies.filter((d) => !gone.has(d.before) && !gone.has(d.after)),
+    completions: s.completions.filter((c) => !gone.has(c.task_id)),
+    attachments: s.attachments.filter((a) => a.task_id === null || !gone.has(a.task_id)),
+    plugin_badges: s.plugin_badges.filter((b) => !gone.has(b.task)),
+    reminder_handles: s.reminder_handles.filter((h) => !gone.has(h.task)),
+  };
+}
 
 /** Plain string order, as Rust compares strings. */
 export const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -48,7 +73,7 @@ export interface Now {
 /** The moment `d` as the user's day and time. */
 export const nowOf = (d: Date): Now => ({ today: isoDate(d), time: isoTime(d) });
 
-/** Whether a start, its date with a time or without, is still to come `now`. */
+/** Whether a moment, its date with a time or without, is still to come `now`. */
 export const before = (now: Now, date: string, time?: string) =>
   date > now.today || (date === now.today && time !== undefined && now.time !== undefined && time > now.time);
 
@@ -56,10 +81,11 @@ export const before = (now: Now, date: string, time?: string) =>
 type Moment = { date: string; time?: string };
 
 /** When a repeating task done before holds up the tasks after it again: as its current occurrence
- * begins, at its start or else on its due date (docs/design/repeat.md#重复). */
+ * begins, when it can be done from, or else as its span starts, or on its due date (docs/design/repeat.md#重复). */
 function again(t: Task): Moment | null {
   if (!t.due?.repeat || t.done_at !== null || !t.completions) return null;
-  return t.start !== null ? { date: t.start, time: t.start_time } : { date: t.due.date };
+  if (t.start !== null) return { date: t.start, time: t.start_time };
+  return t.due.from ?? { date: t.due.date };
 }
 
 /** Whether `t` repeats and has been done before: when it holds up the tasks after it, it is that its
@@ -86,6 +112,19 @@ function deadline(t: Task) {
   return t.due ? `${t.due.date} ${t.due.time ?? "24:00"}` : null;
 }
 
+/** The due date the tasks before `t` are to make: as its span starts, a date without a time counting as the
+ * start of that day, or else as it is due (docs/design/dates.md#后续的截止). */
+export function makes(t: Dated): Due {
+  const f = t.due.from;
+  return f ? { date: f.date, time: f.time ?? "00:00" } : t.due;
+}
+
+/** When the tasks before `t` are to be done by, to sort by, as `makes` has it. */
+function toMake(t: Dated): string {
+  const m = makes(t);
+  return `${m.date} ${m.time ?? "24:00"}`;
+}
+
 export class Board {
   private readonly tasks = new Map<TaskId, Task>();
   /** By owner and number: `${owner}#${number}`. */
@@ -94,6 +133,10 @@ export class Board {
   private readonly people = new Map<string, Person>();
   /** The share each folder in a shared folder is in, the shared folder itself too. */
   private readonly shared = new Map<FolderId, Share>();
+  /** The plugin each folder in a plugin's view-only folder is that of, that folder itself too. */
+  private readonly viewedBy = new Map<FolderId, PluginId>();
+  /** As `Board::places`: where what is in each folder in a plugin's folder shows, as all those it is in let it. */
+  private readonly places = new Map<FolderId, Show[]>();
   /** The folders others share with the user, by who shares them and name. */
   private readonly foreign: Folder[] = [];
   private readonly prerequisites = new Map<TaskId, TaskId[]>();
@@ -127,14 +170,21 @@ export class Board {
     for (const list of this.children.values()) list.sort((a, b) => cmp(a.sort_key, b.sort_key) || cmp(a.id, b.id));
     const username = (f: Folder) => this.username(shares.get(f.id)!.owner);
     this.foreign.sort((a, b) => cmp(username(a), username(b)) || cmp(a.name, b.name) || cmp(a.id, b.id));
-    const stack: [FolderId | null, Share | undefined][] = [...this.foreign].reverse().map((f) => [f.id, undefined]);
-    stack.push([null, undefined]);
+    type Walk = [FolderId | null, Share | undefined, PluginFolder | undefined, Show[] | undefined];
+    const stack: Walk[] = [...this.foreign].reverse().map((f) => [f.id, undefined, undefined, undefined]);
+    stack.push([null, undefined, undefined, undefined]);
     while (stack.length) {
-      const [f, outer] = stack.pop()!;
+      const [f, outer, around, shownAround] = stack.pop()!;
       this.rank.set(f, this.rank.size);
       const within = (f ? shares.get(f) : undefined) ?? outer;
+      const own = f ? this.folders.get(f)!.plugin : undefined;
+      const plugin = own ?? around;
+      const places = own && (own.access === "hidden" ? [] : own.show);
+      const shown = places && shownAround ? shownAround.filter((p) => places.includes(p)) : (places ?? shownAround);
       if (f && within) this.shared.set(f, within);
-      stack.push(...this.subfolders(f).map((c): [FolderId, Share | undefined] => [c.id, within]).reverse());
+      if (f && plugin?.access === "view") this.viewedBy.set(f, plugin.id);
+      if (f && shown) this.places.set(f, shown);
+      stack.push(...(this.children.get(f) ?? []).map((c): Walk => [c.id, within, plugin, shown]).reverse());
     }
     for (const t of snapshot.tasks) {
       this.tasks.set(t.id, t);
@@ -166,10 +216,10 @@ export class Board {
   }
 
   /** The attachments of the tasks in folder `f` and the folders in it, done and given up too, every one
-   * seen for the root; the latest added first (docs/ui/attachments.md#附件页). */
+   * seen for the root but those out of the folder tree; the latest added first (docs/ui/attachments.md#附件页). */
   attachmentsIn(f: FolderId | null): { attachment: Attachment; task: Task }[] {
     return this.snapshot.tasks
-      .filter((task) => this.inSubtree(task.folder_id, f))
+      .filter((task) => this.inSubtree(task.folder_id, f) && this.shows(task.folder_id, "tree"))
       .flatMap((task) => this.attachments(task.id).map((attachment) => ({ attachment, task })))
       .sort((x, y) => y.attachment.created_at - x.attachment.created_at || cmp(y.attachment.id, x.attachment.id));
   }
@@ -188,6 +238,22 @@ export class Board {
   /** The records of the times repeating task `t` was done, the latest first. */
   completions(t: TaskId): Completion[] {
     return this.records.get(t) ?? [];
+  }
+
+  /** How often repeating task `t` was done and when last, as shown: its deleted records left out, which
+   * `completions` counts, as doing it and undoing that left it (docs/design/repeat.md#重复). */
+  completionsOf(t: Task): Task["completions"] {
+    if (!t.completions) return undefined;
+    const records = this.completions(t.id);
+    const count = t.completions.count - records.filter((c) => c.deleted).length;
+    // The latest kept; none kept, those done before records were kept, on days not known.
+    return count > 0 ? { count, last: records.find((c) => !c.deleted)?.done ?? t.completions.last } : undefined;
+  }
+
+  /** Whether repeating task `t` was done `today` and is next due after it: catching up on a time missed
+   * leaves it due today still, today's time to do (docs/design/repeat.md#重复). */
+  doneToday(t: Task, today: string): boolean {
+    return this.completionsOf(t)?.last === today && (t.due?.date ?? "") > today;
   }
 
   /** The task with `number` among those of `owner`, a user id. */
@@ -238,21 +304,37 @@ export class Board {
   /** Whether the user can change what is in folder `f`: not where it is shared with them only to view
    * (docs/design/sharing.md). */
   editable(f: FolderId | null): boolean {
-    return !this.share(f)?.viewers.includes(this.me);
+    return !this.share(f)?.viewers.includes(this.me) && !this.viewed(f);
+  }
+
+  /** The plugin whose view-only folder `f` is, or is in: the user can't change what is in it
+   * (docs/design/plugins/folders.md). */
+  viewed(f: FolderId | null): PluginId | undefined {
+    return f ? this.viewedBy.get(f) : undefined;
+  }
+
+  /** As `Board::shows`: whether what is in folder `f` shows in `place`, anywhere but in a plugin's folder that
+   * leaves it out (docs/design/plugins/folders.md). */
+  shows(f: FolderId | null, place: Show): boolean {
+    const p = f ? this.places.get(f) : undefined;
+    return !p || p.includes(place);
   }
 
   /** Whether the user is to do it: in a shared folder they can change, if it is assigned to them or to
    * nobody. */
   mine(t: Task): boolean {
-    return !this.share(t.folder_id) || (this.editable(t.folder_id) && (!t.assignees.length || t.assignees.includes(this.me)));
+    return !this.viewed(t.folder_id) && (!this.share(t.folder_id) || (this.editable(t.folder_id) && (!t.assignees.length || t.assignees.includes(this.me))));
   }
 
-  /** Whether it is on the user's calendars: theirs to do, or in a shared folder whose others' tasks
-   * they have not taken off them (docs/design/sharing.md). The prefs are not known yet from a server
-   * that has none. */
+  /** Whether it is on the user's calendars: theirs to do, in a shared folder whose others' tasks they
+   * have not taken off them (docs/design/sharing.md), or in a plugin's view-only folder; not in a plugin's
+   * folder that leaves it off them. The prefs are not known yet from a server that has none. */
   onCalendar(t: Task): boolean {
     const share = this.share(t.folder_id);
-    return this.mine(t) || (share !== undefined && !this.snapshot.prefs?.calendar_only_mine?.includes(share.folder_id));
+    return (
+      (this.mine(t) || (share !== undefined && !this.snapshot.prefs?.calendar_only_mine?.includes(share.folder_id)) || this.viewed(t.folder_id) !== undefined) &&
+      this.shows(t.folder_id, "calendar")
+    );
   }
 
   /** Whether `a` and `b` are in the same place, where tasks can be linked: both private, or in the
@@ -280,13 +362,13 @@ export class Board {
     return this.linked(this.dependents, t);
   }
 
-  /** The tasks after `t` still open and theirs, not past one ended: those giving it up can give up
-   * with it (docs/design.md#放弃); without `paused`, not past a paused one either, which waits for nothing. */
-  openAfter(t: Task, paused = true): Task[] {
+  /** The tasks after `t` still open and theirs, not past one ended, nor one `through` stops at: those giving
+   * it up can give up with it (docs/design.md#放弃). */
+  openAfter(t: Task, through: (a: Task) => boolean = () => true): Task[] {
     const found = new Map<TaskId, Task>();
     const todo = this.after(t);
     for (let a = todo.pop(); a; a = todo.pop()) {
-      if (a.done_at === null && (paused || !a.paused) && a.id !== t.id && !found.has(a.id)) {
+      if (a.done_at === null && through(a) && a.id !== t.id && !found.has(a.id)) {
         found.set(a.id, a);
         todo.push(...this.after(a));
       }
@@ -327,14 +409,14 @@ export class Board {
     return t.start !== null && before(this.now, t.start, t.start_time);
   }
 
-  /** When the first open task on the user's calendars still to start does, or a repeating task holds up the
+  /** When the first open task of the user's or on their calendars still to start does, or a repeating task holds up the
    * open tasks after it again, which may change what is ready and the deadlines those before it are
    * to make (`dueBy`): the date, and the time if it has one. Shown with what is ready, so that what
    * shows it can be fetched again then. */
   nextStart(): Moment | null {
     const moments: Moment[] = [];
     for (const t of this.snapshot.tasks) {
-      if (t.done_at === null && !t.paused && this.onCalendar(t) && t.start !== null) moments.push({ date: t.start, time: t.start_time });
+      if (t.done_at === null && !t.paused && (this.mine(t) || this.onCalendar(t)) && t.start !== null) moments.push({ date: t.start, time: t.start_time });
     }
     for (const [id, after] of this.dependents) {
       const t = this.tasks.get(id)!;
@@ -364,7 +446,9 @@ export class Board {
   private heldAgain(t: Task): boolean {
     const next = t.due?.repeat && nextDue(t.due.repeat, t.due.date, this.now.today);
     if (!t.due || !next) return false;
-    return t.start !== null ? !before(this.now, nextStart(t.due, t.start, t.start_time, next), t.start_time) : !before(this.now, next);
+    if (t.start !== null) return !before(this.now, nextStart(t.due, t.start, t.start_time, next), t.start_time);
+    const from = t.due.from;
+    return from ? !before(this.now, shifted(from.date, t.due.date, next), from.time) : !before(this.now, next);
   }
 
   /** Tasks that become ready once this one is done. */
@@ -374,12 +458,13 @@ export class Board {
   }
 
   /** Each task holding up open tasks after it, directly or through others holding them up, and the one
-   * of them due first, where it is due before the task itself, or the task has no deadline; of those
-   * due at once, the first by ID (docs/design/dates.md#后续的截止). */
+   * of them it is to be done by first (`toMake`: as its span starts, if it has one), where that is before
+   * the task itself is due, or the task has no deadline; of those at once, the first by ID
+   * (docs/design/dates.md#后续的截止). */
   dueBy(): ReadonlyMap<TaskId, Dated> {
     if (!this.firstAfter) {
       const first = new Map<TaskId, Dated>();
-      const sooner = (c: Dated, than: Dated) => deadline(c) < deadline(than) || (deadline(c) === deadline(than) && c.id < than.id);
+      const sooner = (c: Dated, than: Dated) => toMake(c) < toMake(than) || (toMake(c) === toMake(than) && c.id < than.id);
       // Those after a task before it.
       for (const id of this.inOrder().reverse()) {
         if (!this.holdsUp(this.tasks.get(id)!)) continue;
@@ -393,11 +478,18 @@ export class Board {
       }
       for (const [id, s] of first) {
         const own = deadline(this.tasks.get(id)!);
-        if (own !== null && own <= deadline(s)) first.delete(id);
+        if (own !== null && own <= toMake(s)) first.delete(id);
       }
       this.firstAfter = first;
     }
     return this.firstAfter;
+  }
+
+  /** The due date `t` is to make: that of the task after it it is to be done by first (`dueBy`), as `makes`
+   * has it, or else its own (docs/design/dates.md#后续的截止). */
+  making(t: Task): Due | null {
+    const s = this.dueBy().get(t.id);
+    return s ? makes(s) : t.due;
   }
 
   /** Which step a task linked to others is along its dependencies, and how many there are on the
@@ -451,8 +543,9 @@ export class Board {
     return undefined;
   }
 
+  /** Those in the folder tree: not the plugins' folders kept out of it (docs/design/plugins/folders.md). */
   subfolders(f: FolderId | null): Folder[] {
-    return this.children.get(f) ?? [];
+    return (this.children.get(f) ?? []).filter((c) => this.shows(c.id, "tree"));
   }
 
   /** Whether there is a folder `f`: the root always, others until they are deleted. */
@@ -460,14 +553,27 @@ export class Board {
     return f === null || this.folders.has(f);
   }
 
+  /** As `Board::in_tree`: whether folder `f`, as kept in a setting, a filter or a page's address, is still one
+   * to pick and open: there, and in the folder tree, which a plugin's folder out of it, from an older device
+   * or an older backup, is not. */
+  inTree(f: FolderId | null): boolean {
+    return this.hasFolder(f) && this.shows(f, "tree");
+  }
+
   /** The folder `f` is in. */
   parent(f: FolderId): FolderId | null {
     return this.folders.get(f)!.parent_id;
   }
 
-  /** Every folder, root first, each followed by its subfolders. */
-  folderTree(): (FolderId | null)[] {
+  /** Every folder, those out of the folder tree too, root first, each followed by its subfolders, then those
+   * others share with the user. */
+  everyFolder(): (FolderId | null)[] {
     return [...this.rank.keys()].sort((a, b) => this.rank.get(a)! - this.rank.get(b)!);
+  }
+
+  /** Every folder in the folder tree, as `everyFolder` orders them. */
+  folderTree(): (FolderId | null)[] {
+    return this.everyFolder().filter((f) => this.shows(f, "tree"));
   }
 
   /** How deep a folder is: 0 for the root. */
@@ -593,20 +699,26 @@ export class Board {
       .sort((a, b) => b.done_at! - a.done_at! || cmp(a.id, b.id));
   }
 
-  /** Ready tasks of the user's, as `byDue` sorts them, but by the deadline each is to make: that of a
-   * task after it, should it be due first (`dueBy`). */
+  /** Ready tasks of the user's but those in a plugin's folder that leaves them out of 接下来, as `byDue`
+   * sorts them, but by the deadline each is to make: that of a task after it, should it be due first
+   * (`dueBy`). */
   next(): Task[] {
     return this.byDue(
-      [...this.tasks.values()].filter((t) => this.mine(t) && this.status(t) === "ready"),
+      [...this.tasks.values()].filter((t) => this.mine(t) && this.status(t) === "ready" && this.shows(t.folder_id, "next")),
       (t) => this.dueBy().get(t.id) ?? t,
     );
   }
 
   /** Tasks with a due date first, earliest first (a date without a time counts as the end of that
-   * day), then the rest in folder order and manual order; each by the deadline of `by` it. */
+   * day), then the rest in folder order and manual order; each by `by` it: its own deadline, or another
+   * task after it, whose deadline or span's start it is to make (`dueBy`). */
   byDue(list: Task[], by = (t: Task) => t): Task[] {
+    const due = (t: Task) => {
+      const s = by(t);
+      return s === t ? deadline(t) : dated(s) ? toMake(s) : null;
+    };
     return list
-      .map((t) => ({ t, due: deadline(by(t)), key: this.key(t) }))
+      .map((t) => ({ t, due: due(t), key: this.key(t) }))
       .sort((a, b) => {
         if (a.due !== b.due) {
           if (a.due === null) return 1;
@@ -626,9 +738,10 @@ export class Board {
   /** Orders tasks so that every task comes after the tasks it depends on, directly or through other
    * tasks for which `through` holds, right after the last of them, with its own after it in turn
    * (docs/design.md#排序); otherwise in folder order and manual order. Among the tasks freed by the
-   * same one, the one first `by` goes first, then the one earliest in manual order, by the sort keys of
-   * `tasks`, which may be ones they are yet to have. */
-  order(tasks: Task[], through: (t: Task) => boolean, by?: SortBy): Task[] {
+   * same one, the one with the smallest `rank` goes first, those without after, then the one first `by`,
+   * then the one earliest in manual order, by the sort keys of `tasks`, which may be ones they are yet
+   * to have. */
+  order(tasks: Task[], through: (t: Task) => boolean, by?: SortBy, rank?: (t: Task) => number | undefined): Task[] {
     const members = new Map(tasks.map((t) => [t.id, t]));
     // The members and the tasks through which they depend on each other.
     const relevant = new Set<TaskId>();
@@ -660,7 +773,11 @@ export class Board {
     // One finished, kept in its place while its chain goes on (docs/ui/settings.md), goes by those after it
     // here or unfinished; filled from the last of a chain back.
     const kept = new Map<TaskId, string | null>();
-    const due = (t: Task): string | null => (t.done_at === null ? deadline(this.dueBy().get(t.id) ?? t) : (kept.get(t.id) ?? null));
+    const making = (t: Task) => {
+      const s = this.dueBy().get(t.id);
+      return s ? toMake(s) : deadline(t);
+    };
+    const due = (t: Task): string | null => (t.done_at === null ? making(t) : (kept.get(t.id) ?? null));
     if (by === "due")
       for (const id of this.inOrder().reverse()) {
         const t = members.get(id);
@@ -669,9 +786,10 @@ export class Board {
         kept.set(id, dues.reduce((x, y) => (x === null || (y !== null && y < x) ? y : x), null));
       }
     const lead = (t: Task): Lead => {
-      if (by === "due") return [due(t), 0];
-      if (by === "start") return [t.start ? `${t.start} ${t.start_time ?? ""}` : null, 0];
-      return ["", by === "created" ? -t.created_at : 0];
+      const r = rank?.(t) ?? null;
+      if (by === "due") return [r, due(t), 0];
+      if (by === "start") return [r, t.start ? `${t.start} ${t.start_time ?? ""}` : null, 0];
+      return [r, "", by === "created" ? -t.created_at : 0];
     };
     const leads = new Map(tasks.map((t) => [t.id, lead(t)]));
     const byKey = (a: Task, b: Task) => compareLead(leads.get(a.id)!, leads.get(b.id)!) || compare(this.key(a), this.key(b));

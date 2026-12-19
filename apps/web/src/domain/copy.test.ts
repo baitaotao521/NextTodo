@@ -6,7 +6,7 @@ import { checkFolderName } from "./text";
 
 const ME = "019a4b2c-0000-7000-8000-0000000000ee";
 const id = (n: number) => `019a4b2c-0000-7000-8000-${String(n).padStart(12, "0")}`;
-const cx = { me: ME, now: 1000, local: { today: "2026-11-20" }, effectsOf: () => undefined, effectsAfter: () => [] };
+const cx = { me: ME, now: 1000, local: { today: "2026-11-20" }, effectsOf: () => undefined, effectsAfter: () => [], pluginOf: () => null, lastDone: () => undefined };
 const board = (d: Data) => new Board(toSnapshot(d), { today: "2026-11-20" }, ME);
 
 test("a copy is named after the folder, or as a copy of it when that is taken", () => {
@@ -21,7 +21,7 @@ test("a copy is named after the folder, or as a copy of it when that is taken", 
 });
 
 test("a folder copies with all in it, open again, and its attachments referred to anew", () => {
-  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] });
+  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] });
   apply(
     d,
     [
@@ -66,7 +66,7 @@ test("tasks keep who they are assigned to only in the shared folder they were in
     ai_jobs: [],
     shares: [{ folder_id: id(2), owner: ME, members: [BOB], viewers: [] }],
     people: [{ id: BOB, username: "bob", display_name: "Bob" }],
-    prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [],
+    prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [],
   });
   apply(d, [{ op: "task.create", id: id(3), title: "比价", folder_id: id(2), assignees: [BOB] }], cx);
   // The private folder holding it copies to a private one.
@@ -91,7 +91,7 @@ test("a task copies right where it is, open again, with no dependencies and its 
     ai_jobs: [],
     shares: [{ folder_id: id(1), owner: ME, members: [BOB], viewers: [] }],
     people: [{ id: BOB, username: "bob", display_name: "Bob" }],
-    prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [],
+    prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [],
   });
   apply(
     d,

@@ -1,6 +1,6 @@
 // The bodies of the main pages: what is next, what is done, a folder (the root too), search results.
 
-import { ChevronRight, ChevronsDownUp, FolderPlus, Folders, List, Workflow } from "lucide-react";
+import { ChevronRight, ChevronsDownUp, FolderPlus, Folders } from "lucide-react";
 import { Fragment, type ReactNode, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import type { Folder } from "../api/types/Folder";
@@ -8,23 +8,24 @@ import type { FolderId } from "../api/types/FolderId";
 import type { AiJob } from "../api/types/AiJob";
 import type { Task } from "../api/types/Task";
 import type { TaskId } from "../api/types/TaskId";
-import { type Board, keptEnded } from "../domain/board";
+import { type Board, keptEnded, makes } from "../domain/board";
 import { finds, names, searching } from "../domain/tags";
 import { dueKind, formatDay, upperFirst } from "../domain/dates";
 import { usePrefs, useView } from "../session";
 import { widgetLabel } from "../desktop";
-import { useKept } from "../kept";
+import { useKeptOn } from "../kept";
 import { madeWithin, narrows, readyIn, setFilter, useFilter, useWithin } from "../next-filter";
 import { Fold, FoldTitle } from "../ui/fold";
 import { Box, Select, Seg } from "../ui/controls";
 import { type PluginPageOf, usePluginViews } from "../plugins/here";
 import { Tip } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Icon, List, Workflow } from "../ui/icons";
 import { useWide } from "../ui/hooks";
 import { useTaskActions } from "./actions";
 import { useOpenAttachment } from "./attachments";
+import { rankBy, useBadgeSorts } from "./badge-sort";
 import { BatchButton, useChoice, useListed } from "./batch";
-import { Chain, useChains } from "./chain";
+import { Chain, goesOn, useChains } from "./chain";
 import { type DueGroup, type FolderGroup, setGroupClosed, useClosedGroups } from "./closed-groups";
 import { moved, useIntoDrag, useRowDrag } from "./drag";
 import { useNewFolder, usePlaceFolder } from "./FolderMenu";
@@ -33,11 +34,11 @@ import { type FolderView, folderUrl, pluginViewKey, useFolderView, useSelection,
 import { said } from "./plugin-switches";
 import { JobRows } from "./jobs";
 import { foldAway, setFolderOpen, useOpenFolders } from "./open-folders";
-import { folderGroups } from "./pickers";
 import { FolderRow, RailList, TaskRow } from "./rows";
 import { StartTip } from "./start-tip";
 import { tr } from "../i18n";
 import { PluginPanels } from "./PluginPanels";
+import { EmptyArt } from "../ui/theme-art";
 
 const GROUPS: [DueGroup, string, string][] = [
   ["overdue", tr("已逾期"), "overdue"],
@@ -52,8 +53,8 @@ const BY_FOLDER = "nexttodo.nextByFolder";
 /** Whether “接下来” is grouped by folder rather than by when due, as picked on this device; not in a
  * desktop widget, which has no such choice. */
 function useByFolder(): [boolean, (on: boolean) => void] {
-  const [on, keep] = useKept(BY_FOLDER);
-  return [on === "on" && widgetLabel === null, (v) => keep(v ? "on" : "off")];
+  const [on, keep] = useKeptOn(BY_FOLDER);
+  return [on && widgetLabel === null, keep];
 }
 
 /** The button in “接下来”'s title row grouping it by folder, pressed while it does. */
@@ -76,12 +77,11 @@ export function NextBatchButton() {
 }
 
 /** `tasks`, in their order, by folder: in the order of the folder tree, those others share with the user
- * last. */
+ * last; those of plugins' folders out of the folder tree too. */
 function inFolders(board: Board, tasks: Task[]): [FolderGroup, string, string, Task[]][] {
   const of = new Map<FolderId | null, Task[]>();
   for (const t of tasks) of.set(t.folder_id, [...(of.get(t.folder_id) ?? []), t]);
-  const { mine, theirs } = folderGroups(board);
-  return [...mine, ...theirs].filter((f) => of.has(f)).map((f) => [`folder:${f ?? "root"}`, board.place(f), "", of.get(f)!]);
+  return board.everyFolder().filter((f) => of.has(f)).map((f) => [`folder:${f ?? "root"}`, board.place(f), "", of.get(f)!]);
 }
 
 /** Tasks that can be done now, grouped by when they are due, or by folder. */
@@ -105,7 +105,8 @@ export function NextBody({ now }: { now: Date }) {
   const chains = useChains(board);
   const listed = board.byDue([...ready, ...lingering], (t) => by(t) ?? t);
   const kind = (t: Task): DueGroup => {
-    const due = (by(t) ?? t).due;
+    const s = by(t);
+    const due = s ? makes(s) : t.due;
     return due ? dueKind(due, now) : "none";
   };
   const groups = byFolder
@@ -129,12 +130,16 @@ export function NextBody({ now }: { now: Date }) {
         </section>
       )}
       {!groups.length && !jobs.length && !narrows(filter) && (
-        <p className="empty">{none ?? tr("暂无可做的事项。可在文件夹中添加，或让 agent 拆分计划。")}</p>
+        <p className="empty">
+          <EmptyArt />
+          {none ?? tr("暂无可做的事项。可在文件夹中添加，或让 agent 拆分计划。")}
+        </p>
       )}
       {!groups.length && narrows(filter) && (
         <div className="empty">
-          <p>{none ?? (filter.tags.length ? tr("暂无符合筛选的可做事项") : tr("这些文件夹中暂无可做的事项"))}</p>
-          <button className="text-btn" onClick={() => setFilter(board.me, "next", { folders: [null], tags: [] })}>
+          <EmptyArt />
+          <p>{none ?? (filter.tags.length || filter.badges ? tr("暂无符合筛选的可做事项") : tr("这些文件夹中暂无可做的事项"))}</p>
+          <button className="text-btn" onClick={() => setFilter(board.me, "next", { folders: [null], tags: [], badges: undefined })}>
             {tr("查看全部")}
           </button>
         </div>
@@ -146,12 +151,12 @@ export function NextBody({ now }: { now: Date }) {
             {choice.on ? (
               <GroupChoice label={label} className={cls} tasks={tasks} open={open} onOpen={() => setGroupClosed(board.me, g, false)} />
             ) : (
-              <FoldTitle label={label} className={cls} open={open} folded={tr("{{count}} 项", { count: tasks.length })} onToggle={() => setGroupClosed(board.me, g, open)} />
+              <FoldTitle label={label} className={cls} open={open} count={tr("{{count}} 项", { count: tasks.length })} onToggle={() => setGroupClosed(board.me, g, open)} />
             )}
             <Fold open={open}>
               <IntoGroup tasks={tasks}>
                 {tasks.map((t) => {
-                  const follows = t.done_at === null && board.after(t).some((a) => a.done_at === null && !a.paused);
+                  const follows = t.done_at === null && board.after(t).some((a) => a.done_at === null && goesOn(board)(a));
                   const unfolded = follows && chains.open.has(t.id);
                   return (
                     <Fragment key={t.id}>
@@ -205,20 +210,23 @@ function GroupChoice({ label, className, tasks, open, onOpen }: { label: string;
   );
 }
 
-/** What a folder holds to list: its pending tasks in dependency order and its sort, with those ended kept
- * in place among them, those of them folding away now, and the rest ended. */
+/** What a folder holds to list: its pending tasks in dependency order and its sort, or a plugin's here,
+ * with those ended kept in place among them, those of them folding away now, and the rest ended. */
 function useHeld() {
   const { board } = useView();
   const { linger, leaving } = useMarks();
   const prefs = usePrefs();
   const kept = keptEnded(board, prefs.keep_done ?? 0, prefs.keep_chains === true, new Set(linger.keys()), leaving);
+  const sortedBy = useBadgeSorts();
   return (folder: FolderId | null) => {
     const finished = board.ended(folder);
     const { shown, folding } = kept(finished);
+    const plugin = sortedBy(folder);
     const open = board.order(
       board.contents(folder).filter((t) => t.done_at === null || shown.has(t.id)),
       (t) => t.done_at === null,
       board.sortBy(folder),
+      plugin && rankBy(board, plugin),
     );
     return { open, folding, done: finished.filter((t) => !shown.has(t.id)) };
   };
@@ -311,7 +319,7 @@ export function FolderBody({ folder, now }: { folder: FolderId | null; now: Date
             <span>{tr("事项")}</span>
             <span>{tr("{{count}} 项可做", { count: open.filter((t) => board.status(t) === "ready").length })}</span>
           </h2>
-          <div className="group">
+          <div className="group tasks">
             {jobs.length > 0 && <JobRows jobs={jobs} board={board} />}
             {open.length > 0 && <RailList tasks={open} folding={folding} board={board} now={now} selected={selected} actions={actions} />}
             {done.length > 0 && (
@@ -332,7 +340,12 @@ export function FolderBody({ folder, now }: { folder: FolderId | null; now: Date
           </div>
         </>
       ) : (
-        subs.length === 0 && <p className="empty">{board.editable(folder) ? tr("暂无事项。可在下方输入，或让 agent 拆分计划。") : tr("暂无事项")}</p>
+        subs.length === 0 && (
+          <p className="empty">
+            <EmptyArt />
+            {board.editable(folder) ? tr("暂无事项。可在下方输入，或让 agent 拆分计划。") : tr("暂无事项")}
+          </p>
+        )
       )}
     </>
   );
@@ -411,23 +424,22 @@ function Unfolded({ folder, holding, depth, now, unfolding }: { folder: FolderId
   );
 }
 
-/** How folder `folder` shows here: as chosen, but as a list for a plugin's view not here now, and at the
- * root, which plugins' views are not for. */
+/** How folder `folder` shows here: as chosen, but as a list for a plugin's view not here now or not for it. */
 export function useShownView(folder: FolderId | null): "list" | "graph" | PluginPageOf {
   const [view] = useFolderView();
-  const views = usePluginViews();
+  const views = usePluginViews(folder);
   if (view === "list" || view === "graph") return view;
-  return (folder !== null && views.find((v) => pluginViewKey(v.plugin.id, v.page.id) === view)) || "list";
+  return views.find((v) => pluginViewKey(v.plugin.id, v.page.id) === view) ?? "list";
 }
 
 /** The switch between the views of `folder`: on a phone a select, once plugins add views to the two. */
 export function FolderViewSeg({ folder }: { folder: FolderId | null }) {
   const [, setView] = useFolderView();
   const shown = useShownView(folder);
-  const views = usePluginViews();
+  const views = usePluginViews(folder);
   const wide = useWide();
   const value = typeof shown === "string" ? shown : pluginViewKey(shown.plugin.id, shown.page.id);
-  const plugins = folder === null ? [] : views.map((v): [FolderView, string] => [pluginViewKey(v.plugin.id, v.page.id), said(v.page.title)]);
+  const plugins = views.map((v): [FolderView, string] => [pluginViewKey(v.plugin.id, v.page.id), said(v.page.title)]);
   if (!wide && plugins.length) return <Select label={tr("视图")} items={[["list", tr("列表")], ["graph", tr("关系图")], ...plugins]} value={value} onChange={setView} />;
   return <Seg label={tr("视图")} items={[["list", tr("列表"), List], ["graph", tr("关系图"), Workflow], ...plugins]} value={value} onChange={setView} />;
 }
@@ -453,11 +465,12 @@ function IntoGroup({ tasks, children }: { tasks: Task[]; children: ReactNode }) 
   const list = useRef<HTMLDivElement>(null);
   useIntoDrag(list, ".row.task", {
     off: !sidebar || choice.on,
-    canInto: (from, folder) => folder !== tasks[from].folder_id && board.editable(tasks[from].folder_id) && board.editable(folder),
+    // Not out of a plugin's folder out of the folder tree, which keeps what is in it.
+    canInto: (from, folder) => folder !== tasks[from].folder_id && board.editable(tasks[from].folder_id) && board.shows(tasks[from].folder_id, "tree") && board.editable(folder),
     into: (from, folder) => actions.move(tasks[from], folder),
   });
   return (
-    <div className="group" ref={list}>
+    <div className="group tasks" ref={list}>
       {children}
     </div>
   );
@@ -468,13 +481,19 @@ export function DoneBody({ now }: { now: Date }) {
   const { selected } = useSelection();
   const actions = useTaskActions();
   const days = new Map<string, Task[]>();
-  const done = board.snapshot.tasks.filter((t) => t.done_at !== null && board.mine(t)).sort((a, b) => b.done_at! - a.done_at!);
+  const done = board.snapshot.tasks.filter((t) => t.done_at !== null && board.mine(t) && board.shows(t.folder_id, "tree")).sort((a, b) => b.done_at! - a.done_at!);
   useListed(done);
   for (const t of done) {
     const day = upperFirst(formatDay(t.done_at!, now));
     days.set(day, [...(days.get(day) ?? []), t]);
   }
-  if (!days.size) return <p className="empty">{tr("暂无已完成的事项。")}</p>;
+  if (!days.size)
+    return (
+      <p className="empty">
+        <EmptyArt />
+        {tr("暂无已完成的事项。")}
+      </p>
+    );
   return [...days].map(([day, tasks]) => (
     <section key={day}>
       <h2 className="group-title">{day}</h2>
@@ -494,9 +513,15 @@ export function SearchResults({ query, now }: { query: string; now: Date }) {
   const attachment = useOpenAttachment();
   const q = searching(query);
   const hits = board
-    .sort(board.snapshot.tasks.filter((t) => finds(q, t, board.attachments(t.id))))
+    .sort(board.snapshot.tasks.filter((t) => board.shows(t.folder_id, "tree") && finds(q, t, board.attachments(t.id))))
     .sort((a, b) => Number(a.done_at !== null) - Number(b.done_at !== null));
-  if (!hits.length) return <p className="empty">{tr("未找到符合“{{v1}}”的事项。", { v1: query.trim() })}</p>;
+  if (!hits.length)
+    return (
+      <p className="empty">
+        <EmptyArt />
+        {tr("未找到符合“{{v1}}”的事项。", { v1: query.trim() })}
+      </p>
+    );
   return (
     <>
       <h2 className="group-title">{tr("{{count}} 个结果", { count: hits.length })}</h2>

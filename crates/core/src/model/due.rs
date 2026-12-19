@@ -1,4 +1,5 @@
-//! When a task is due, and its reminders: by the due date, the start, or a time of their own.
+//! When a task is due, and its reminders: by the due date, the start of its span, when it can be done
+//! from, or a time of their own.
 
 use crate::tr;
 
@@ -6,7 +7,8 @@ use super::{Date, Repeat, TaskId, Time};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// When a task is due: a date, optionally with a time, its reminders, and how it repeats.
+/// When a task is due: a date, optionally with a time, its reminders, how it repeats, and where its span
+/// starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(try_from = "DueFields", into = "DueFields")]
 #[ts(export, as = "DueFields")]
@@ -17,6 +19,17 @@ pub struct Due {
     /// none twice.
     pub remind_on: Vec<RemindOn>,
     pub repeat: Option<Repeat>,
+    /// The start of its span (docs/design/dates.md#时段), which it ends: earlier, at a time just when it
+    /// is. Not the task's `start`, which is when it can be done from.
+    pub from: Option<DueFrom>,
+}
+
+/// The start of a task's span and the reminders by it, kept in its due date: there is none without one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueFrom {
+    pub date: Date,
+    pub at: Option<DueAt>,
+    pub remind_on: Vec<RemindOn>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,12 +79,12 @@ pub struct RemindAt {
     pub time: Time,
 }
 
-/// Reminders by the start, `time` its time of day: checked, none twice, those on a day before those so
-/// long before, each the first to come first. Not all by when they come, as that moves with the
-/// start's time, a field of its own: moving it would change them too, and undoing it what was set
+/// Reminders by when a task can be done from, `time` its time of day: checked, none twice, those on a
+/// day before those so long before, each the first to come first. Not all by when they come, as that
+/// moves with its time, a field of its own: moving it would change them too, and undoing it what was set
 /// since (docs/design/history.md).
 pub fn start_reminders(time: Option<&Time>, reminders: Vec<Remind>) -> Result<Vec<Remind>, String> {
-    let (at, mut on) = timing(time.cloned(), reminders, || tr!("提前多久的提醒需要具体的开始时间"))?;
+    let (at, mut on) = timing(time.cloned(), reminders, || tr!("提前多久的提醒需要具体的可做时间"))?;
     on.sort_by(|a, b| b.days.cmp(&a.days).then_with(|| a.time.cmp(&b.time)));
     let before = at.into_iter().flat_map(|at| at.remind_before.into_iter().rev()).map(|before| Remind::Before(RemindBefore { before }));
     Ok(on.into_iter().map(Remind::On).chain(before).collect())
@@ -89,8 +102,10 @@ pub struct ReminderHandle {
     pub until: Option<i64>,
 }
 
-/// The reminders a task gets as it is given a due date or a start (docs/design/dates.md#提醒): by one at a
-/// time those so many minutes before, by one on a date alone those by the day. Sorted, none twice.
+/// The reminders a task gets as it is given a due date, the start of a span, or a time it can be done
+/// from (docs/design/dates.md#提醒): by one at a time those so many minutes before, by one on a date alone
+/// those by the day. Sorted, none twice. Those by when it can be done from keep the old name, `start`,
+/// as the task's field does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(try_from = "DefaultRemindersFields")]
 #[ts(export)]
@@ -99,20 +114,48 @@ pub struct DefaultReminders {
     dated: Vec<RemindOn>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<RemindBefore>>")]
+    timed_from: Vec<RemindBefore>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<RemindOn>>")]
+    dated_from: Vec<RemindOn>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<RemindBefore>>")]
     timed_start: Vec<RemindBefore>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<RemindOn>>")]
     dated_start: Vec<RemindOn>,
 }
 
+/// One row of the default reminders: by a due date, the start of a span, or when it can be done from.
+pub struct DefaultRow<T> {
+    pub due: Vec<T>,
+    pub from: Vec<T>,
+    pub start: Vec<T>,
+}
+
+impl<T> Default for DefaultRow<T> {
+    fn default() -> Self {
+        DefaultRow { due: Vec::new(), from: Vec::new(), start: Vec::new() }
+    }
+}
+
+impl<T> DefaultRow<T> {
+    pub fn is_empty(&self) -> bool {
+        self.due.is_empty() && self.from.is_empty() && self.start.is_empty()
+    }
+}
+
 impl DefaultReminders {
-    pub fn new(
-        timed: Vec<RemindBefore>,
-        dated: Vec<RemindOn>,
-        timed_start: Vec<RemindBefore>,
-        dated_start: Vec<RemindOn>,
-    ) -> Result<Self, String> {
-        DefaultRemindersFields { timed, dated, timed_start, dated_start }.try_into()
+    pub fn new(timed: DefaultRow<RemindBefore>, dated: DefaultRow<RemindOn>) -> Result<Self, String> {
+        DefaultRemindersFields {
+            timed: timed.due,
+            dated: dated.due,
+            timed_from: timed.from,
+            dated_from: dated.from,
+            timed_start: timed.start,
+            dated_start: dated.start,
+        }
+        .try_into()
     }
 
     pub fn timed(&self) -> &[RemindBefore] {
@@ -121,6 +164,14 @@ impl DefaultReminders {
 
     pub fn dated(&self) -> &[RemindOn] {
         &self.dated
+    }
+
+    pub fn timed_from(&self) -> &[RemindBefore] {
+        &self.timed_from
+    }
+
+    pub fn dated_from(&self) -> &[RemindOn] {
+        &self.dated_from
     }
 
     pub fn timed_start(&self) -> &[RemindBefore] {
@@ -136,7 +187,12 @@ impl DefaultReminders {
         both(&self.timed, &self.dated, timed)
     }
 
-    /// Those for a start at a time, or else for one on a date alone.
+    /// Those for the start of a span at a time, or else for one on a date alone.
+    pub fn for_from(&self, timed: bool) -> Vec<Remind> {
+        both(&self.timed_from, &self.dated_from, timed)
+    }
+
+    /// Those for when a task can be done from, at a time, or else on a date alone.
     pub fn for_start(&self, timed: bool) -> Vec<Remind> {
         both(&self.timed_start, &self.dated_start, timed)
     }
@@ -158,6 +214,10 @@ struct DefaultRemindersFields {
     timed: Vec<RemindBefore>,
     dated: Vec<RemindOn>,
     #[serde(default)]
+    timed_from: Vec<RemindBefore>,
+    #[serde(default)]
+    dated_from: Vec<RemindOn>,
+    #[serde(default)]
     timed_start: Vec<RemindBefore>,
     #[serde(default)]
     dated_start: Vec<RemindOn>,
@@ -166,7 +226,7 @@ struct DefaultRemindersFields {
 impl TryFrom<DefaultRemindersFields> for DefaultReminders {
     type Error = String;
 
-    fn try_from(DefaultRemindersFields { timed, dated, timed_start, dated_start }: DefaultRemindersFields) -> Result<Self, String> {
+    fn try_from(f: DefaultRemindersFields) -> Result<Self, String> {
         let before = |mut b: Vec<RemindBefore>| {
             b.sort_by_key(|r| r.before);
             b.dedup();
@@ -177,17 +237,26 @@ impl TryFrom<DefaultRemindersFields> for DefaultReminders {
             o.dedup();
             o
         };
-        let (timed, dated, timed_start, dated_start) = (before(timed), on(dated), before(timed_start), on(dated_start));
-        if timed.iter().chain(&timed_start).any(|r| r.before > MAX_REMIND_BEFORE)
-            || dated.iter().chain(&dated_start).any(|r| r.days > MAX_REMIND_DAYS)
+        let d = DefaultReminders {
+            timed: before(f.timed),
+            dated: on(f.dated),
+            timed_from: before(f.timed_from),
+            dated_from: on(f.dated_from),
+            timed_start: before(f.timed_start),
+            dated_start: on(f.dated_start),
+        };
+        let (timed, dated) = ([&d.timed, &d.timed_from, &d.timed_start], [&d.dated, &d.dated_from, &d.dated_start]);
+        if timed.iter().copied().flatten().any(|r| r.before > MAX_REMIND_BEFORE)
+            || dated.iter().copied().flatten().any(|r| r.days > MAX_REMIND_DAYS)
         {
             return Err(tr!("提醒最多提前 30 天"));
         }
-        // Each row of the settings: a task may have its due date and its start both at a time, or both not.
-        if timed.len() + timed_start.len() > MAX_REMINDERS || dated.len() + dated_start.len() > MAX_REMINDERS {
+        // Each row of the settings: a task may have its due date, its span's start and when it can be done
+        // from all at a time, or all not.
+        if timed.iter().map(|r| r.len()).sum::<usize>() > MAX_REMINDERS || dated.iter().map(|r| r.len()).sum::<usize>() > MAX_REMINDERS {
             return Err(tr!("提醒最多 {{MAX_REMINDERS}} 个", MAX_REMINDERS = MAX_REMINDERS));
         }
-        Ok(DefaultReminders { timed, dated, timed_start, dated_start })
+        Ok(d)
     }
 }
 
@@ -239,6 +308,23 @@ pub struct DueFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     repeat: Option<Repeat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    from: Option<DueFromFields>,
+}
+
+/// The start of a task's span and the reminders by it as JSON has them, `due.from` (docs/design/dates.md#时段).
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct DueFromFields {
+    date: Date,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    time: Option<Time>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Remind>>")]
+    reminders: Vec<Remind>,
 }
 
 /// The time of day and the reminders of a due date, or of what else they go by: checked, sorted, none
@@ -284,14 +370,53 @@ fn in_order(at: Option<&DueAt>, on: &[RemindOn]) -> Vec<Remind> {
     all.into_iter().map(|(_, r)| r).collect()
 }
 
+impl DueFrom {
+    pub fn new(date: Date, time: Option<Time>, reminders: Vec<Remind>) -> Result<DueFrom, String> {
+        let (at, remind_on) = timing(time, reminders, || tr!("提前多久的提醒需要具体的开始时间"))?;
+        Ok(DueFrom { date, at, remind_on })
+    }
+
+    pub fn time(&self) -> Option<&Time> {
+        self.at.as_ref().map(|at| &at.time)
+    }
+
+    /// The reminders, the first to come first.
+    pub fn reminders(&self) -> Vec<Remind> {
+        in_order(self.at.as_ref(), &self.remind_on)
+    }
+}
+
 impl Due {
-    pub fn new(date: Date, time: Option<Time>, reminders: Vec<Remind>, repeat: Option<Repeat>) -> Result<Due, String> {
+    pub fn new(
+        date: Date,
+        time: Option<Time>,
+        reminders: Vec<Remind>,
+        repeat: Option<Repeat>,
+        from: Option<DueFrom>,
+    ) -> Result<Due, String> {
         // Before the reminders, as editing says which is wrong (tools::write::edit_fields).
         if let Some(m) = repeat.as_ref().and_then(|r| r.misfit(&date)) {
             return Err(m.to_string());
         }
         let (at, remind_on) = timing(time, reminders, || tr!("提前多久的提醒需要具体的截止时间"))?;
-        Ok(Due { date, at, remind_on, repeat })
+        let due = Due { date, at, remind_on, repeat, from };
+        due.check_span()?;
+        Ok(due)
+    }
+
+    /// Whether its span, if any, starts before it, both at a time or both on a date alone
+    /// (docs/design/dates.md#时段).
+    pub fn check_span(&self) -> Result<(), String> {
+        let Some(from) = &self.from else { return Ok(()) };
+        match (from.time(), self.time()) {
+            (Some(_), None) | (None, Some(_)) => Err(tr!("开始和截止要么都有几点，要么都只有日期")),
+            (start, end) if (&from.date, start) < (&self.date, end) => Ok(()),
+            _ => Err(tr!("开始要早于截止")),
+        }
+    }
+
+    pub fn time(&self) -> Option<&Time> {
+        self.at.as_ref().map(|at| &at.time)
     }
 
     /// The day this time is in its repeat: the one it was moved from this time only, else its own.
@@ -310,15 +435,28 @@ impl Due {
 
     /// Due `next` time, no longer moved.
     pub fn moved_on(&mut self, next: Date) {
-        self.date = next;
+        self.move_to(next);
         if let Some(r) = &mut self.repeat {
             r.moved_from = None;
         }
     }
 
+    /// Due on `date`, its span starting as long before it.
+    pub fn move_to(&mut self, date: Date) {
+        if let Some(from) = &mut self.from {
+            from.date = from.date.shifted(&self.date, &date);
+        }
+        self.date = date;
+    }
+
     /// The reminders, the first to come first.
     pub fn reminders(&self) -> Vec<Remind> {
         in_order(self.at.as_ref(), &self.remind_on)
+    }
+
+    /// The reminders by the start of its span.
+    pub fn from_reminders(&self) -> Vec<Remind> {
+        self.from.as_ref().map_or_else(Vec::new, DueFrom::reminders)
     }
 }
 
@@ -362,7 +500,7 @@ impl DueAfter {
 
     /// The due date it gives counting from `from`.
     pub fn due(&self, from: &Date) -> Due {
-        Due { date: from.plus(u32::from(self.days)), at: self.at.clone(), remind_on: self.remind_on.clone(), repeat: None }
+        Due { date: from.plus(u32::from(self.days)), at: self.at.clone(), remind_on: self.remind_on.clone(), repeat: None, from: None }
     }
 
     pub fn reminders(&self) -> Vec<Remind> {
@@ -390,14 +528,16 @@ impl TryFrom<DueFields> for Due {
 
     fn try_from(f: DueFields) -> Result<Self, String> {
         let old = f.remind_before.map(|before| Remind::Before(RemindBefore { before }));
-        Due::new(f.date, f.time, f.reminders.into_iter().chain(old).collect(), f.repeat)
+        let from = f.from.map(|f| DueFrom::new(f.date, f.time, f.reminders)).transpose()?;
+        Due::new(f.date, f.time, f.reminders.into_iter().chain(old).collect(), f.repeat, from)
     }
 }
 
 impl From<Due> for DueFields {
     fn from(d: Due) -> Self {
-        let reminders = d.reminders();
-        DueFields { date: d.date, time: d.at.map(|at| at.time), reminders, remind_before: None, repeat: d.repeat }
+        let (reminders, from_reminders) = (d.reminders(), d.from_reminders());
+        let from = d.from.map(|f| DueFromFields { date: f.date, time: f.at.map(|at| at.time), reminders: from_reminders });
+        DueFields { date: d.date, time: d.at.map(|at| at.time), reminders, remind_before: None, repeat: d.repeat, from }
     }
 }
 

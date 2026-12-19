@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <!-- Plugins' frames are written into the page and can't be sent anywhere else (docs/design/plugins.md#运行). -->
+    <!-- Plugins' frames are written into the page and can't be sent anywhere else (docs/design/plugins/runtime.md). -->
     <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#F5FBF6" />
@@ -27,9 +27,12 @@
         const root = document.documentElement;
         root.dataset.scheme = dark ? "dark" : "light";
         const theme = localStorage.getItem("nexttodo.lookTheme");
-        if (["plain", "paper", "glass"].includes(theme)) root.dataset.theme = theme;
+        if (["plain", "paper", "glass"].includes(theme)) root.dataset.theme = root.dataset.controls = theme;
         const backdrop = localStorage.getItem(`nexttodo.backdrop.${root.dataset.scheme}`);
-        if (backdrop) root.style.setProperty("--backdrop", backdrop);
+        if (backdrop) {
+          root.style.setProperty("--backdrop", backdrop);
+          root.toggleAttribute("data-backdrop", true);
+        }
         const surface = localStorage.getItem(`nexttodo.surface.${root.dataset.scheme}`);
         if (!surface) return;
         root.style.setProperty("--surface", surface);

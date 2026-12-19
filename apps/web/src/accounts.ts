@@ -3,7 +3,7 @@
 
 import { Preferences } from "./capacitor";
 import { useSyncExternalStore } from "react";
-import { ApiError, api, connectedLocally, native, pairedComputer, serverUrl, syncToken } from "./api/http";
+import { ApiError, api, connectedLocally, keptToken, native, pairedComputer, serverUrl, syncToken } from "./api/http";
 import type { User } from "./api/types/User";
 import { exclusive } from "./sync/locks";
 import { forget } from "./sync/persist";
@@ -97,7 +97,7 @@ export async function noteAccount(user: User, token: string | undefined) {
   let gone: Account[] = [];
   await change(async (kept) => {
     // Gone meanwhile from the device's storage, in another window of the desktop app say.
-    if (!where.local && (await Preferences.get({ key: "token" })).value !== where.token) return kept;
+    if (!where.local && (await keptToken()) !== where.token) return kept;
     const replaces = (a: Account) => a.user.id === user.id || (user.local && same(a, where));
     const at = kept.findIndex(replaces);
     const was = at < 0 ? undefined : kept[at];
@@ -119,7 +119,7 @@ export async function endReplaced(user: User, computer: string | undefined) {
   const was = accounts.find((a) => a.user.id === user.id && same(a, at));
   if (!was || was.local) return;
   try {
-    await api("POST", "/auth/logout", undefined, undefined, was.token);
+    await api("POST", "/auth/logout", undefined, undefined, { token: was.token });
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
   }

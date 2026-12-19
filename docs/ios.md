@@ -11,14 +11,14 @@ iOS App（iPhone 和 iPad）：和 [Android](android.md) 一样，Capacitor 外�
 | `crates/ios` | 本机模式的服务端，编译成静态库链接进 App，见[本机模式](#本机模式) |
 
 - 最低支持 iOS 16.4：页面跑在系统的 WKWebView 里，内核随 iOS 更新，16.4 正是网页端的[最低要求](web.md#浏览器)（Safari 16.4）。能装 iOS 16 的是 iPhone 8 及以后的机型。
-- 网页端用 `Capacitor.getPlatform()` 区分 Android 和 iOS（`api/http.ts` 的 `app`，两个都算的是 `phoneApp`）。两个 App 共用插件 `NextTodo` 的接口（`apps/web/src/mobile.ts`），iOS 只实现用得上的方法：界面语言、提醒、原生发出的改动、本机模式、备份恢复、附件、版本和打开系统设置。小组件、写入系统日历、弹窗提醒、精确闹钟、网页热更新、安装 APK 和弹出键盘是 Android 专有的，网页端在 iOS 上不调用。
+- 网页端用 `Capacitor.getPlatform()` 区分 Android 和 iOS（`api/http.ts` 的 `app`，两个都算的是 `phoneApp`）。两个 App 共用插件 `NextTodo` 的接口（`apps/web/src/mobile.ts`），iOS 只实现用得上的方法：界面语言、提醒、原生发出的改动、本机模式、备份恢复、附件、版本、打开系统设置和查服务器的证书。小组件、写入系统日历、弹窗提醒、精确闹钟、网页热更新、安装 APK 和弹出键盘是 Android 专有的，网页端在 iOS 上不调用。
 
 ## 连接服务器
 
 和 [Android](android.md#连接服务器) 相同，以下几处不同：
 
 - 页面来自 `capacitor://localhost`：WKWebView 不能接管 `https` 这个协议，Capacitor 在 iOS 上只能用自己的协议名。请求照样经原生 HTTP（`CapacitorHttp`）发出，不受跨域限制；附件的文件用 WKWebView 自己的 `fetch`，见[附件](#附件)。
-- 令牌和服务器地址存在 Capacitor Preferences（iOS 的 `UserDefaults`，App 私有）。iOS 不能让 App 单独不参加 iCloud 备份，它们随整机备份（加密）一起备份；从备份恢复到新手机后照样登录着。
+- 会话（服务器地址、令牌和配对的电脑编号）作为一项存在 Capacitor Preferences（iOS 的 `UserDefaults`，App 私有），整项写入、一次读出，旧版本分开存的三项在 App 启动时由原生部分合成一项，同 [Android](android.md#连接服务器)。iOS 不能让 App 单独不参加 iCloud 备份，它们随整机备份（加密）一起备份；从备份恢复到新手机后照样登录着。
 - 设备名是“NextTodo App · iOS”。
 - 没有返回键。对话框、弹窗和详情照常点“×”或“返回”关掉。
 - 键盘弹出时 WebView 随之变矮（`@capacitor/keyboard` 的 `resize: "native"`），和 Android 一样，顶栏不动，底部的快速添加栏留在键盘上面；不然 iOS 会把整个页面往上推，顶栏推出屏幕。插件还隐藏了键盘上方的表单辅助栏（↑ ↓ ✓），点输入框以外的地方收起键盘。这个插件只用在 iOS（`android.includePlugins` 里没有它），Android 的 WebView 自己会变矮。
@@ -44,20 +44,20 @@ iOS App（iPhone 和 iPad）：和 [Android](android.md) 一样，Capacitor 外�
 网页算出提醒，交给原生排定，和 [Android](android/reminders.md) 相同：同样的时机、同样的列表（`setReminders`）。不同在于到点由系统弹出，App 不用运行，原生不用闹钟，也就不能[弹出前先看最新的](design/dates.md#提醒)：
 
 - 用系统的本地通知（`UNUserNotificationCenter`），每个提醒排一个通知，以事项 ID 加提醒时刻为标识，同一事项的归成一组（`threadIdentifier`）。iOS 不能让后到点的换掉已经弹出的，所以一个事项有几个提醒时，通知栏里可能有它的几条；在通知上完成时，这一次的全部收回，排着的也取消，重复事项下一次的留着；之后交来的列表早于这次完成时，同样去掉这一次的，同 [Android](android/reminders.md)。这一次已经完成了的（从它的另一条通知上，或在别处完成后交来了列表；重复的事项跳过、改期也算），再从它的通知上点“完成”不再完成一次，免得重复的事项多顺延一次。系统最多给一个 App 排 64 个，所以只排还没到的、最近的 64 个；每次交来列表时整份重排，排不下的等下次交接时补上。没打开 App 期间，最多响这 64 次。
-- 能不能直接“完成”，在排定时就定下：到提醒时刻还在等前置的、重复事项上指定时间的提醒不能，同 [Android](android/reminders.md)；没到[开始时间](design/dates.md#开始时间)的，按提醒时刻和开始时间比较（到点时 App 不运行，判断不了）。之后在别处加了前置的，要等 App 下次交接才改过来。
+- 能不能直接“完成”，在排定时就定下：到提醒时刻还在等前置的、重复事项上指定时间的提醒不能，同 [Android](android/reminders.md)；没到[可做时间](design/dates.md#可做时间)的，按提醒时刻和可做时间比较（到点时 App 不运行，判断不了）。之后在别处加了前置的，要等 App 下次交接才改过来。
 - 列表里没有了的、提醒时刻变了的，通知栏里已经弹出的也收回；已经是重复事项另一次的（包括事项改成重复以前弹出、没标明是哪一次的）也收回。提醒时刻没变、标题或内容变了的（改了标题、文件夹、截止时间、显示的那行描述，换了界面语言，打开了[隐藏通知内容](design/dates.md#提醒)），用同一个标识按现在的样子重新交给系统，换掉通知栏里的那条，没有声音、不点亮屏幕（`interruptionLevel` 为 `passive`；App 在前台时只放进通知栏，不弹横幅），同 [Android](android/reminders.md)。不收回：提醒时刻已过的收回后不会再弹，事项还没做，提醒却没了。只是能不能直接完成变了的，保持原样；成了重复事项上指定时间的提醒、不能完成了的除外，也这样换掉。
 - 第一次交来不为空的列表时请求通知权限。提醒排的是具体时刻，改了手机时区，要等 App 下次回到前台才按新时区重排。
 - App 在前台时到点的照样弹出横幅。
 - [再次提醒](design/dates.md#提醒)：间隔随列表交来（`again`）。到点时 App 不运行，所以排定时就给每个提醒（包括推迟的）在它之后再排 5 个通知，隔这个间隔，标识是提醒的标识加第几次，和它归在同一组；它们和别的提醒一起按时间先后算在 64 个里，排不下的等下次交接。点开、完成或推迟其中任何一条（通知的代理收得到，App 不运行时也是），这条提醒排着的和已经弹出的全部收回，记在 `UserDefaults` 里，之后交接时不再排；交来的列表里没有了的不再记着。在本机完成时不等服务端回应，这一次的提醒就从列表里去掉，排着的（推迟的、再次提醒的）和已经弹出的一起收回。改了间隔时，已经弹出的提醒都记作此刻处理过，之后弹出的按新间隔排。iOS 不能让后弹的换掉先弹的，所以没处理时通知栏里这一组会有好几条。
 - 退出登录时清空排着的、推迟着的和通知栏里已经弹出的。
 - [每日汇总](design/dates.md#提醒)随同一次交接交来（`setReminders` 的 `digest`，同 [Android](android/reminders.md)），每天的排一个通知，和提醒一起算在 64 个里，按时间先后排得下的才排。在通知上完成一项时，排着的汇总里去掉它，重新排定。没有操作，点开打开“接下来”。已经弹出的交接时不收回，打开了隐藏通知内容时列着标题的收回；退出登录时清空。
-- [插件的通知](design/plugins.md#运行)也随同一次交接交来（`setReminders` 的 `notices`），每条排一个通知，同样算在 64 个里；交来时已经到点、在上一次交接以后才排的（刚排在现在的）当场发出，停用后再启用、暂停后恢复、换账号再换回时交回来的旧通知不发，判断同 [Android](android/reminders.md)。副标题是插件的名字，没有操作，点开打开 App 里插件的页面。列表里没有了的（取消了、插件停用了）已经弹出的也收回，内容或点开的地址变了的不响铃地更新；退出登录时清空。
+- [插件的通知](design/plugins/runtime.md)也随同一次交接交来（`setReminders` 的 `notices`），每条排一个通知，同样算在 64 个里；交来时已经到点、在上一次交接以后才排的（刚排在现在的）当场发出，停用后再启用、暂停后恢复、换账号再换回时交回来的旧通知不发，判断同 [Android](android/reminders.md)。副标题是插件的名字，点开打开 App 里插件的页面。插件给了[按钮](design/plugins/runtime.md)的，每条注册自己的通知类别（`notice <made>`），随交接重新注册；按钮的标识就是它打开的地址，同样是插件的页面，带着点了哪个。列表里没有了的（取消了、插件停用了）已经弹出的也收回，内容、点开的地址或按钮变了的不响铃地更新；退出登录时清空。
 
 ### 通知
 
 - 标题、内容同 Android。点通知进入 App 并打开这个事项（经 Capacitor 的 `appUrlOpen`，地址同 Android 的 `nexttodo://task/<id>`）。
-- 长按或下拉通知出现操作：“完成”（不打开 App，改动见[原生发出的改动](#原生发出的改动)），“15 分钟后提醒”“1 小时后提醒”“3 小时后提醒”。等待中的事项没有“完成”。
-- 没有提醒卡片和自定义推迟：iOS 的通知操作只能是固定的按钮，App 也不能在别的应用上层弹出界面。三档取自 Android 稍后提醒的预设。
+- 长按或下拉通知出现操作：“完成”（不打开 App，改动见[原生发出的改动](#原生发出的改动)），“15 分钟后提醒”“1 小时后提醒”“3 小时后提醒”“明天 09:00 提醒”。等待中的事项没有“完成”。
+- 没有提醒卡片和自定义推迟：iOS 的通知操作只能是固定的按钮，App 也不能在别的应用上层弹出界面。这四档取自 Android 稍后提醒的预设。
 - 推迟的规则同 Android 的[稍后提醒](android/reminders.md#稍后提醒)：只推迟这一次，记在原生的 `UserDefaults` 里，也作为[原生发出的改动](#原生发出的改动)发给服务端，别的设备跟着推迟（[处理跟着账号](design/dates.md#提醒)）；交来的列表里别处推迟了的带着推迟到的时刻，同样排定，已经弹出的收回；提醒时刻没变的，推迟照旧，变了作废。一个事项同时只有一条推迟，后推迟的换掉先推迟的。推迟到的时刻之前同一事项还有下一个提醒的，推迟作废，下一个照常弹出：App 不运行时也一样，排定时就不排这条推迟。推迟的通知按列表里现在的内容重新生成，推迟期间打开了隐藏通知内容的，再弹出时也是隐藏的。
 - 通知的代理（`UNUserNotificationCenterDelegate`）在 App 启动时就设好（`ios.handleApplicationNotifications: false`，不用 Capacitor 的），所以 App 没在运行、由通知操作在后台启动时也收得到。
 
@@ -95,6 +95,7 @@ iOS App（iPhone 和 iPad）：和 [Android](android.md) 一样，Capacitor 外�
   - `openAttachment`：用系统的“快速查看”（`QLPreviewController`）打开，在那里可以分享给别的 App；看不了的文件也能分享出去。
   - `saveAttachment`：用系统的文件选择器（`UIDocumentPickerViewController`，导出副本）让用户选位置，存进“文件”App 里。
   - 这些文件在 App 下次启动时删掉。
+- 社区插件的[震动](design/plugins/runtime.md#这台设备)（`vibrate`）由原生用 Core Haptics 放一段连续的触感反馈：WebKit 没有 `navigator.vibrate`；没有触感引擎的设备（iPad）什么也不做。分享和读剪贴板用 WKWebView 自己的。插件取位置（`location`）也由原生做：Core Location 的 `requestLocation`，精度要到公里；定位服务关着、App 已在后台时直接报错（在后台问不出来，会一直等着）；第一次用时请求“使用 App 期间”的定位权限，用途写“供插件使用大致位置，比如天气插件查当地的天气”，默认只给大致位置（`NSLocationDefaultAccuracyReduced`）。WKWebView 自己的 `navigator.geolocation` 每次启动 App 都要再按网页的来源问一遍，所以不用。
 - 拍照用 `<input type="file" accept="image/*" capture="environment">`，WKWebView 自己打开相机；`Info.plist` 写明用途（`NSCameraUsageDescription`）。
 
 ## 备份和恢复
@@ -112,8 +113,8 @@ iOS App（iPhone 和 iPad）：和 [Android](android.md) 一样，Capacitor 外�
 ## 更新
 
 - 网页打包在 App 里，随整包更新，不热更新，和桌面一样。
-- 版本：`CFBundleShortVersionString` 是 `1.0.<提交数>`，`CFBundleVersion` 是提交数，构建时写入；和同一次构建的 Android、桌面 App 一样。Xcode 直接构建的开发版是 0.1.0（构建号 0），和网页端的开发版一致。
-- App 不能自己安装新版本，只提醒：打开 App、回到前台时和运行期间（每 6 小时最多一次），从 GitHub 最新 Release 取 `sidestore.json`（`https://github.com/JunieXD/NextTodo/releases/latest/download/sidestore.json`，同一份文件也是 SideStore 的软件源；GitHub 慢或连不上时取 AtomGit 上的同一份，见[下载源](design/updates.md#下载源)，SideStore 仍从 GitHub 下载安装包）。里面的构建号（`buildVersion`）比已装的（`CFBundleVersion`）大时，设置“关于”里显示“有新版本”，下面写“1.0.N，在 SideStore 里更新”，打开 App 时用提示条提醒一次。检查失败时的处理和“关于”里的显示同[总体设计](design/updates.md)，连不上时写“无法连接 GitHub”。
+- 版本：`CFBundleShortVersionString` 是 `<deploy/version>.<提交数>`，`CFBundleVersion` 是提交数，构建时写入；和同一次构建的 Android、桌面 App 一样。Xcode 直接构建的开发版是 0.1.0（构建号 0），和网页端的开发版一致。
+- App 不能自己安装新版本，只提醒：打开 App、回到前台时和运行期间（每 6 小时最多一次），从 GitHub 最新 Release 取 `sidestore.json`（`https://github.com/JunieXD/NextTodo/releases/latest/download/sidestore.json`，同一份文件也是 SideStore 的软件源；GitHub 慢或连不上时取 AtomGit 上的同一份，见[下载源](design/updates.md#下载源)，SideStore 仍从 GitHub 下载安装包）。里面的构建号（`buildVersion`）比已装的（`CFBundleVersion`）大时，设置“关于”里显示“有新版本”，下面写“1.1.N，在 SideStore 里更新”，打开 App 时用提示条提醒一次。检查失败时的处理和“关于”里的显示同[总体设计](design/updates.md)，连不上时写“无法连接 GitHub”。
 - 连服务器时也从 GitHub 取，不从服务器取：服务器上没有 iOS 的安装包，SideStore 也只认这一个软件源。所以 iOS App 可能比服务器新，服务器跟着 Release 升级即可（管理员在设置的“服务器”里一键升级）。
 
 ## 构建和发布

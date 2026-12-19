@@ -1,6 +1,8 @@
 package cn.juniexd.nexttodo
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +33,7 @@ class AppActivity : BridgeActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        upright(resources.configuration)
         registerPlugin(NextTodoPlugin::class.java)
         // An old WebView can't run any build: the one downloaded waits to be tried until it is updated.
         val old = OldWebView.version(this)
@@ -46,7 +49,7 @@ class AppActivity : BridgeActivity() {
         opened(intent)
     }
 
-    /** Plugins' frames reach nothing of the app (docs/design/plugins.md#运行). Capacitor's message channel takes the
+    /** Plugins' frames reach nothing of the app (docs/design/plugins/runtime.md). Capacitor's message channel takes the
      * main frame's alone, but its cookie interface is put in every frame, the page not using it; it hands
      * an address a frame goes to that isn't a web page, which Android asks about for frames too, to the app
      * for it; and its proxy, by which the page reaches servers without HTTPS, takes a request on any site's
@@ -76,6 +79,19 @@ class AppActivity : BridgeActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         opened(intent)
+    }
+
+    /** Folding or unfolding comes here, not to a new activity (the manifest's configChanges). */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        upright(newConfig)
+    }
+
+    /** Phones stay upright, tablets and unfolded foldables turn (docs/ui.md#布局). Android ignores this in
+     * split screen, and from 16 on screens 600 wide and up. */
+    private fun upright(config: Configuration) {
+        requestedOrientation =
+            if (config.smallestScreenWidthDp < 600) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
 
     /** A task opened, from its reminder or elsewhere, has been seen to: its reminder no longer comes again. */

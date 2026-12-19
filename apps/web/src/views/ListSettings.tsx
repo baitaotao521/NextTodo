@@ -7,11 +7,13 @@ import { phoneApp } from "../api/http";
 import type { FolderId } from "../api/types/FolderId";
 import type { NewTasks } from "../api/types/NewTasks";
 import { keep, useKept } from "../kept";
+import { useBlankCloses } from "../prefs";
 import { useBuiltIn, usePrefs, useSetPrefs, useView } from "../session";
 import { Action, Seg, Select, Stepper, Switch } from "../ui/controls";
-import { DONE_SOUND, isSound, play, type Sound } from "../ui/sounds";
+import { DONE_SOUND, type DoneSound, THEME_SOUNDS, isDoneSound, play, useThemeSounds } from "../ui/sounds";
 import { UNDO_SNACKS } from "../ui/feedback";
-import { useMedia } from "../ui/hooks";
+import { useEditTwice } from "../ui/edit-tap";
+import { useMedia, useThreeColumns, useWide } from "../ui/hooks";
 import { useEnterSends } from "../ui/keys";
 import { fixedAddTo, pickAddTo, unpickAddTo, useAddTo } from "./add-to";
 import { CLIPBOARD_OFFERS, offersClipboard } from "./clipboard-offers";
@@ -26,7 +28,11 @@ export function Lists() {
   const prefs = usePrefs();
   const keepDone = prefs.keep_done ?? 0;
   const [undoSnacks, keepUndoSnacks] = useKept(UNDO_SNACKS);
+  const [blankCloses, keepBlankCloses] = useBlankCloses();
+  const [three, wide] = [useThreeColumns(), useWide()];
   const [sound] = useKept(DONE_SOUND);
+  const [others, keepOthers] = useKept(THEME_SOUNDS);
+  const themeSounds = useThemeSounds();
   const setPrefs = useSetPrefs();
   const touch = useMedia("(any-pointer: coarse)");
   const ai = useBuiltIn("ai");
@@ -44,11 +50,13 @@ export function Lists() {
           </div>
         </div>
         <Switch label={tr("一串结束前保留在原处")} sub={tr("有先后关系的一串事项全部结束前，已完成的不收起")} on={prefs.keep_chains === true} onChange={(on) => setPrefs({ keep_chains: on })} />
-        <Select<Sound | "off">
+        <Select<DoneSound | "off">
           look="row"
           label={tr("完成音效")}
           items={[
             ["off", tr("关")],
+            // Chosen, it stays while the theme has none, playing none, for it to be changed.
+            themeSounds.done || sound === "theme" ? ["theme", tr("主题音效")] : null,
             ["ding", tr("叮")],
             ["crisp", tr("清脆")],
             ["drop", tr("水滴")],
@@ -56,12 +64,15 @@ export function Lists() {
             ["bubble", tr("气泡")],
             ["chord", tr("和弦")],
           ]}
-          value={isSound(sound) ? sound : "off"}
+          value={isDoneSound(sound) ? sound : "off"}
           onChange={(s) => {
             keep(DONE_SOUND, s === "off" ? null : s);
             if (s !== "off") play(s);
           }}
         />
+        {isDoneSound(sound) && (themeSounds.unlock || themeSounds.clear) && (
+          <Switch label={tr("主题的其他音效")} sub={tr("解锁事项或完成“接下来”的全部事项时，改为播放主题的音效")} on={others === "on"} onChange={(on) => keepOthers(on ? "on" : "off")} />
+        )}
       </div>
       <h2 className="group-title">{tr("快速添加")}</h2>
       <AddTo />
@@ -90,8 +101,47 @@ export function Lists() {
       <div className="group">
         <Switch label={tr("提示条")} sub={tr("关闭后，可在“改动记录”中撤销")} on={undoSnacks !== "off"} onChange={(on) => keepUndoSnacks(on ? "on" : "off")} />
       </div>
+      <EditTaps />
+      {three && wide && (
+        <>
+          <h2 className="group-title">{tr("详情")}</h2>
+          <div className="group">
+            <Switch label={tr("点空白处收起")} sub={tr("点中栏的空白处时收起右边的详情")} on={blankCloses} onChange={keepBlankCloses} />
+          </div>
+        </>
+      )}
       {touch && <Swipes />}
       {!phoneApp && ai && <SendKeys />}
+    </>
+  );
+}
+
+/** How what is edited in place starts editing, on this device (ui/edit-tap.ts). */
+function EditTaps() {
+  const [twice, setTwice] = useEditTwice();
+  return (
+    <>
+      <h2 className="group-title">{tr("编辑", { context: "group" })}</h2>
+      <div className="group">
+        <div className="row">
+          <div className="row-inner controls">
+            {tr("进入编辑")}
+            <span className="row-value">
+              <Seg<"once" | "twice">
+                small
+                label={tr("进入编辑的方式")}
+                items={[
+                  ["once", tr("单击")],
+                  ["twice", tr("双击")],
+                ]}
+                value={twice ? "twice" : "once"}
+                onChange={(to) => setTwice(to === "twice")}
+              />
+            </span>
+          </div>
+        </div>
+      </div>
+      <p className="group-note">{tr("用于事项的标题、描述和文件夹的描述。选“双击”可避免勾选清单时误入编辑。")}</p>
     </>
   );
 }
@@ -154,7 +204,7 @@ function SendKeys() {
   );
 }
 
-/** What a fixed folder for quick add shows as once deleted or no longer shared. */
+/** What a fixed folder for quick add shows as once deleted, no longer shared or out of the folder tree. */
 const GONE = tr("已不在");
 
 /** Which folder quick add puts a task in, outside a folder (docs/ui.md#其他). Fixing one picks it
@@ -164,7 +214,7 @@ function AddTo() {
   const fixed = fixedAddTo(board);
   const shown = { next: useAddTo(board, "next"), calendar: useAddTo(board, "calendar") };
   const [picking, setPicking] = useState(false);
-  const gone = fixed !== undefined && !board.hasFolder(fixed);
+  const gone = fixed !== undefined && !board.inTree(fixed);
   const setPrefs = useSetPrefs();
   const fix = (f: FolderId | null) => {
     unpickAddTo(board.me);

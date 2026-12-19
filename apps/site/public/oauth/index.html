@@ -1,0 +1,103 @@
+<!doctype html>
+<!-- The redirect address of every plugin's sign-in on another site (docs/design/plugins/runtime.md#登录别的网站).
+     Opened by NextTodo as `#go=<the site's sign-in address>&to=<where to come back to>`, it keeps `to`
+     under the sign-in's `state` and goes on to the site; the site sends the result back here, which it
+     hands on to `to`. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>NextTodo</title>
+    <link rel="icon" type="image/svg+xml" href="/NextTodo/icon.svg" />
+    <style>
+      :root { color-scheme: light dark; --brand: #1b6b51; }
+      @media (prefers-color-scheme: dark) { :root { --brand: #5fbf98; } }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.6 system-ui, sans-serif; }
+      main { max-width: 26rem; padding: 1.5rem; text-align: center; }
+      p { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
+      a, button { display: inline-block; margin: 0 0.25rem; padding: 0.5rem 1.25rem; border: 1px solid var(--brand); border-radius: 999px; font: inherit; text-decoration: none; cursor: pointer; }
+      .main { background: var(--brand); color: Canvas; }
+      button:not(.main) { background: none; color: var(--brand); }
+    </style>
+  </head>
+  <body>
+    <main><p id="said"></p><div id="acts"></div></main>
+    <script>
+      const zh = /^zh/i.test(navigator.language);
+      const text = {
+        going: ["正在前往登录页…", "Going to the sign-in page…"],
+        foreign: ["登录完成后，结果将交给 {0}。请确认这是正在使用的 NextTodo 的地址，如不是请取消。", "Once signed in, the result goes to {0}. Make sure this is the address of the NextTodo in use; if not, cancel."],
+        go: ["继续", "Continue"],
+        cancel: ["取消", "Cancel"],
+        canceled: ["已取消。", "Canceled."],
+        app: ["正在返回 NextTodo。如未自动返回，请点按下方按钮。", "Returning to NextTodo. If nothing happens, tap the button below."],
+        back: ["返回 NextTodo", "Back to NextTodo"],
+        stranger: ["此次登录并非从 NextTodo 发起，已停止。", "This sign-in was not started from NextTodo, so it has stopped."],
+        wrong: ["登录地址有误。", "This sign-in address is invalid."],
+        idle: ["NextTodo 的插件登录其他网站时经过此页。", "NextTodo plugins pass through this page when signing in to other sites."],
+      };
+      const say = (key, ...args) => (document.getElementById("said").textContent = text[key][zh ? 0 : 1].replace("{0}", args[0]));
+      const act = (el, key, main) => {
+        el.textContent = text[key][zh ? 0 : 1];
+        if (main) el.className = "main";
+        return document.getElementById("acts").appendChild(el);
+      };
+      const here = location.origin + location.pathname;
+      const APP = "nexttodo://oauth";
+      const kept = (state) => `nexttodo-oauth:${state}`;
+      const parse = (s) => { try { return new URL(s); } catch { return null; } };
+
+      /** Where `to` may be: the app, or a page of NextTodo on the web; never `javascript:` and the like. */
+      const place = (to) => {
+        const page = parse(to);
+        return to === APP ? APP : ["https:", "http:"].includes(page?.protocol) ? page : null;
+      };
+
+      function start(asked) {
+        const go = parse(asked.get("go") ?? "");
+        const state = go?.searchParams.get("state");
+        const to = place(asked.get("to") ?? "");
+        if (go?.protocol !== "https:" || go.searchParams.get("redirect_uri") !== here || !state || !to) return say("wrong");
+        const on = () => {
+          sessionStorage.setItem(kept(state), to === APP ? APP : to.href);
+          say("going");
+          location.replace(go.href);
+        };
+        if (to === APP || to.origin === location.origin) return on();
+        say("foreign", to.origin);
+        act(document.createElement("button"), "go", true).onclick = on;
+        act(document.createElement("button"), "cancel").onclick = () => {
+          document.getElementById("acts").replaceChildren();
+          say("canceled");
+        };
+      }
+
+      function back(result) {
+        const state = result.get("state");
+        const to = state && sessionStorage.getItem(kept(state));
+        if (!to) return say("stranger");
+        sessionStorage.removeItem(kept(state));
+        if (to !== APP) {
+          const page = new URL(to);
+          page.hash = result.toString();
+          return location.replace(page.href);
+        }
+        const link = `${APP}?${result}`;
+        say("app");
+        const a = act(document.createElement("a"), "back", true);
+        a.href = link;
+        location.href = link;
+      }
+
+      const hash = new URLSearchParams(location.hash.slice(1));
+      // The site's result, in the query or, sent with `response_mode=fragment`, the hash; then kept out of
+      // the history.
+      const result = location.search.length > 1 ? new URLSearchParams(location.search) : hash;
+      history.replaceState(null, "", location.pathname);
+      if (hash.has("go")) start(hash);
+      else if (result.has("state")) back(result);
+      else say("idle");
+    </script>
+  </body>
+</html>

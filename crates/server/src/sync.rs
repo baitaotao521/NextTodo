@@ -15,6 +15,7 @@ use crate::auth::Auth;
 use crate::drive::{self, Maker, Route};
 use crate::error::{ApiError, Json};
 use crate::mutate::{self, Applied};
+use crate::runs;
 use crate::store;
 
 #[derive(Serialize, TS)]
@@ -61,6 +62,11 @@ pub struct LogEntry {
     /// The plugin that made it, through `nt.apply`.
     plugin: Option<PluginId>,
     effects: Vec<Effect>,
+    /// Where in `effects` what went on in plugins' hidden folders is, which only the plugins are told of
+    /// (docs/design/plugins/folders.md).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<usize>>", optional)]
+    hidden: Vec<usize>,
     created_at: i64,
 }
 
@@ -91,16 +97,19 @@ pub fn changes_since(c: &Connection, user: &str, since: i64) -> Result<Changes, 
         return Err(ApiError::resync());
     }
     let mut stmt = c.prepare_cached(
-        "SELECT m.seq, m.id, m.owner_id, m.actor, m.plugin, coalesce(d.effects, m.effects), m.created_at
+        "SELECT m.seq, m.id, m.owner_id, m.actor, m.plugin, coalesce(d.effects, m.effects), m.created_at,
+           CASE WHEN m.hidden IS NOT NULL AND d.effects IS NOT NULL THEN m.effects END, m.hidden
          FROM deliveries d JOIN mutations m ON m.seq = d.seq WHERE d.user_id = ?1 AND d.seq > ?2 ORDER BY d.seq",
     )?;
     let rows = stmt.query_map(params![user, since], |r| {
-        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get::<_, String>(5)?, r.get(6)?))
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get::<_, String>(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
     })?;
     let mut changes = Vec::new();
     for row in rows {
-        let (seq, id, user, actor, plugin, effects, created_at) = row?;
-        changes.push(LogEntry { seq, id, user, actor, plugin, effects: serde_json::from_str(&effects)?, created_at });
+        let (seq, id, user, actor, plugin, effects, created_at, all, hidden) = row?;
+        let effects: Vec<Effect> = serde_json::from_str(&effects)?;
+        let hidden = mutate::hidden_seen(&effects, all, hidden)?;
+        changes.push(LogEntry { seq, id, user, actor, plugin, effects, hidden, created_at });
     }
     Ok(Changes { seq: store::latest_seq(c, user)?, changes })
 }
@@ -113,7 +122,10 @@ pub async fn mutate(State(st): State<AppState>, auth: Auth, Json(m): Json<Mutati
 /// Makes change `m` as `maker`, through the drive the data syncs through, if it does.
 pub(crate) async fn submit(st: &AppState, maker: Maker, m: Mutation) -> Result<Applied, ApiError> {
     let _direct = match st.drive.route().await {
-        Route::Drive(d) => return d.mutate(maker, m, Some(Instant::now() + drive::WAIT)).await,
+        Route::Drive(d) => {
+            let agent = runs::agent_for(st, &maker, &m).await?;
+            return d.mutate(maker, m, agent, Some(Instant::now() + drive::WAIT)).await;
+        }
         Route::Direct(held) => held,
     };
     let now = st.clock.now();

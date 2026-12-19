@@ -2,7 +2,10 @@ package cn.juniexd.nexttodo
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -18,6 +21,7 @@ import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import cn.juniexd.nexttodo.reminders.Badge
 import cn.juniexd.nexttodo.reminders.Card
 import cn.juniexd.nexttodo.reminders.Reminders
 import cn.juniexd.nexttodo.widget.Agenda
@@ -41,7 +45,12 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.cert.CertificateException
 import java.util.UUID
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +83,27 @@ private const val ATTACHMENTS = "attachments"
     ],
 )
 class NextTodoPlugin : Plugin() {
+    /** Whether a call waits for an activity's result: Capacitor answers only the latest, another would leave it
+     * unanswered. Each `@ActivityCallback` clears it. */
+    @Volatile private var waiting = false
+
+    /** Calendar access as the calendars can be read: granted, the system's app ops may still turn it down
+     * (`DeviceCalendar.allowed`), and then the user is to allow it in the system's settings. */
+    override fun getPermissionStates(): MutableMap<String, PermissionState> = super.getPermissionStates().also {
+        if (it["calendar"] == PermissionState.GRANTED && !DeviceCalendar.allowed(context)) it["calendar"] = PermissionState.DENIED
+    }
+
+    override fun startActivityForResult(call: PluginCall, intent: Intent, callbackName: String) {
+        if (waiting) return call.reject(Language.speaking(context).getString(R.string.sheet_open), "busy")
+        waiting = true
+        try {
+            super.startActivityForResult(call, intent, callbackName)
+        } catch (e: Exception) {
+            waiting = false
+            throw e
+        }
+    }
+
     /** Does `work`, which is to `what`, off the bridge's thread: resolves `call` with what it gives, or
      * rejects it with what to tell the user, and the kind of failure as its code (`forUser`, `kind`). */
     private fun work(call: PluginCall, what: Int, work: suspend () -> JSObject) {
@@ -101,8 +131,8 @@ class NextTodoPlugin : Plugin() {
     private fun asked(call: PluginCall) = hand(call)
 
     private fun hand(call: PluginCall) {
-        // Neither `notices` and `made` nor `seq` from a build of the web app before them, which an older server has.
-        val card = Reminders.update(context, call.getString("reminders")!!, call.getString("digest")!!, call.getString("notices") ?: "[]", call.data.optLong("made"), call.data.takeIf { it.has("seq") }?.getLong("seq"), call.getInt("again"), call.getString("telling"), call.getString("digestTime"))
+        // Neither `notices` and `made`, `seq` nor `badge` from a build of the web app before them, which an older server has.
+        val card = Reminders.update(context, call.getString("reminders")!!, call.getString("digest")!!, call.getString("notices") ?: "[]", call.data.optLong("made"), call.data.takeIf { it.has("seq") }?.getLong("seq"), call.getInt("again"), call.getString("telling"), call.getString("digestTime"), call.getString("badge") ?: "[]")
         Handler(Looper.getMainLooper()).post { Card.show(context, card) }
         call.resolve()
     }
@@ -121,7 +151,7 @@ class NextTodoPlugin : Plugin() {
 
     /** What reminders are allowed: `notify`, to show; `exact`, to come on time; whether the reminder
      * card is `card` on and `overlay`, allowed to draw over other apps; and whether their notifications
-     * are `ongoing`. */
+     * are `ongoing`, `insistent` and set as alarm clocks. */
     @PluginMethod
     fun reminderSettings(call: PluginCall) {
         call.resolve(
@@ -130,6 +160,9 @@ class NextTodoPlugin : Plugin() {
                 .put("exact", Reminders.exact(context))
                 .put("card", Reminders.cardOn(context))
                 .put("ongoing", Reminders.ongoingOn(context))
+                .put("insistent", Reminders.insistentOn(context))
+                .put("alarmClock", Reminders.alarmClockOn(context))
+                .put("badge", Badge.here(context))
                 .put("overlay", Settings.canDrawOverlays(context))
                 .put("quiet", quiet()),
         )
@@ -211,10 +244,12 @@ class NextTodoPlugin : Plugin() {
         activity.window.decorView.post(::paintBars)
     }
 
-    /** Turns the reminder card on or off. */
+    /** Turns the reminder card on or off: off, the one up goes, what is on it left in the notification shade. */
     @PluginMethod
     fun setCard(call: PluginCall) {
-        Reminders.setCard(context, call.getBoolean("on")!!)
+        val on = call.getBoolean("on")!!
+        Reminders.setCard(context, on)
+        if (!on) Handler(Looper.getMainLooper()).post { Card.close() }
         call.resolve()
     }
 
@@ -222,6 +257,20 @@ class NextTodoPlugin : Plugin() {
     @PluginMethod
     fun setOngoing(call: PluginCall) {
         Reminders.setOngoing(context, call.getBoolean("on")!!)
+        call.resolve()
+    }
+
+    /** Has reminders set as alarm clocks from now on, or as exact alarms. */
+    @PluginMethod
+    fun setAlarmClock(call: PluginCall) {
+        Reminders.setAlarmClock(context, call.getBoolean("on")!!)
+        call.resolve()
+    }
+
+    /** Has reminders' notifications from now on sound until seen, or once. */
+    @PluginMethod
+    fun setInsistent(call: PluginCall) {
+        Reminders.setInsistent(context, call.getBoolean("on")!!)
         call.resolve()
     }
 
@@ -304,9 +353,12 @@ class NextTodoPlugin : Plugin() {
         // Not `call.getLong`: that gives nothing for a number small enough to arrive as an Int.
         val seq = call.data.getLong("seq")
         val nextStart = call.getString("nextStart")
+        // None from a page from before the widgets drew plugins' badges, which a server not updated yet serves.
+        val plugins = call.getArray("plugins")?.toString() ?: "[]"
         work(call, R.string.updating_widgets) {
             // Of the session they were made in: once it ends (`Widget.ended`), a hand-over under way takes no more.
             val token = Server.token(context) ?: return@work JSObject()
+            Widget.setPlugins(context, plugins, token)
             var kept = false
             for (list in (0 until lists.length()).map(lists::getJSONObject)) {
                 val chosen = list.optString("filter").ifEmpty { null }
@@ -605,6 +657,30 @@ class NextTodoPlugin : Plugin() {
         }
     }
 
+    /** Whether connecting to `url` fails for the certificate the server shows: one not trusted, out of
+     * date or for another name (docs/web.md#出错). As CapacitorHttp connects, through the system's proxy.
+     * An address as typed may be no URL at all, which `URL` throws `MalformedURLException` for. */
+    @PluginMethod
+    fun certificateInvalid(call: PluginCall) {
+        CoroutineScope(Dispatchers.IO).launch {
+            val invalid = try {
+                val c = URL(call.getString("url")!!).openConnection() as HttpURLConnection
+                try {
+                    c.requestMethod = "HEAD"
+                    c.connectTimeout = 10_000
+                    c.readTimeout = 10_000
+                    c.responseCode
+                    false
+                } finally {
+                    c.disconnect()
+                }
+            } catch (e: IOException) {
+                e is SSLPeerUnverifiedException || generateSequence<Throwable>(e) { it.cause }.any { it is CertificateException }
+            }
+            call.resolve(JSObject().put("invalid", invalid))
+        }
+    }
+
     /** Scans a QR code that starts with `prefix`: `text`, or nothing when the user went back. */
     @PluginMethod
     fun scanQr(call: PluginCall) {
@@ -613,6 +689,7 @@ class NextTodoPlugin : Plugin() {
 
     @ActivityCallback
     private fun scanned(call: PluginCall?, result: ActivityResult) {
+        waiting = false
         val text = result.data?.getStringExtra(ScanActivity.TEXT)
         call?.resolve(if (text == null) JSObject() else JSObject().put("text", text))
     }
@@ -630,6 +707,7 @@ class NextTodoPlugin : Plugin() {
     /** Without `call`, lost should the app have been ended meanwhile, no one waits for the backup. */
     @ActivityCallback
     private fun backupTo(call: PluginCall?, result: ActivityResult) {
+        waiting = false
         if (call == null) return
         val uri = result.data?.data ?: return call.resolve()
         work(call, R.string.backing_up) {
@@ -654,6 +732,7 @@ class NextTodoPlugin : Plugin() {
 
     @ActivityCallback
     private fun restoreFrom(call: PluginCall?, result: ActivityResult) {
+        waiting = false
         if (call == null) return
         val uri = result.data?.data ?: return call.resolve(JSObject().put("picked", false))
         work(call, R.string.reading_backup) {
@@ -744,6 +823,7 @@ class NextTodoPlugin : Plugin() {
 
     @ActivityCallback
     private fun saveTo(call: PluginCall?, result: ActivityResult) {
+        waiting = false
         if (call == null) return
         val uri = result.data?.data ?: return call.resolve()
         work(call, R.string.saving_attachment) {
@@ -759,4 +839,55 @@ class NextTodoPlugin : Plugin() {
             it.moveToFirst()
             it.getString(0)
         }
+
+    /** Offers what a plugin shares (docs/design/plugins/runtime.md#这台设备), its `title`, `text` and the files written (`files`,
+     * each `{id, name, type}`), to the apps that take them, in the system's sheet: WebView has no Web Share. Answers as
+     * the sheet goes, shared or not. */
+    @PluginMethod
+    fun share(call: PluginCall) {
+        try {
+            val files = call.getArray("files")!!.toList<JSONObject>()
+            val uris = files.map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", attachment(it.getString("id"), it.getString("name"))) }
+            val several = uris.size > 1
+            val intent = Intent(if (several) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND)
+                .setType(if (uris.isEmpty()) "text/plain" else files.map { it.getString("type") }.distinct().singleOrNull() ?: "*/*")
+            call.getString("title")?.let { intent.putExtra(Intent.EXTRA_SUBJECT, it).putExtra(Intent.EXTRA_TITLE, it) }
+            // As ACTION_SEND_MULTIPLE has its extras: lists.
+            call.getString("text")?.let { if (several) intent.putStringArrayListExtra(Intent.EXTRA_TEXT, arrayListOf(it)) else intent.putExtra(Intent.EXTRA_TEXT, it) }
+            if (several) intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)) else uris.firstOrNull()?.let { intent.putExtra(Intent.EXTRA_STREAM, it) }
+            uris.firstOrNull()?.let { first ->
+                intent.clipData = ClipData.newRawUri(null, first).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            // Not to NextTodo's own quick add, which takes no files of its own.
+            val chooser = Intent.createChooser(intent, null)
+                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, QuickAddActivity::class.java)))
+            startActivityForResult(call, chooser, "shared")
+        } catch (e: Exception) {
+            val speaking = Language.speaking(context)
+            call.reject(forUser(speaking, speaking.getString(R.string.sharing), e), kind(e), e)
+        }
+    }
+
+    @ActivityCallback
+    private fun shared(call: PluginCall?, result: ActivityResult) {
+        waiting = false
+        call?.resolve()
+    }
+
+    /** Puts `text` on the clipboard: WebView before Chromium 118 refuses a page's writes, even as the user taps. */
+    @PluginMethod
+    fun copy(call: PluginCall) = work(call, R.string.copying) {
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, call.getString("text")))
+        JSObject()
+    }
+
+    /** The text on the clipboard, for a plugin the user asked to read it (docs/design/plugins/runtime.md#这台设备): WebView
+     * never lets a page read it. */
+    @PluginMethod
+    fun paste(call: PluginCall) {
+        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+        // Its text only: not a file's content, which coerceToText would read.
+        call.resolve(JSObject().apply { clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.let { put("text", it.toString()) } })
+    }
 }

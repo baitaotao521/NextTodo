@@ -9,6 +9,7 @@ import type { Person } from "./Person.js";
 import type { Plugin } from "./Plugin.js";
 import type { PluginBadge } from "./PluginBadge.js";
 import type { PluginData } from "./PluginData.js";
+import type { PluginMark } from "./PluginMark.js";
 import type { Prefs } from "./Prefs.js";
 import type { ReminderHandle } from "./ReminderHandle.js";
 import type { Share } from "./Share.js";
@@ -55,6 +56,10 @@ plugin_data: Array<PluginData>,
  * The user's plugins' badges on the tasks the user sees.
  */
 plugin_badges: Array<PluginBadge>, 
+/**
+ * The user's plugins' marks on days in the calendar.
+ */
+plugin_marks: Array<PluginMark>, 
 /**
  * How the user last handled each task's reminders, of the tasks the user sees; none from a server
  * before it kept them.

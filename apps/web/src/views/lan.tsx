@@ -1,14 +1,14 @@
 // Letting other devices connect to the desktop in local mode (docs/local/lan.md): the switch, the port
 // and addresses, pairing a device, and those connected.
 
-import { Monitor, Plus } from "lucide-react";
+import { Monitor } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/http";
 import type { TokenInfo } from "../api/types/TokenInfo";
 import { Action, Copyable, Switch } from "../ui/controls";
 import type { Checked } from "../domain/text";
 import { Modal, forUser, useFailure, useFeedback } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Icon, Plus } from "../ui/icons";
 import { CalendarLinks } from "./ical";
 import { TokenRow, useTokens, used } from "./tokens";
 import { BETWEEN, tr } from "../i18n";

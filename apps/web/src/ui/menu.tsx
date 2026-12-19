@@ -1,12 +1,12 @@
 // Menus of actions, alike whether a "…" button or a right click opens them; and the browser's own menu
 // only where it helps, on text.
 
-import { Check, ChevronLeft, ChevronRight, Ellipsis, type LucideIcon } from "lucide-react";
+import { Check, ChevronRight, type LucideIcon } from "lucide-react";
 import { ContextMenu as Context, DropdownMenu } from "radix-ui";
 import { Fragment, type ReactElement, type ReactNode, useContext, useRef, useState } from "react";
 import { useBack } from "./back";
 import { RootContext, SafeAreaContext, Tip } from "./feedback";
-import { Icon } from "./icons";
+import { Back, Ellipsis, Icon } from "./icons";
 
 /** Something to do, or a page of more: choosing it shows `items` in the menu's place, under a way back
  * (docs/ui.md#其他). */
@@ -56,7 +56,7 @@ function Items({ kit: { Item, Group, Separator }, items }: { kit: Kit; items: Me
       {page && (
         <>
           <Item className="menu-item" onSelect={(e) => (e.preventDefault(), setAt(null))}>
-            <Icon of={ChevronLeft} />
+            <Icon of={Back} />
             {page.label}
           </Item>
           <Separator className="menu-line" />

@@ -37,8 +37,7 @@ enum Local {
         dispatchPrecondition(condition: .onQueue(queue))
         if let opened, keepAddress() { return opened }
         // The last run's, at a port no longer this app's: should the server not start, nothing goes there.
-        Prefs.remove("server")
-        Prefs.remove("token")
+        Server.keep(nil)
         var started = try start()
         let epoch = started["epoch"] as! String
         if Prefs.string(EPOCH) != epoch {
@@ -48,8 +47,7 @@ enum Local {
             Prefs.set(EPOCH, epoch)
         }
         started["token"] = try LocalServer.session()
-        Prefs.set("server", started["url"] as! String)
-        Prefs.set("token", started["token"] as! String)
+        Server.keep(Session(url: started["url"] as! String, token: started["token"] as! String))
         opened = started
         return started
     }
@@ -72,7 +70,8 @@ enum Local {
         if on {
             Prefs.set(MODE, "local")
         } else {
-            for key in [MODE, "server", "token", EPOCH] { Prefs.remove(key) }
+            for key in [MODE, EPOCH] { Prefs.remove(key) }
+            Server.keep(nil)
         }
     }
 
@@ -101,8 +100,7 @@ enum Local {
         } catch {
             // At a port no longer this app's: changes made natively are kept until the page has a new one.
             opened = nil
-            Prefs.remove("server")
-            Prefs.remove("token")
+            Server.keep(nil)
             return false
         }
     }

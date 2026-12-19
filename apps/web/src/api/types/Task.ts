@@ -28,11 +28,13 @@ dropped: boolean,
  */
 paused?: boolean, 
 /**
- * The day it can start: it waits until then (docs/design/dates.md#开始时间). Not after the due date.
+ * The day it can be done from, its 可做时间: it waits until then (docs/design/dates.md#可做时间). Not
+ * after the due date. Not the start of its span, `due.from`: it keeps the name it had before there
+ * were spans, as renaming it would change what a field old apps, plugins and scripts write means.
  */
 start: Date | null, 
 /**
- * The time on the start day it starts; without one, the start of the day. Only with a start date,
+ * The time on that day it can be done from; without one, the start of the day. Only with a `start`,
  * and not after the due time on the same day.
  */
 start_time?: Time, 
@@ -48,7 +50,7 @@ due_after?: DueAfter,
  */
 unlocked_on?: Date, due: Due | null, 
 /**
- * Reminders by the start, in the order `start_reminders` gives: only with a start, those so long
+ * Reminders by `start`, in the order `start_reminders` gives: only with a `start`, those so long
  * before with its time.
  */
 start_reminders?: Array<Remind>, 

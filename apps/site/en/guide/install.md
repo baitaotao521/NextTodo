@@ -22,6 +22,9 @@ You can also adjust:
 - **Sound and vibration**: tap "Open settings" on the "Sound and vibration" row in "Settings → Reminders".
 - **Popping up at the top of the screen**: on HyperOS, go into the notification settings and turn on floating notifications for "Reminders".
 - **Pop-up reminders**: with it on in "Settings → Reminders", a card pops up at the bottom of the screen on time; it needs "Display over other apps" (on HyperOS, floating windows).
+- **Keep ringing**: with it on, a reminder keeps ringing and vibrating until you look at it or deal with it, for when the phone is in a pocket and one ring is easy to miss; the sound and vibration still follow the system settings, and it stays silent when the phone is muted.
+- **Persistent notifications**: with it on, clearing all notifications keeps reminders; they go away when completed, snoozed or opened; from Android 14, one can still be swiped away while unlocked.
+- **Alarm mode**: turn it on when reminders come late or not at all (on Android 12, after allowing "Exact reminders"); reminders are then set as system alarms, see the [FAQ](./faq#background).
 
 <img src="../../../../docs/images/en/guide-reminders.webp" width="270" alt="Settings → Reminders, with Open settings on the right of the Sound and vibration row">
 
@@ -94,7 +97,7 @@ A free Apple ID can have only 3 apps signed this way at a time, SideStore itself
 
 ### Reminders {#ios-reminders}
 
-The first time you set a reminder, the app asks to send notifications; tap "Allow". Notifications show on time even with the app closed; long-press one to mark the task done, or snooze it 15 minutes, 1 hour or 3 hours.
+The first time you set a reminder, the app asks to send notifications; tap "Allow". Notifications show on time even with the app closed; long-press one to mark the task done, or snooze it 15 minutes, 1 hour, 3 hours or to 09:00 tomorrow.
 
 If you tapped "Don't Allow", tap "Allow" in the app's "Settings → Reminders" and turn on "Allow Notifications" in the system settings that open.
 
@@ -161,6 +164,7 @@ To keep Next, the calendar or a folder on the desktop, click "Add widget" in "Se
 - To keep one above other windows, tick "Always on top" in its view menu.
 - Their look is set in "Settings → Widgets": the background color, opacity, text color and size, whether tasks name their folder, and whether due dates are dates or days left.
 - To show only some folders or tags, click the filter icon at its top, or its row in the settings. Each widget has its own, apart from Next in the main window; one showing a folder needs none.
+- Just for looking: turn off "Quick add bar" in "Settings → Widgets", and click the + at the top when you want to add; click the "Click-through" button on the widget's row, and the mouse passes through it to the desktop and windows beneath; there's no + then, so turn click-through off in the settings to add.
 - To remove one, click the remove button on its row in the settings, or choose "Remove this widget" at the end of its view menu.
 
 ## Windows

@@ -100,6 +100,7 @@ async fn an_english_accounts_tools_write_no_chinese() {
         ("list", json!({ "folder": "/Work", "all": true })),
         ("next", json!({ "today": today })),
         ("agenda", json!({ "days": 140, "done": true, "today": today })),
+        ("recap", json!({ "today": today })),
         ("show", json!({ "task": 1 })),
         ("show", json!({ "task": 2 })),
         ("search", json!({ "query": "r" })),

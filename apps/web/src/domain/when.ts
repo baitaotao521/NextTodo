@@ -1,14 +1,16 @@
-// A due written in a title, as “明天下午 3 点” or “fri 3pm” (docs/design/dates.md#写在标题里的时间).
+// A due written in a title, as “明天下午 3 点” or “fri 3pm”, or a span, as “周五 14:00–15:30”
+// (docs/design/dates.md#写在标题里的时间).
 
 import type { WeekStart } from "../api/types/WeekStart";
 import { type Now, before } from "./board";
 import { day, isoDate, isoTime, minutesOf } from "./dates";
 import type { Span } from "./text";
 
-/** A due written in a text, and the day and time it means. */
+/** A due written in a text, and the day and time it means; written as a span, the time it `starts` at that day. */
 export interface Written extends Span {
   date: string;
   time?: string;
+  starts?: string;
 }
 
 type Period = "am" | "noon" | "pm";
@@ -54,6 +56,8 @@ const OF_ANOTHER = /[\p{N}个上每去前]/u;
 const EN_END = /end\s+of\s+(?:(?:the|this)\s+)?(next\s+)?(month|year)/iy;
 const EN_DAY = new RegExp(`(today|tomorrow)|(?:(next)\\s+)?(${Object.keys(EN_WEEK).join("|")})`, "iy");
 const JOIN = /\s*(?:at\s+)?/iy;
+// What joins the times a span starts and ends at: 14:00-15:00, 3点到4点, 3pm to 4pm.
+const UNTIL = /\s*(?:[-–~]|到)\s*|\s+to\s+/iy;
 const PERIOD = /(上午|早上|中午|下午|晚上)\s*/y;
 const EN_TIME = /(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?/iy;
 const ZH_TIME = new RegExp(`(\\d{1,2}|${ZH_NUM})(?:[:：](\\d{2})|\\s*点(?:(钟)|\\s*(半|一刻|三刻)|\\s*(\\d{1,2}|${ZH_NUM})\\s*分|(\\d{2}|${ZH_TWO}))?)`, "y");
@@ -261,8 +265,9 @@ function writtenTo(text: string, j: number) {
 }
 
 /** The time written at `i` in `text`, after a day if `dated`, in the part of the day `implied` if it does not
- * say, and where it ends. */
-function timeAt(text: string, i: number, dated: boolean, implied?: Period): { time: string; to: number } | null {
+ * say, and where it ends, and the part of the day it is in; a whole hour in Chinese, as 三点, only after a day
+ * or a part of it, or `spanning`, in a span. */
+function timeAt(text: string, i: number, dated: boolean, implied?: Period, spanning = false): { time: string; to: number; period?: Period } | null {
   const p = at(PERIOD, text, i);
   const period = p ? PERIODS[p[0][1]] : implied;
   const j = p ? p[1] : i;
@@ -284,9 +289,20 @@ function timeAt(text: string, i: number, dated: boolean, implied?: Period): { ti
   // 三点 alone is more often 三点建议, 一点 有一点: a whole hour in Chinese is a time after a day or a part
   // of it, and not 一点点 or 一点儿 even then.
   const whole = !/\d/.test(h) && !colon && !oclock && !quarter && !mins && !mm;
-  if (whole && ((!p && !dated) || /[点儿]/.test(text[zh[1]] ?? ""))) return null;
+  if (whole && ((!p && !dated && !spanning) || /[点儿]/.test(text[zh[1]] ?? ""))) return null;
   const time = clock(num(h), quarter ? QUARTERS[quarter] : num(colon ?? mins ?? mm ?? "0"), period);
-  return time === null ? null : { time, to: zh[1] };
+  return time === null ? null : { time, to: zh[1], period };
+}
+
+/** The span written at `i` in `text`, as timeAt reads its times, the second in the part of the day the first
+ * says, as 下午3点到4点 is: where it ends, and the times it starts and ends at, none if it ends no later than it
+ * starts, crossing midnight perhaps, which is read as nothing at all. */
+function spanAt(text: string, i: number, dated: boolean, implied?: Period): { to: number; times: [string, string] } | { to: number; times: null } | null {
+  const a = timeAt(text, i, dated, implied, true);
+  const until = a && at(UNTIL, text, a.to);
+  const b = until && timeAt(text, until[1], dated, a.period, true);
+  if (!b) return null;
+  return { to: b.to, times: b.time > a.time ? [a.time, b.time] : null };
 }
 
 /** The first due written in `text` `now`, but those written as one of `plain`, which are left as words, and
@@ -298,12 +314,19 @@ export function findDue(text: string, now: Now, weekStart: WeekStart, plain: rea
     // would each be looked back over.
     if (/\s/.test(text[i]) || taken.some((s) => i >= s.from && i < s.to)) continue;
     const d = laterAt(text, i, today, now.time) ?? dayAt(text, i, today, weekStart);
+    const j = d ? at(JOIN, text, d.to)![1] : i;
     // None follows one to the minute.
-    const t = d?.time ? null : timeAt(text, d ? at(JOIN, text, d.to)![1] : i, d !== null, d?.period);
+    const span = d?.time ? null : spanAt(text, j, d !== null, d?.period);
+    if (span && !span.times) {
+      i = span.to - 1;
+      continue;
+    }
+    const starts = span?.times[0];
+    const t = span ? { time: span.times[1], to: span.to } : d?.time ? null : timeAt(text, j, d !== null, d?.period);
     const time = t?.time ?? d?.time;
     const w: Written | null = d
-      ? { from: i, to: t?.to ?? d.to, date: isoDate(d.date), ...(time && { time }) }
-      : t && { from: i, to: t.to, date: isoDate(before(now, now.today, t.time) ? today : plus(today, 1)), time: t.time };
+      ? { from: i, to: t?.to ?? d.to, date: isoDate(d.date), ...(time && { time }), ...(starts && { starts }) }
+      : t && { from: i, to: t.to, date: isoDate(before(now, now.today, starts ?? t.time) ? today : plus(today, 1)), time: t.time, ...(starts && { starts }) };
     if (!w || taken.some((s) => w.from < s.to && s.from < w.to)) continue;
     if (!plain.includes(text.slice(w.from, w.to))) return w;
     i = w.to - 1;

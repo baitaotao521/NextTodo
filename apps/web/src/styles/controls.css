@@ -1,12 +1,12 @@
 .title-edit { width: 100%; margin: 0; padding: 0; border: 0; outline: none; resize: none; background: none; font: 600 22px/1.3 var(--font); color: var(--on-surface); field-sizing: content; }
 .field { display: flex; flex-direction: column; gap: 6px; margin: 0 16px 14px; font-size: 13px; font-weight: 600; color: var(--on-surface-variant); }
-.field input, .select { height: 48px; border-radius: 12px; border: 1px solid var(--outline-variant); background: var(--group-bg); padding: 0 14px; font: 400 16px var(--font); color: var(--on-surface); outline: none; }
+.field input, .select { height: 48px; border-radius: 12px; border: 1px solid var(--outline-variant); background: var(--group-bg); padding: 0 14px; font: var(--text-weight) 16px var(--font); color: var(--on-surface); outline: none; }
 .field input:focus, :where([data-keys]) .select:focus-visible, .select[data-state="open"] { border-color: var(--primary); }
 /* A choice from a menu, in a box like a text field's. */
 .select { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
 .select svg { color: var(--outline); flex: none; }
-.field .hint { font-weight: 400; color: var(--outline); }
-.field textarea { border-radius: 12px; border: 1px solid var(--outline-variant); background: var(--group-bg); padding: 10px 14px; font: 400 15px/1.5 var(--font); color: var(--on-surface); outline: none; resize: vertical; min-height: 120px; }
+.field .hint { font-weight: var(--text-weight); color: var(--outline); }
+.field textarea { border-radius: 12px; border: 1px solid var(--outline-variant); background: var(--group-bg); padding: 10px 14px; font: var(--text-weight) 15px/1.5 var(--font); color: var(--on-surface); outline: none; resize: vertical; min-height: 120px; }
 .field textarea:focus { border-color: var(--primary); }
 .field .link-btn { color: var(--primary); font-weight: 500; }
 .field.field-switch { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
@@ -17,7 +17,7 @@
 /* Under a group, as on a page: of it, not leading what comes next. */
 .modal .group + .group-note { margin: 8px 32px 14px; }
 .form-ok { margin: -4px 16px 12px; font-size: 13px; color: var(--primary); }
-.field.error input { border-color: var(--error); }
+.field.error :is(input, textarea) { border-color: var(--error); }
 /* The eye that shows a password sits in its box, at the end; the browser's own (Edge's) would be a second. */
 .password { position: relative; display: flex; }
 .password input { flex: 1; min-width: 0; padding-right: 48px; }
@@ -119,7 +119,7 @@
 .desk .main-head.cal-narrow + .quick-add { max-width: 648px; }
 .secret { margin: 0 16px 12px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--surface-container); font: 13px/1.5 ui-monospace, Menlo, monospace; display: flex; align-items: center; gap: 8px; }
 .secret span { flex: 1; padding: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
-.field .secret { margin: 0; font-weight: 400; color: var(--on-surface); }
+.field .secret { margin: 0; font-weight: var(--text-weight); color: var(--on-surface); }
 .copy-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
 .copy-head .seg button { white-space: nowrap; }
 .dialog .field { margin: 0 0 20px; }
@@ -127,8 +127,8 @@
 /* No higher than the room the safe area leaves it (`.safe-area`), scrolling within. */
 .menu { min-width: 200px; max-height: var(--radix-popper-available-height); overflow-y: auto; padding: 6px; border-radius: 14px; background: var(--surface-high); box-shadow: var(--shadow-3); z-index: 60;
   transform-origin: var(--radix-dropdown-menu-content-transform-origin, var(--radix-context-menu-content-transform-origin, var(--radix-select-content-transform-origin, var(--radix-popover-content-transform-origin)))); }
-.menu[data-state="open"] { animation: menu-in .18s var(--ease); }
-.menu[data-state="closed"] { animation: menu-out .12s var(--ease-exit) forwards; }
+.menu[data-state="open"] { animation: menu-in calc(.18s * var(--pace)) var(--ease); }
+.menu[data-state="closed"] { animation: menu-out calc(.12s * var(--pace)) var(--ease-exit) forwards; }
 @keyframes menu-in { from { transform: scale(.94); opacity: 0; } }
 @keyframes menu-out { to { transform: scale(.96); opacity: 0; } }
 .menu-item { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 10px; font-size: 15px; color: var(--on-surface); outline: none; cursor: pointer; transition: background-color .15s; }
@@ -147,17 +147,22 @@
 .menu .tick { margin-left: auto; color: var(--primary); display: grid; }
 .menu-hint { margin-left: auto; padding-left: 12px; font-size: 13px; color: var(--on-surface-variant); }
 .menu-hint + .tick { margin-left: 8px; }
+/* What a select's items say on the right in a column, the tick's room kept beside those without it: the gap
+   before it, its margin and its icon. */
+.menu.choose .menu-hint { font-variant-numeric: tabular-nums; }
+.menu.choose .menu-item[data-state="unchecked"] .menu-hint { margin-right: 38px; }
 .menu .tick.more { color: var(--outline); }
-/* The row of icons at the top (docs/ui.md#其他): each its share of the width, its label under it. */
-.menu-row { display: flex; gap: 2px; }
-.menu-tile { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 60px; padding: 0 4px; border-radius: 10px; font-size: 12px; color: var(--on-surface); outline: none; cursor: pointer; transition: background-color .15s; }
+/* The row of icons at the top (docs/ui.md#其他): each its share of the width, its label under it, the menu as wide
+   as the longest label needs. */
+.menu-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; }
+.menu-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 60px; padding: 0 4px; border-radius: 10px; font-size: 12px; color: var(--on-surface); outline: none; cursor: pointer; transition: background-color .15s; }
 .menu-tile[data-highlighted] { background: var(--press); }
 .menu-tile.danger-text { color: var(--error); }
 .menu-tile span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-item[data-disabled] { color: var(--outline); cursor: default; }
 /* Where a menu opened by a swipe hangs from: the row's end, below it. */
 .menu-anchor { position: absolute; right: 16px; bottom: 0; }
-.menu.suggest { min-width: 0; width: var(--radix-popover-trigger-width); max-height: min(280px, var(--radix-popover-content-available-height)); overflow-y: auto; font-weight: 400; }
+.menu.suggest { min-width: 0; width: var(--radix-popover-trigger-width); max-height: min(280px, var(--radix-popover-content-available-height)); overflow-y: auto; font-weight: var(--text-weight); }
 .menu.suggest .menu-item { display: block; height: auto; padding-block: 10px; line-height: 20px; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Sized for a finger above; with a mouse, as compact as the system's menus. Before the time menu, which
    keeps its own room. */
@@ -169,6 +174,7 @@
   .menu-tile { height: 48px; gap: 3px; border-radius: 8px; }
   .menu-tile svg { width: 18px; height: 18px; }
   .menu-hint { font-size: 12px; }
+  .menu.choose .menu-item[data-state="unchecked"] .menu-hint { margin-right: 34px; }
   .menu.suggest .menu-item { padding-block: 6px; }
   .menu.choose:not(.multi) .menu-item { min-height: 32px; padding-block: 6px; }
 }
@@ -179,6 +185,9 @@
 
 /* Rows of settings in a panel, the value of each on the right; those that open a menu with a chevron. */
 .group.settings { --sep-left: 16px; }
+/* The settings of the row above, as the repeat's: a step in, their text and the lines between them. */
+.group.settings > .fold { --sep-left: 32px; }
+.group.settings > .fold > div > .row > .row-inner { padding-left: 32px; }
 .settings .row-value { display: flex; align-items: center; gap: 8px; }
 /* Too wide beside their row's name, controls go under it, and onto lines of their own when too wide
    side by side too, rather than squeeze it, or the words on them, to a character a line. */
@@ -228,4 +237,3 @@ label.row.off > .row-inner { opacity: .5; }
 .stepper button:not(:disabled):active { background: var(--press); }
 .stepper input { height: 30px; border: 0; outline: none; background: none; padding: 0; text-align: center; font: 600 15px var(--font); font-variant-numeric: tabular-nums; color: var(--on-surface); }
 /* Choices a list is narrowed to, as the community plugins are by category, on as many lines as they take. */
-.filter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 16px 12px; }

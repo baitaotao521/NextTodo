@@ -1,5 +1,7 @@
 /* The themes besides the default (docs/ui/themes.md), each over the default's look: its colours, light and
-   dark, then its shapes. The accent's colours come in from theme.ts, the primary as `--accent`. */
+   dark, then its shapes. The accent's colours come in from theme.ts, the primary as `--accent`. The controls,
+   how they move with them, are a theme's own as `data-controls`, which a plugin's theme can take from another
+   (docs/design/plugins/theme.md). */
 
 /* ---------- 简洁 ---------- */
 :root[data-theme="plain"] {
@@ -31,20 +33,18 @@
 :root[data-theme="plain"] .group-title { margin: 26px 16px 6px; font-size: 12px; letter-spacing: .04em; }
 :root[data-theme="plain"] .group-note { margin-inline: 16px; }
 :root[data-theme="plain"] .large-title { font-size: 34px; font-weight: 800; letter-spacing: -.03em; }
-:root[data-theme="plain"] .check { width: 22px; height: 22px; border-width: 1.5px; }
-:root[data-theme="plain"] .check.ready:not(.fc) { border-color: var(--outline); }
-:root[data-theme="plain"] .rail-list .check { top: calc(32px * var(--text-scale) - 11px); margin-left: 1px; }
+:root[data-controls="plain"] .check { width: 22px; height: 22px; border-width: 1.5px; }
+:root[data-controls="plain"] .check.ready:not(.fc) { border-color: var(--outline); }
+:root[data-controls="plain"] .rail-list .check { top: calc(var(--row-h) / 2 * var(--text-scale) - 11px); margin-left: 1px; }
 :root[data-theme="plain"] .tabbar { background: var(--bar-bg); box-shadow: 0 -.5px 0 var(--outline-variant); }
-:root[data-theme="plain"] .tab { gap: 1px; font-size: 11px; }
-:root[data-theme="plain"] .tab.on { color: var(--primary); }
-:root[data-theme="plain"] .tab.on .tab-ic { background: none; color: var(--primary); }
+:root[data-controls="plain"] .tab { gap: 1px; font-size: 11px; }
 :root[data-theme="plain"] .quick-add { border-radius: 14px; background: var(--surface-container); box-shadow: none; }
 :root[data-theme="plain"] .quick-add .qa-field { border-radius: 10px; background: transparent; }
 :root[data-theme="plain"] :is(.filled-btn, .tonal-btn) { border-radius: 10px; }
 :root[data-theme="plain"] .seg { border-radius: 9px; }
 :root[data-theme="plain"] :is(.seg button, .seg::before) { border-radius: 7px; }
 :root[data-theme="plain"] :is(.modal, .sheet) { border-radius: 14px 14px 0 0; }
-:root[data-theme="plain"] :is(.desk .modal, .desk .editor, .dialog) { border-radius: 14px; }
+:root[data-theme="plain"] :is(.desk .modal, .desk .editor, .dialog, .plugin-grid) { border-radius: 14px; }
 :root[data-theme="plain"] .menu { border-radius: 10px; }
 
 /* ---------- 纸张 ---------- */
@@ -95,35 +95,33 @@
 :root[data-theme="paper"] .large-title, :root[data-theme="paper"] .main-title { font-weight: 700; letter-spacing: .04em; }
 :root[data-theme="paper"] .group-title { margin: 24px 30px 8px; font-size: 14px; letter-spacing: .1em; }
 /* A card of paper, its lines across it. */
-:root[data-theme="paper"] .group { --sep-left: 0px; border-radius: 6px; box-shadow: var(--paper-edge); }
+:root[data-theme="paper"] .group { --sep-across: 0px; border-radius: 6px; box-shadow: var(--paper-edge); }
 /* The margin of a page, between the boxes and the titles, as far in as the rail goes. */
-:root[data-theme="paper"] .row.task::after { content: ""; position: absolute; z-index: 4; top: 0; bottom: 0; left: 50px; width: 1px; background: rgba(196, 92, 70, .28); pointer-events: none; }
-:root[data-theme="paper"] .row.task .check { margin: 0 16px 0 3px; }
-:root[data-theme="paper"] .rail-list .row.task::after { left: calc(var(--gutter) - 2px); }
-:root[data-theme="paper"] .rail-list .row-inner { padding-left: calc(var(--gutter) + 12px); }
+:root[data-controls="paper"] .row.task > .row-inner::before { content: ""; position: absolute; z-index: 4; top: 0; bottom: 0; left: 50px; width: 1px; background: rgba(196, 92, 70, .28); pointer-events: none; }
+:root[data-controls="paper"] .row.task .check { margin: 0 16px 0 3px; }
+:root[data-controls="paper"] .rail-list .row.task > .row-inner::before { left: calc(var(--gutter) - 2px); }
+:root[data-controls="paper"] .rail-list .row-inner { padding-left: calc(var(--gutter) + 12px); }
 /* Its middle where the round one's is, on the rail. */
-:root[data-theme="paper"] .rail-list .row.task .check { top: calc(32px * var(--text-scale) - 8.5px); margin: 0 0 0 3.5px; }
+:root[data-controls="paper"] .rail-list .row.task .check { top: calc(var(--row-h) / 2 * var(--text-scale) - 8.5px); margin: 0 0 0 3.5px; }
 /* Small boxes in a fine line of ink; the tick written over the box, larger than it. */
-:root[data-theme="paper"] .check { width: 17px; height: 17px; margin: 0 2px 0 3px; border-width: 1.3px; border-radius: 2.5px; background: transparent;
-  border-color: color-mix(in oklab, var(--primary) 42%, var(--ink)); }
-:root[data-theme="paper"] .check.waiting { border: 1.3px dashed var(--rail); }
-:root[data-theme="paper"] :is(.check.done, .check.dropped) { background: transparent; color: color-mix(in oklab, var(--primary) 70%, var(--ink)); }
-:root[data-theme="paper"] .check.dropped { color: var(--outline); border-color: var(--outline); }
-:root[data-theme="paper"] .check.done svg { transform: translate(3px, -4px) scale(1.45) rotate(-4deg); stroke-width: 2.6; }
-:root[data-theme="paper"] .check.lg { width: 22px; height: 22px; }
+:root[data-controls="paper"] .check { width: 17px; height: 17px; margin: 0 2px 0 3px; border-width: 1.3px; border-radius: 2.5px; background: transparent;
+  border-color: color-mix(in oklab, var(--primary) 42%, var(--ink, var(--on-surface))); }
+:root[data-controls="paper"] .check.waiting { border: 1.3px dashed var(--rail); }
+:root[data-controls="paper"] :is(.check.done, .check.dropped) { background: transparent; color: color-mix(in oklab, var(--primary) 70%, var(--ink, var(--on-surface))); }
+:root[data-controls="paper"] .check.dropped { color: var(--outline); border-color: var(--outline); }
+:root[data-controls="paper"] .check.done svg { transform: translate(3px, -4px) scale(1.45) rotate(-4deg); stroke-width: 2.6; }
+:root[data-controls="paper"] .check.lg { width: 22px; height: 22px; }
 :root[data-theme="paper"] .quick-add { border-radius: 8px; box-shadow: var(--shadow-3); }
 :root[data-theme="paper"] .quick-add .qa-field { border-radius: 4px; background: transparent; }
 :root[data-theme="paper"] .tabbar { background: var(--bar-bg); box-shadow: 0 -1px 0 var(--outline-variant), 0 -3px 0 var(--surface), 0 -4px 0 var(--outline-variant); }
-:root[data-theme="paper"] .tab.on { color: var(--on-surface); }
-:root[data-theme="paper"] .tab.on .tab-ic { background: none; color: var(--primary); }
 :root[data-theme="paper"] :is(.filled-btn, .tonal-btn) { border-radius: 6px; }
 :root[data-theme="paper"] .seg { border-radius: 6px; }
 :root[data-theme="paper"] :is(.seg button, .seg::before) { border-radius: 4px; }
-:root[data-theme="paper"] .switch { border-radius: 7px; }
-:root[data-theme="paper"] .switch span { border-radius: 5px; }
+:root[data-controls="paper"] .switch { border-radius: 7px; }
+:root[data-controls="paper"] .switch span { border-radius: 5px; }
 :root[data-theme="paper"] :is(.field input, .field textarea, .select, .search) { border-radius: 6px; }
 :root[data-theme="paper"] :is(.modal, .sheet) { border-radius: 10px 10px 0 0; }
-:root[data-theme="paper"] :is(.desk .modal, .desk .editor, .dialog) { border-radius: 10px; }
+:root[data-theme="paper"] :is(.desk .modal, .desk .editor, .dialog, .plugin-grid) { border-radius: 10px; }
 :root[data-theme="paper"] .menu { border-radius: 6px; }
 
 /* ---------- 玻璃 ---------- */
@@ -139,11 +137,6 @@
   --edge-fade: rgba(246, 244, 248, .82);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 0 0 .5px rgba(255, 255, 255, .7);
   --glass-shadow: 0 10px 30px -12px rgba(10, 30, 25, .28);
-  --bar-rim: inset 0 0 0 .5px rgba(255, 255, 255, .85), inset 0 1px 1px rgba(255, 255, 255, .9);
-  /* The lens over what is picked: lit from above, its rim catching the light, lifted off the row. */
-  --lens: linear-gradient(rgba(255, 255, 255, .98), rgba(255, 255, 255, .74));
-  --lens-edge: inset 0 1px 0 #FFF, inset 0 -.5px 0 rgba(0, 0, 0, .06), 0 0 0 .5px rgba(0, 0, 0, .06), 0 1px 2px rgba(0, 0, 0, .06), 0 4px 12px -4px rgba(0, 0, 0, .2);
-  --lens-tint: linear-gradient(rgba(255, 255, 255, .5), rgba(255, 255, 255, .08));
 }
 :root[data-theme="glass"][data-scheme="dark"] {
   --group-bg: rgba(30, 36, 40, var(--glass-alpha));
@@ -154,25 +147,24 @@
   --edge-fade: rgba(10, 10, 14, .78);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 0 0 .5px rgba(255, 255, 255, .1);
   --glass-shadow: 0 10px 30px -12px rgba(0, 0, 0, .7);
-  --bar-rim: inset 0 0 0 .5px rgba(255, 255, 255, .14), inset 0 1px 1px rgba(255, 255, 255, .12);
-  --lens: linear-gradient(rgba(255, 255, 255, .26), rgba(255, 255, 255, .12));
-  --lens-edge: inset 0 1px 0 rgba(255, 255, 255, .3), 0 0 0 .5px rgba(255, 255, 255, .08), 0 4px 12px -4px rgba(0, 0, 0, .6);
-  --lens-tint: linear-gradient(rgba(255, 255, 255, .16), rgba(255, 255, 255, .02));
 }
-/* The backdrop behind the page; in a window clear around its panel or card, on that. The desktop widget
-   keeps its own colour. */
-:root[data-theme="glass"]:not(.in-widget, .in-card, .in-reminder-card) { background: transparent; }
-:root[data-theme="glass"]:not(.in-widget, .in-card, .in-reminder-card) body { background: var(--backdrop, var(--surface)); }
-:root[data-theme="glass"]:not(.in-widget) :is(.screen, .panel, .main) { background: transparent; }
-:root[data-theme="glass"]:is(.macos, .linux).in-panel body { background: transparent; }
-:root[data-theme="glass"]:is(.macos, .linux).in-panel:not(.in-widget) .panel, :root[data-theme="glass"] :is(.card-sheet, .reminder-card) { background: var(--backdrop, var(--surface)); }
+/* The rim of glass's bars and of its lens. */
+:root:is([data-theme="glass"], [data-controls="glass"]) { --bar-rim: inset 0 0 0 .5px rgba(255, 255, 255, .85), inset 0 1px 1px rgba(255, 255, 255, .9); }
+:root:is([data-theme="glass"], [data-controls="glass"])[data-scheme="dark"] { --bar-rim: inset 0 0 0 .5px rgba(255, 255, 255, .14), inset 0 1px 1px rgba(255, 255, 255, .12); }
+/* The backdrop behind the page, glass's or a plugin's theme's (`data-backdrop`, theme.ts); in a window clear
+   around its panel or card, on that. The desktop widget keeps its own colour. */
+:root[data-backdrop]:not(.in-widget, .in-card, .in-reminder-card) { background: transparent; }
+:root[data-backdrop]:not(.in-widget, .in-card, .in-reminder-card) body { background: var(--backdrop, var(--surface)); }
+:root[data-backdrop]:not(.in-widget) :is(.screen, .panel, .main) { background: transparent; }
+:root[data-backdrop]:is(.macos, .linux, .windows10).in-panel body { background: transparent; }
+:root[data-backdrop]:is(.macos, .linux, .windows10).in-panel:not(.in-widget) .panel, :root[data-backdrop] :is(.card-sheet, .reminder-card) { background: var(--backdrop, var(--surface)); }
 /* The desktop widget in the theme's colour, and its preview: glass's backdrop, as opaque as the widget is
    set to (docs/desktop.md#桌面小组件); docked, the strip in its colour. */
 :root[data-theme="glass"].in-widget[data-w-themed]:not([data-dock]) .panel, :root[data-theme="glass"] .widget-card.themed { background: none; isolation: isolate; }
 :root[data-theme="glass"].in-widget[data-w-themed]:not([data-dock]) .panel::before, :root[data-theme="glass"] .widget-card.themed::before {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--widget-backdrop, var(--backdrop, var(--surface))); opacity: var(--w-opacity); pointer-events: none; }
 /* Rows clear on their card, not a second layer of it; pressed and chosen as ever. */
-:root[data-theme="glass"] :where(.row-inner, .chain-item) { background: transparent; }
+:root[data-theme="glass"] :where(.row-inner, .chain-item:not(.selected)) { background: transparent; }
 :root[data-theme="glass"] .row.swiping > .row-inner { background: var(--surface); }
 :root[data-theme="glass"] :is(.group, .modal, .sheet, .editor, .dialog, .menu) { -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); box-shadow: var(--glass-edge), var(--glass-shadow); }
 :root[data-theme="glass"] .group { border-radius: 24px; -webkit-backdrop-filter: var(--card-glass); backdrop-filter: var(--card-glass); }
@@ -181,18 +173,19 @@
    read through, nor does the dimming under a sheet made full darken it. */
 :root[data-theme="glass"] :is(.modal, .sheet, .editor, .dialog) { background: var(--surface-high); }
 :root[data-theme="glass"] :is(.modal, .sheet) { border-radius: 28px 28px 0 0; }
-:root[data-theme="glass"] :is(.desk .modal, .desk .editor, .dialog) { border-radius: 28px; }
-:root[data-theme="glass"] .check { border-width: 1.5px; background: rgba(255, 255, 255, .6); box-shadow: inset 0 1px 1px rgba(255, 255, 255, .9), 0 1px 3px rgba(0, 0, 0, .08); }
-:root[data-theme="glass"][data-scheme="dark"] .check { background: rgba(255, 255, 255, .08); box-shadow: inset 0 1px 1px rgba(255, 255, 255, .2), 0 1px 3px rgba(0, 0, 0, .08); }
+:root[data-theme="glass"] :is(.desk .modal, .desk .editor, .dialog, .plugin-grid) { border-radius: 28px; }
+:root[data-controls="glass"] .check { border-width: 1.5px; background: rgba(255, 255, 255, .6); box-shadow: inset 0 1px 1px rgba(255, 255, 255, .9), 0 1px 3px rgba(0, 0, 0, .08); }
+:root[data-controls="glass"][data-scheme="dark"] .check { background: rgba(255, 255, 255, .08); box-shadow: inset 0 1px 1px rgba(255, 255, 255, .2), 0 1px 3px rgba(0, 0, 0, .08); }
 /* Filled, the colour all of it, without the light on the empty box's rim. */
-:root[data-theme="glass"] :is(.check.done, .check.dropped) { background: var(--primary); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
-:root[data-theme="glass"] .check.dropped { background: var(--outline); }
-:root[data-theme="glass"] .screen.scrolled .nav { background: var(--bar-bg); }
-/* What stays put over what scrolls under it is a bar of glass, not the colour under the background; on a
-   computer the headers of the calendar's columns, in the column, a strip with round ends; on a phone, edge to
-   edge, a bar as the title's. Not in the desktop widget, which is in its own colour. */
-:root[data-theme="glass"]:not(.in-widget) :is(.screen.pinned :is(.nav, .hero), .cal-page:is(.time, .titles:not(.fill)) .cal-bar, .cal-page.titles:not(.fill) .cal-week, .tg-head, .settings-page > .widget-stage) {
-  background: var(--bar-bg); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); }
+:root[data-controls="glass"] :is(.check.done, .check.dropped) { background: var(--primary); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+:root[data-controls="glass"] .check.dropped { background: var(--outline); }
+:root[data-backdrop] .screen.scrolled .nav { background: var(--bar-bg); }
+/* What stays put over what scrolls under it is a bar of frosted glass, not the colour under the background,
+   a plugin's theme's as glass's, but not as blurred as one may set glass to be; on a computer the headers of
+   the calendar's columns, in the column, a strip with round ends; on a phone, edge to edge, a bar as the
+   title's. Not in the desktop widget, which is in its own colour. */
+:root[data-backdrop]:not(.in-widget) :is(.screen.pinned :is(.nav, .hero), .cal-page:is(.time, .titles:not(.fill)) .cal-bar, .cal-page.titles:not(.fill) .cal-week, .tg-head, .settings-page > .widget-stage) {
+  background: var(--bar-bg); -webkit-backdrop-filter: var(--glass, blur(20px) saturate(1.8)); backdrop-filter: var(--glass, blur(20px) saturate(1.8)); }
 :root[data-theme="glass"]:not(.in-widget) .desk :is(.cal-page.titles:not(.fill) .cal-week, .tg-head) { border-radius: 16px; box-shadow: var(--bar-rim); }
 /* The widgets' preview, a pane of glass as wide as the groups, apart from the one above it, rounded about the
    wallpaper's corners: a bar across the page would show as a box of its own. */
@@ -201,22 +194,14 @@
 :root[data-theme="glass"] :is(.quick-add, .tabbar) { background: var(--bar-tint); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); box-shadow: var(--bar-rim), var(--glass-shadow); }
 :root[data-theme="glass"] .quick-add { border-radius: 26px; }
 :root[data-theme="glass"] .quick-add .qa-field { border-radius: 21px; background: transparent; }
-:root[data-theme="glass"] .tab.on { color: var(--primary); }
-:root[data-theme="glass"] .tab.on .tab-ic { background: none; color: var(--primary); }
-/* The tab bar floating, a capsule, the quick add over it. */
-:root[data-theme="glass"][data-floating] { --tabbar-h: calc(76px + 16px * (var(--text-scale) - 1) + var(--safe-bottom)); }
-:root[data-theme="glass"][data-floating] .tabbar { left: 16px; right: 16px; bottom: calc(12px + var(--safe-bottom)); min-height: calc(64px + 16px * (var(--text-scale) - 1)); padding: 4px; border-radius: 32px; }
 /* The list fades out as it goes under the bars. */
 :root[data-theme="glass"] .screen::after { content: ""; position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: calc(var(--tabbar-h) + 90px);
   background: linear-gradient(to bottom, transparent, var(--edge-fade) 62%); pointer-events: none; }
 :root[data-theme="glass"] :is(.filled-btn, .tonal-btn) { box-shadow: inset 0 0 0 100vmax var(--hover), inset 0 1px 0 rgba(255, 255, 255, .35), 0 4px 12px -4px rgba(0, 0, 0, .2); }
-/* On a computer, the sidebar and the details two panes of glass, apart from the window's edges. */
-:root[data-theme="glass"] :is(.sidebar, .detail-pane) { margin: 10px; border: 0; border-radius: 22px; background: var(--surface-low); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass);
-  box-shadow: var(--glass-edge), var(--glass-shadow); }
-:root[data-theme="glass"] .sb-inner { width: calc(var(--sidebar) - 20px); }
-:root[data-theme="glass"] .pane-inner { width: calc(var(--pane) - 20px); }
-:root[data-theme="glass"] .over .detail-pane { width: calc(var(--pane-w) - 20px); }
-:root[data-theme="glass"] .side-closed .sidebar, :root[data-theme="glass"] .pane-closed .detail-pane { margin-inline: 0; box-shadow: none; }
+/* On a computer, the sidebar and the details panes of glass, floating apart from the window's edges unless the
+   plugin's theme has them against them (the bar's and panes' places at the end). */
+:root[data-theme="glass"] :is(.sidebar, .detail-pane) { background: var(--surface-low); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); }
+:root[data-theme="glass"][data-panels="floating"] :is(.sidebar, .detail-pane) { border-radius: 22px; box-shadow: var(--glass-edge), var(--glass-shadow); }
 /* Where the system asks for less transparency, the cards solid. */
 @media (prefers-reduced-transparency: reduce) {
   :root[data-theme="glass"] { --group-bg: #FFFFFF; --surface-low: #F5FBF6; --surface-high: #FFFFFF; --bar-bg: #F5FBF6; --bar-tint: #FFFFFF; }
@@ -226,62 +211,78 @@
 }
 
 /* ---------- Motion ---------- */
-/* Where the system asks for less motion, none of it plays, as in the default theme (styles/base.css). */
+/* The dialogs, the menus, the markers of what is picked and the switches moving as one of the themes moves them
+   (`data-motion`, theme.ts), at a plugin's theme's pace (`--pace`, base.css); the markers as their controls draw
+   them. Where the system asks for less motion, none of it plays, as in the default theme (styles/base.css). */
 
 /* 简洁: quick, never past where it goes. */
-:root[data-theme="plain"] { --ease: cubic-bezier(.2, 0, 0, 1); --ease-move: cubic-bezier(.2, 0, 0, 1); }
-:root[data-theme="plain"] .seg::before { transition-duration: .14s; }
-:root[data-theme="plain"] .check.pop { animation: none; }
-:root[data-theme="plain"] :is(.modal.enter, .sheet.enter) { animation-duration: .24s; }
-:root[data-theme="plain"] :is(.dialog-scrim.enter .dialog, .desk .modal.enter, .desk .editor.enter) { animation: rise .16s var(--ease); }
-:root[data-theme="plain"] .menu[data-state="open"] { animation: rise .12s var(--ease); }
+:root[data-motion="plain"] { --ease: cubic-bezier(.2, 0, 0, 1); --ease-move: cubic-bezier(.2, 0, 0, 1); }
+:root[data-controls="plain"] .seg::before { transition-duration: calc(.14s * var(--pace)); }
+:root[data-motion="plain"] :is(.modal.enter, .sheet.enter) { animation-duration: calc(.24s * var(--pace)); }
+:root[data-motion="plain"] :is(.dialog-scrim.enter .dialog, .desk .modal.enter, .desk .editor.enter) { animation: rise calc(.16s * var(--pace)) var(--ease); }
+:root[data-motion="plain"] .menu[data-state="open"] { animation: rise calc(.12s * var(--pace)) var(--ease); }
 @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
 
-/* 纸张: ink and paper. The tick written in a stroke, the title struck through; an underline slides to what
-   is picked; dialogs and menus drawn out from below, never scaled. */
-:root[data-theme="paper"] { --ease: cubic-bezier(.2, .7, .3, 1); }
-:root[data-theme="paper"] .check.pop { animation: none; }
-:root[data-theme="paper"] .check.done.pop svg path { stroke-dasharray: 24; animation: ink .3s ease-out both; }
-@keyframes ink { from { stroke-dashoffset: 24; } }
-:root[data-theme="paper"] .row.task.done:has(.check.pop) .task-title { width: fit-content; max-width: 100%; text-decoration: none;
-  background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 100% 1px; animation: strike .3s ease-out .12s both; }
-@keyframes strike { from { background-size: 0 1px; } }
-:root[data-theme="paper"] .seg::before { background: linear-gradient(var(--primary), var(--primary)) no-repeat 50% calc(100% - 3px) / 36% 2px; box-shadow: none; transition: transform .3s var(--ease); }
-:root[data-theme="paper"] .tabbar:not(.batch-bar)::before { content: ""; position: absolute; left: 0; bottom: calc(var(--safe-bottom) + 5px); width: calc(100% / var(--n)); height: 2px;
-  background: linear-gradient(var(--primary), var(--primary)) no-repeat center / 16px 2px; transform: translateX(calc(var(--i) * 100%)); transition: transform .3s var(--ease); }
-:root[data-theme="paper"] :is(.dialog-scrim.enter .dialog, .desk .modal.enter, .desk .editor.enter, .menu[data-state="open"]) { animation: paper-in .3s var(--ease); }
-:root[data-theme="paper"] :is(.dialog-scrim.leave .dialog, .desk .modal.leave, .desk .editor.leave, .menu[data-state="closed"]) { animation: paper-out .16s var(--ease-exit) forwards; }
+/* 纸张: ink and paper. An underline slides to what is picked; dialogs and menus drawn out from below, never
+   scaled. */
+:root[data-motion="paper"] { --ease: cubic-bezier(.2, .7, .3, 1); }
+:root[data-controls="paper"] .seg::before { background: linear-gradient(var(--primary), var(--primary)) no-repeat 50% calc(100% - 3px) / 36% 2px; box-shadow: none; transition: transform calc(.3s * var(--pace)) var(--ease); }
+:root[data-bar-marker="underline"] .tabbar:not(.batch-bar)::before { content: ""; position: absolute; left: 0; bottom: calc(var(--safe-bottom) + 5px); width: calc(100% / var(--n)); height: 2px;
+  background: linear-gradient(var(--primary), var(--primary)) no-repeat center / 16px 2px; transform: translateX(calc(var(--i) * 100%)); transition: transform calc(.3s * var(--pace)) var(--ease); }
+:root[data-motion="paper"] :is(.dialog-scrim.enter .dialog, .desk .modal.enter, .desk .editor.enter, .menu[data-state="open"]) { animation: paper-in calc(.3s * var(--pace)) var(--ease); }
+:root[data-motion="paper"] :is(.dialog-scrim.leave .dialog, .desk .modal.leave, .desk .editor.leave, .menu[data-state="closed"]) { animation: paper-out calc(.16s * var(--pace)) var(--ease-exit) forwards; }
 @keyframes paper-in { from { transform: translateY(18px); opacity: 0; } }
 @keyframes paper-out { to { transform: translateY(10px); opacity: 0; } }
 
 /* 玻璃: a lens gliding. It slides to what is picked, slowing to a stop, never past it, and follows a finger
    dragged across inside its row (ui/lens.ts); what is pressed swells a little; dialogs and menus grow out of
    what was tapped. */
-:root[data-theme="glass"] { --glide: cubic-bezier(.22, 1, .36, 1); }
-:root[data-theme="glass"] :is(.seg, .tabbar) { touch-action: pan-y; }
-:root[data-theme="glass"] .seg::before { background: var(--lens); box-shadow: var(--lens-edge); transition: transform .4s var(--glide); }
-:root[data-theme="glass"] .tabbar:not(.batch-bar)::before { content: ""; position: absolute; top: 4px; bottom: calc(var(--safe-bottom) + 4px); left: 4px; width: calc((100% - 8px) / var(--n));
-  border-radius: 28px; background: var(--lens-tint); box-shadow: var(--bar-rim); transform: translateX(calc(var(--i) * 100%));
-  transition: transform .4s var(--glide); pointer-events: none; }
-@supports (color: color-mix(in srgb, red, red)) { :root[data-theme="glass"] .tabbar:not(.batch-bar)::before { background: var(--lens-tint), color-mix(in srgb, var(--primary) 13%, transparent); } }
-:root[data-theme="glass"][data-floating] .tabbar::before { bottom: 4px; }
-:root[data-theme="glass"] :is(.seg, .tabbar).dragging::before { transform: translateX(var(--drag)); transition: transform .06s linear; }
-:root[data-theme="glass"] :is(.filled-btn, .tonal-btn) { transition: box-shadow .15s, scale .3s var(--glide); }
-:root[data-theme="glass"] .icon-btn { transition: background-color .15s, box-shadow .15s, scale .3s var(--glide); }
-:root[data-theme="glass"] .check { transition: background .2s, border-color .2s, color .15s, scale .3s var(--glide); }
-:root[data-theme="glass"] .switch { transition: background .2s, scale .3s var(--glide); }
-/* A wide button swells less, not out over what it sits in. */
-:root[data-theme="glass"] :is(.icon-btn, .check, .switch):not(:disabled):active { scale: 1.08; }
-:root[data-theme="glass"] :is(.filled-btn, .tonal-btn):not(:disabled):active { scale: 1.02; }
+:root[data-controls="glass"] {
+  /* How much what is pressed swells: a wide button less, not out over what it sits in. */
+  --swell: 1.08;
+  --swell-wide: 1.02;
+  /* The lens over what is picked: lit from above, its rim catching the light, lifted off the row. */
+  --lens: linear-gradient(rgba(255, 255, 255, .98), rgba(255, 255, 255, .74));
+  --lens-edge: inset 0 1px 0 #FFF, inset 0 -.5px 0 rgba(0, 0, 0, .06), 0 0 0 .5px rgba(0, 0, 0, .06), 0 1px 2px rgba(0, 0, 0, .06), 0 4px 12px -4px rgba(0, 0, 0, .2);
+  --lens-tint: linear-gradient(rgba(255, 255, 255, .5), rgba(255, 255, 255, .08));
+}
+:root[data-controls="glass"][data-scheme="dark"] {
+  --lens: linear-gradient(rgba(255, 255, 255, .26), rgba(255, 255, 255, .12));
+  --lens-edge: inset 0 1px 0 rgba(255, 255, 255, .3), 0 0 0 .5px rgba(255, 255, 255, .08), 0 4px 12px -4px rgba(0, 0, 0, .6);
+  --lens-tint: linear-gradient(rgba(255, 255, 255, .16), rgba(255, 255, 255, .02));
+}
+:root[data-controls="glass"] .seg, :root[data-bar-marker="lens"] .tabbar { touch-action: pan-y; }
+:root[data-controls="glass"] .seg::before { background: var(--lens); box-shadow: var(--lens-edge); transition: transform calc(.4s * var(--pace)) var(--glide); }
+/* The lens over the tabs, and under them its tint of the primary colour, gliding together. The tint an opacity: some
+   WebViews that have color-mix() make a faint one of it solid. */
+:root[data-bar-marker="lens"] .tabbar:not(.batch-bar)::before, :root[data-bar-marker="lens"] .tabbar:not(.batch-bar)::after {
+  content: ""; position: absolute; top: 4px; bottom: calc(var(--safe-bottom) + 4px); left: 4px; width: calc((100% - 8px) / var(--n));
+  border-radius: 28px; transform: translateX(calc(var(--i) * 100%)); transition: transform calc(.4s * var(--pace)) var(--glide); pointer-events: none; }
+:root[data-bar-marker="lens"] .tabbar:not(.batch-bar)::before { background: var(--lens-tint); box-shadow: var(--bar-rim); }
+:root[data-bar-marker="lens"] .tabbar:not(.batch-bar)::after { z-index: -1; background: var(--primary); opacity: .13; }
+:root[data-bar-marker="lens"][data-floating] .tabbar::before, :root[data-bar-marker="lens"][data-floating] .tabbar::after { bottom: 4px; }
+:root[data-bar-marker="underline"][data-floating] .tabbar:not(.batch-bar)::before { bottom: 5px; }
+/* None picked, as on a hidden plugin page opened by a link, with no tab for the plugins' pages: no mark but while
+   dragged. */
+.tabbar.unpicked:not(.dragging)::before, :root[data-bar-marker="lens"] .tabbar.unpicked:not(.dragging)::after { opacity: 0; }
+:root[data-controls="glass"] .seg.dragging::before, :root[data-bar-marker="lens"] .tabbar.dragging::before, :root[data-bar-marker="lens"] .tabbar.dragging::after {
+  transform: translateX(var(--drag)); transition: transform .06s linear; }
+:root[data-controls="glass"] :is(.filled-btn, .tonal-btn) { transition: box-shadow .15s, scale .3s var(--glide); }
+:root[data-controls="glass"] .icon-btn { transition: background-color .15s, box-shadow .15s, scale .3s var(--glide); }
+:root[data-controls="glass"] .check { transition: background .2s, border-color .2s, color .15s, scale .3s var(--glide); }
+:root[data-controls="glass"] .switch { transition: background calc(.2s * var(--pace)), scale .3s var(--glide); }
+
+:root[data-controls="glass"] :is(.icon-btn, .check, .switch):not(:disabled):active { scale: var(--swell); }
+:root[data-controls="glass"] :is(.filled-btn, .tonal-btn):not(:disabled):active { scale: var(--swell-wide); }
 /* A switch's knob stretches as it is held. */
-:root[data-theme="glass"] .switch span { transition: transform .3s var(--glide), width .3s var(--glide); }
-:root[data-theme="glass"] .switch:active span { width: 26px; }
-:root[data-theme="glass"] .switch:active span[data-state="checked"] { transform: translateX(12px); }
+:root[data-controls="glass"] .switch span { transition: transform calc(.3s * var(--pace)) var(--glide), width calc(.3s * var(--pace)) var(--glide); }
+:root[data-controls="glass"] .switch:active span { width: 26px; }
+:root[data-controls="glass"] .switch:active span[data-state="checked"] { transform: translateX(12px); }
 /* Out of where the last tap was (`--tap-x`, `--tap-y`, theme.ts); the desktop's dialogs are a little above
    the middle. */
-:root[data-theme="glass"] .dialog-scrim.enter .dialog { animation: grow .35s var(--glide); }
-:root[data-theme="glass"] :is(.desk .modal.enter, .desk .editor.enter) { animation: grow .35s var(--glide); }
-:root[data-theme="glass"] .menu[data-state="open"] { animation: lens-open .25s var(--glide); }
+:root[data-motion="glass"] .dialog-scrim.enter .dialog { animation: grow calc(.35s * var(--pace)) var(--glide); }
+:root[data-motion="glass"] :is(.desk .modal.enter, .desk .editor.enter) { animation: grow calc(.35s * var(--pace)) var(--glide); }
+:root[data-motion="glass"] .menu[data-state="open"] { animation: lens-open calc(.25s * var(--pace)) var(--glide); }
 /* A page of the middle column, and a screen gone back to, come without fading: inside what fades, WebKit leaves
    the glass bars unblurred till it ends, what scrolls under them showing through. */
 :root[data-theme="glass"] .main > :not(.main-tools) { animation: none; }
@@ -290,6 +291,168 @@
 @keyframes grow { from { opacity: 0; transform: translate(calc(var(--tap-x, 50vw) - 50vw), calc(var(--tap-y, 50vh) - 50vh)) scale(.2); } }
 @keyframes lens-open { from { opacity: 0; transform: scale(.6); } }
 
+/* ---------- Ticking a task ---------- */
+/* What ticking it does (`data-done-effect`, theme.ts): the box bouncing (lists.css), dots bursting round it as it
+   does, nothing, or no bounce; but for nothing, the tick drawn in and the title struck through as the sound plays. */
+:root:is([data-done-effect="none"], [data-done-effect="ink"]) .check.pop { animation: none; }
+:root[data-done-effect="burst"] .check.done.pop::after {
+  --dot: radial-gradient(circle, var(--primary) 0 2px, transparent 2.5px);
+  content: ""; position: absolute; inset: -9px; pointer-events: none;
+  background: var(--dot), var(--dot), var(--dot), var(--dot), var(--dot), var(--dot), var(--dot), var(--dot);
+  background-size: 6px 6px; background-repeat: no-repeat;
+  background-position: 50% 0, 85% 15%, 100% 50%, 85% 85%, 50% 100%, 15% 85%, 0 50%, 15% 15%;
+  animation: burst calc(.5s * var(--pace)) ease-out both; }
+@keyframes burst { from { scale: .5; } 50% { opacity: 1; } to { scale: 1.15; opacity: 0; } }
+:root:not([data-done-effect="none"]) .check.done.pop svg path { stroke-dasharray: 24; animation: ink calc(.3s * var(--pace)) ease-out both; }
+/* Lucide's tick starts at the top right: revealed from the path's far end, it is written from the left. */
+@keyframes ink { from { stroke-dashoffset: -24; } }
+:root:not([data-done-effect="none"], [data-done-look="fade"]) .row.task.done:has(.check.pop) .task-title { width: fit-content; max-width: 100%; text-decoration: none;
+  background: linear-gradient(var(--strike), var(--strike)) no-repeat 0 55% / 100% 1px; animation: strike calc(.3s * var(--pace)) ease-out calc(.12s * var(--pace)) both; }
+/* Struck through at once where the system asks for less motion: the lengths are cut (base.css), this wait isn't. */
+@media (prefers-reduced-motion: reduce) { :root:not([data-done-effect="none"], [data-done-look="fade"]) .row.task.done:has(.check.pop) .task-title { animation-delay: 0s; } }
+@keyframes strike { from { background-size: 0 1px; } }
+
+/* ---------- A plugin's theme's choices of the look (docs/design/plugins/theme.md) ----------
+   Over its base's, each only where it makes one (theme.ts), the variables theme.ts works out. */
+:root[data-r-card] .group { border-radius: var(--r-card); }
+:root[data-r-card] .quick-add { border-radius: var(--r-bar); }
+:root[data-r-card] .quick-add .qa-field { border-radius: var(--r-bar-in); }
+:root[data-r-control] :is(.filled-btn, .tonal-btn) { border-radius: var(--r-btn); }
+:root[data-r-control] .seg { border-radius: var(--r-seg); }
+:root[data-r-control] :is(.seg button, .seg::before) { border-radius: var(--r-seg-on); }
+:root[data-r-control] :is(.field input, .field textarea, .select, .search) { border-radius: var(--r-field); }
+:root[data-r-control] .menu:not(.plugin-grid) { border-radius: var(--r-menu); }
+:root[data-r-control] :is(.menu-item, .menu-tile) { border-radius: var(--r-menu-item); }
+:root[data-r-dialog] :is(.modal, .sheet) { border-radius: var(--r-dialog) var(--r-dialog) 0 0; }
+:root[data-r-dialog] :is(.desk .modal, .desk .editor, .dialog, .plugin-grid, .reminder-card) { border-radius: var(--r-dialog); }
+/* The groups edge to edge, their titles over their rows' text; or inside the page's edges. */
+:root[data-cards="flush"] .group { margin-inline: 0; border-radius: 0; }
+:root[data-cards="flush"] :is(.group-title, .group-note) { margin-inline: 16px; }
+:root[data-cards="inset"] .group { margin-inline: 16px; }
+:root[data-cards="inset"] :is(.group-title, .group-note) { margin-inline: 32px; }
+:root[data-edge="none"] .group { box-shadow: none; }
+:root[data-edge="line"] .group { box-shadow: 0 0 0 .5px var(--outline-variant); }
+:root[data-edge="line"][data-cards="flush"] .group { box-shadow: 0 -.5px 0 var(--outline-variant), 0 .5px 0 var(--outline-variant); }
+:root[data-edge="shadow"] .group { box-shadow: 0 0 0 .5px var(--outline-variant), 0 1px 1px rgba(0, 0, 0, .06), 0 8px 18px -10px rgba(0, 0, 0, .28); }
+:root[data-edge="shadow"][data-scheme="dark"] .group { box-shadow: 0 0 0 .5px var(--outline-variant), 0 1px 1px rgba(0, 0, 0, .3), 0 8px 18px -10px rgba(0, 0, 0, .6); }
+/* Across, the rows' own starts aside; or where those start, paper's across as they are. */
+:root[data-separators="full"] .group { --sep-across: 0px; }
+:root[data-separators="inset"] .group { --sep-across: initial; }
+:root[data-title-weight] :is(.large-title, .main-title) { font-weight: var(--title-weight); }
+:root[data-title-tracking] :is(.large-title, .main-title) { letter-spacing: var(--title-tracking); }
+:root[data-title-font] :is(.large-title, .main-title) { font-family: var(--title-font); }
+/* The icons drawn in the design's line; those drawn bolder, as ticks, as they are. */
+:root[data-icons] svg.lucide[stroke-width="1.8"] { stroke-width: var(--icon-stroke); }
+/* Task rows each a small card, the list of them clear: drawn by the row itself, its background kept off a band above
+   and below it, so that the rows keep their heights, the rail its places, and the rows what they show when pressed,
+   picked or dragged over. A task followed by what comes after it one card with it; one dragged lifted without the
+   bands. On glass, the list frosted under its tinted rows. Lists of tasks alone: not the tree's folders. */
+:root[data-rows="cards"] { --row-r: 12px; --row-edge: inset 0 0 0 .5px var(--outline-variant); --row-lift: 0 0 transparent; }
+:root[data-rows="cards"][data-theme="plain"] { --row-r: 0px; }
+:root[data-rows="cards"][data-theme="paper"] { --row-r: 4px; --row-lift: 0 1px 3px rgba(80, 58, 25, .16); }
+:root[data-rows="cards"][data-theme="paper"][data-scheme="dark"] { --row-lift: 0 1px 3px rgba(0, 0, 0, .5); }
+:root[data-rows="cards"][data-theme="glass"] { --row-r: 18px; --row-edge: var(--glass-edge); }
+:root[data-rows="cards"][data-r-card] { --row-r: min(var(--r-card), 18px); }
+:root[data-rows="cards"][data-cards="flush"] { --row-r: 0px; }
+:root[data-rows="cards"][data-edge="none"] { --row-edge: 0 0 transparent; --row-lift: 0 0 transparent; }
+:root[data-rows="cards"][data-edge="line"] { --row-lift: 0 0 transparent; }
+:root[data-rows="cards"][data-edge="shadow"] { --row-lift: 0 1px 4px rgba(0, 0, 0, .14); }
+:root[data-rows="cards"][data-edge="shadow"][data-scheme="dark"] { --row-lift: 0 1px 4px rgba(0, 0, 0, .5); }
+:root[data-rows="cards"] .group.tasks:not(.drag-ghost) { border-radius: 0; background: none; box-shadow: none; }
+:root[data-rows="cards"]:not([data-theme="glass"]) .group.tasks:not(.drag-ghost) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-rows="cards"] .tasks .row::before { display: none; }
+:root[data-rows="cards"] .tasks .row > .row-inner { border-block: 3px solid transparent; border-radius: var(--row-r) / calc(var(--row-r) + 3px);
+  padding-block: calc(var(--row-pad-y, 10px) - 3px); background-clip: padding-box; box-shadow: var(--row-edge); }
+/* The lift under a card drawn apart from it: a card drawing it would lift its boxes under the rail's line. */
+:root[data-rows="cards"] .tasks .row::after { content: ""; position: absolute; inset: 3px 0; border-radius: var(--row-r); box-shadow: var(--row-lift); pointer-events: none; }
+/* No weightier than a row pressed, picked or dragged over: glass's clear rows a card's colour. */
+:root[data-rows="cards"] :where(.tasks :is(.row > .row-inner, .chain)) { background-color: var(--group-bg); }
+:root[data-rows="cards"] .tasks .swipe-bg { inset: 3px 0; overflow: hidden; border-radius: var(--row-r); }
+:root[data-rows="cards"] .tasks .row.chain-open > .row-inner { border-bottom-width: 0; padding-bottom: var(--row-pad-y, 10px); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+:root[data-rows="cards"] .tasks .row.chain-open::after { bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; clip-path: inset(-8px -8px 0); }
+:root[data-rows="cards"] .tasks .chain { margin-bottom: 3px; overflow: hidden; border-radius: 0 0 var(--row-r) var(--row-r); box-shadow: var(--row-edge), var(--row-lift); clip-path: inset(0 -8px -8px); }
+/* Along the rail, the boxes where it has them, not moved down by the band. */
+:root[data-rows="cards"] .tasks .rail-list .row.task .check { margin-top: -3px; }
+:root[data-rows="cards"] .tasks.drag-ghost { border-radius: var(--row-r); }
+:root[data-rows="cards"] .tasks.drag-ghost .row > .row-inner { border-block-width: 0; padding-block: var(--row-pad-y, 10px); border-radius: var(--row-r); }
+:root[data-rows="cards"] .tasks.drag-ghost .row::after { content: none; }
+/* How close the task rows are: never less than a finger takes, 44. Along the rail, as tall as it has them. */
+:root[data-density="compact"] :not(.rail-list) > .row.task > .row-inner { min-height: 48px; --row-pad-y: 6px; }
+:root[data-density="relaxed"] :not(.rail-list) > .row.task > .row-inner { min-height: 64px; --row-pad-y: 14px; }
+:root[data-density="compact"] .rail-list .row { --row-h: 56px; }
+:root[data-density="compact"] .rail-list .row.noted { --row-h: 76px; }
+:root[data-density="relaxed"] .rail-list .row { --row-h: 72px; }
+:root[data-density="relaxed"] .rail-list .row.noted { --row-h: 92px; }
+/* A task done or given up, its title struck through, faded, or both as in the themes of NextTodo's own. */
+:root[data-done-look="strike"] .task:is(.done, .dropped) .task-title { --strike: currentColor; color: inherit; }
+:root[data-done-look="fade"] .task:is(.done, .dropped) .task-title { text-decoration: none; }
+/* The check boxes: their shape and line, and what marks one done, over those of the controls. Given up, ringed
+   with a cross in it unless filled. */
+:root[data-check-shape="circle"] .check { border-radius: 50%; }
+:root[data-check-shape="rounded"] .check { border-radius: 30%; }
+:root[data-check-shape="square"] .check { border-radius: 12%; }
+:root[data-check-stroke] .check:is(.ready, .waiting, .paused, .done, .dropped) { border-width: var(--check-stroke); }
+:root[data-check-mark] .check:is(.done, .dropped) svg { transform: none; }
+:root[data-check-mark="fill"] .check.done { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+:root[data-check-mark="fill"] .check.dropped { background: var(--outline); border-color: var(--outline); color: var(--surface); }
+:root[data-check-mark]:not([data-check-mark="fill"]) .check.dropped { background: transparent; border-color: var(--outline); color: var(--outline); }
+:root[data-check-mark="check"] .check.done { background: transparent; border-color: var(--primary); color: var(--primary); }
+:root[data-check-mark="dot"] .check.done { background: radial-gradient(circle, var(--primary) 0 38%, transparent 42%); border-color: var(--primary); color: transparent; }
+/* Tags and badges tinted, or with a line round them in their colour. */
+:root[data-badges="outlined"] :is(.m-tag, .tag-chip) { position: relative; isolation: isolate; background: none; }
+:root[data-badges="outlined"] :is(.m-tag, .tag-chip)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: none; box-shadow: inset 0 0 0 1px currentColor; opacity: .5; }
+/* What marks the page the tab bar is on (theme.ts): a tinted pill under its icon (shell.css), or the icon in the
+   primary colour, its name too where nothing else marks it, over a short line or under glass's lens. */
+:root:is([data-bar-marker="icon"], [data-bar-marker="lens"]) .tab.on { color: var(--primary); }
+:root:is([data-bar-marker="icon"], [data-bar-marker="underline"], [data-bar-marker="lens"]) .tab.on .tab-ic { background: none; color: var(--primary); }
+/* The tab bar floating, a capsule, the quick add over it; glass's of glass. */
+:root[data-floating] { --tabbar-h: calc(76px + 16px * (var(--text-scale) - 1) + var(--safe-bottom)); }
+:root[data-floating] .tabbar { left: 16px; right: 16px; bottom: calc(12px + var(--safe-bottom)); min-height: calc(64px + 16px * (var(--text-scale) - 1)); padding: 4px; border-radius: 32px; }
+:root[data-floating]:not([data-theme="glass"]) .tabbar { box-shadow: 0 0 0 .5px var(--outline-variant), var(--shadow-3); }
+/* On a computer, the sidebar and the details two panes floating apart from the window's edges (theme.ts). */
+:root[data-panels="floating"] :is(.sidebar, .detail-pane) { margin: 10px; border: 0; border-radius: 16px; box-shadow: 0 0 0 .5px var(--outline-variant), var(--shadow-3); }
+:root[data-panels="floating"] .sb-inner { width: calc(var(--sidebar) - 20px); }
+:root[data-panels="floating"] .pane-inner { width: calc(var(--pane) - 20px); }
+:root[data-panels="floating"] .over .detail-pane { width: calc(var(--pane-w) - 20px); }
+:root[data-panels="floating"] .side-closed .sidebar, :root[data-panels="floating"] .pane-closed .detail-pane { margin-inline: 0; box-shadow: none; }
+/* The main buttons, the quick add bar's adding too: filled, tinted, or a line round them. */
+:root[data-buttons="tonal"] :is(.filled-btn, .qa-btn.send) { background: var(--primary-container); color: var(--on-primary-container); }
+:root[data-buttons="outlined"] :is(.filled-btn, .qa-btn.send) { background: transparent; color: var(--primary); box-shadow: inset 0 0 0 100vmax var(--hover), inset 0 0 0 1px var(--outline); }
+/* The fields: filled, in a line round them, or over a line. Where one is typed in, the line in the primary colour and
+   twice as thick, for it to show even where the theme's outline is its primary colour; in the error's where what is
+   in it is wrong. Frames' fields take the ring (look.ts). */
+:root[data-inputs] :is(.field input, .field textarea, .select, .search, .time-input, .color-fields input) { --field-ring: 0 0 0 1px; border: 1px solid transparent; }
+:root[data-inputs="filled"] :is(.field input, .field textarea, .select, .search, .time-input, .color-fields input) { background: var(--surface-container); }
+:root[data-inputs="outlined"] :is(.field input, .field textarea, .select, .search, .time-input, .color-fields input) { border-color: var(--outline); background: transparent; }
+:root[data-inputs="underlined"] :is(.field input, .field textarea, .select, .search, .time-input, .color-fields input) {
+  --field-ring: 0 -1px 0; border-width: 0 0 1px; border-color: var(--outline); border-radius: 0; background: transparent; }
+:root[data-inputs] :is(.field input:focus, .field textarea:focus, .select[data-state="open"], :where([data-keys]) .select:focus-visible, .search:focus-within, .time-input:focus, .color-fields input:focus) {
+  --field-line: var(--primary); border-color: var(--field-line); box-shadow: inset var(--field-ring) var(--field-line); }
+:root[data-inputs] :is(.field.error :is(input, textarea), .time-input[aria-invalid="true"]) { --field-line: var(--error); border-color: var(--error); }
+/* The cards' shadow where the theme gives it, in the text's colour, and a small one like it under each task's card;
+   where colours can't be mixed, the edge's own. */
+@supports (color: color-mix(in srgb, red, red)) {
+  :root[data-shadow] { --shadow-ink: color-mix(in srgb, var(--on-surface) var(--shadow-opacity), transparent); }
+  :root[data-shadow][data-edge="shadow"] .group { box-shadow: 0 0 0 .5px var(--outline-variant), var(--shadow-x) var(--shadow-y) var(--shadow-blur) var(--shadow-ink); }
+  :root[data-shadow][data-edge="shadow"][data-rows="cards"] { --row-lift: 0 min(var(--shadow-y), 3px) min(var(--shadow-blur), 3px) var(--shadow-ink); }
+}
+/* Today in the calendars, the month and the timeline: a disc (dates.css), a square, a line under it or a ring round
+   it. The day picked as it is. */
+:root[data-today="square"] :is(.cal-grid [aria-current="date"] .cal-num, .cal-titled.today .cal-num) { border-radius: 4px; }
+:root[data-today="square"] :is(.cal-days, .cal-months) [aria-current="date"] span { border-radius: 4px; }
+:root[data-today="square"] .cal-mini [aria-current="date"] { border-radius: 4px; }
+:root[data-today="outline"] :is(.cal-grid [aria-current="date"] .cal-num, .cal-titled.today .cal-num) { background: none; color: var(--primary); box-shadow: inset 0 0 0 1.5px var(--primary); }
+:root[data-today="underline"] :is(.cal-grid [aria-current="date"] .cal-num, .cal-titled.today .cal-num) { border-radius: 0; background: none; color: var(--primary); box-shadow: inset 0 -2px var(--primary); }
+/* In the date picker, a short line low in the day, clear of the lunar day under it however large the text, the ring
+   round it left to where the keyboard is; in the year's small months, under the day, in the gap below it: the day's
+   own colour is the primary colour on its busiest. */
+:root[data-today="underline"] :is(.cal-days, .cal-months) span { padding-block: 5px; }
+:root[data-today="underline"] :is(.cal-days, .cal-months) [aria-current="date"]:not([aria-pressed="true"]) span {
+  outline: none; background-image: linear-gradient(var(--primary), var(--primary)); background-repeat: no-repeat; background-position: 50% calc(100% - 3px); background-size: 14px 2px; }
+:root[data-today="underline"] .cal-mini [aria-current="date"]:not(:focus-visible) { box-shadow: 0 3px 0 -1px var(--primary); }
+:root[data-today="underline"] .tg-day[aria-current="date"] .cal-num { box-shadow: inset 0 -2px var(--primary); }
+
 /* ---------- The themes to choose from, in 外观 ---------- */
 .theme-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 120px)); justify-content: space-between; gap: 10px; margin: 0 16px; }
 .theme-tile { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; color: var(--on-surface-variant); }
@@ -297,7 +460,7 @@
 .theme-shot { position: relative; width: 100%; aspect-ratio: 3 / 4.6; overflow: hidden; border-radius: 12px; background: var(--shot-bg); box-shadow: inset 0 0 0 1px var(--outline-variant); font-weight: 400; }
 .theme-tile[data-state="checked"] .theme-shot { box-shadow: 0 0 0 2px var(--primary); }
 .theme-shot > b { position: absolute; left: 8px; top: 8px; font-size: 11px; font-weight: 800; color: var(--shot-ink); }
-.theme-shot > span { position: absolute; left: 6px; right: 6px; top: 28px; display: flex; flex-direction: column; overflow: hidden; background: var(--shot-card); border-radius: var(--shot-r); box-shadow: var(--shot-shadow, none); }
+.theme-shot > span { position: absolute; left: var(--shot-inset, 6px); right: var(--shot-inset, 6px); top: 28px; display: flex; flex-direction: column; overflow: hidden; background: var(--shot-card); border-radius: var(--shot-r); box-shadow: var(--shot-shadow, none); }
 .theme-shot > span > i { display: flex; align-items: center; gap: 5px; height: 17px; padding: 0 5px; }
 .theme-shot > span > i + i { border-top: var(--shot-sep, none); }
 .theme-shot > span > i::before { content: ""; flex: none; width: 7px; height: 7px; border: var(--shot-check); border-radius: var(--shot-check-r, 50%); }

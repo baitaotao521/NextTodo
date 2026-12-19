@@ -1,31 +1,34 @@
-//! Plugins' packages (docs/design/plugins.md#安装和更新): checked as they are installed, and kept with their
+//! Plugins' packages (docs/design/plugins/install.md): checked as they are installed, and kept with their
 //! files stored as they are, for devices to read without unpacking anything.
 
 #[cfg(not(target_family = "wasm"))]
 use std::collections::BTreeSet;
 
-use axum::Json;
 #[cfg(not(target_family = "wasm"))]
 use axum::extract::Query;
 use axum::extract::State;
 #[cfg(not(target_family = "wasm"))]
 use nexttodo_core::i18n;
+use nexttodo_core::model::{Asks, FileId, FileSize, Manifest, Package, PluginId, Release};
 #[cfg(not(target_family = "wasm"))]
 use nexttodo_core::model::{Author, Category, Date, DeviceKind, Localized, web_link};
-use nexttodo_core::model::{FileId, FileSize, Manifest, Package, PluginId, Release};
 use nexttodo_core::tr;
+use nexttodo_plugin_check::Refused;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::auth::Auth;
 use crate::drive::Route;
-use crate::error::ApiError;
+use crate::error::{ApiError, Json};
 #[cfg(not(target_family = "wasm"))]
 use crate::github;
 use crate::store::{self, Fetched, StoredFile};
 
+#[cfg(not(target_family = "wasm"))]
+pub mod counts;
 #[cfg(not(target_family = "wasm"))]
 pub mod updates;
 
@@ -82,6 +85,27 @@ pub async fn check(State(st): State<AppState>, auth: Auth, Json(asked): Json<Che
     Ok(Json(checked(&st, &auth.user_id, from).await?))
 }
 
+/// A plugin.json read as a package's is as it is installed, its files aside, keeping nothing: for the developer
+/// mode to take the themes a dev server has (docs/design/plugins/develop.md#文档模板和工具).
+pub async fn manifest(State(st): State<AppState>, _auth: Auth, Json(m): Json<Value>) -> Result<Json<Manifest>, ApiError> {
+    if let Ok(Asks { api }) = Asks::deserialize(&m) {
+        nexttodo_plugin_check::asking(&api).map_err(|r| refused(&st, r, None))?;
+    }
+    let manifest: Manifest = crate::error::from_value(m)?;
+    manifest.check_combinations().map_err(|m| ApiError::invalid(m, None))?;
+    Ok(Json(manifest))
+}
+
+/// What is said of a package or plugin.json turned down, about `field`.
+fn refused(st: &AppState, r: Refused, field: Option<String>) -> ApiError {
+    let m = match r {
+        Refused::Newer if st.local.is_some() => tr!("这个插件要求更新版本的 NextTodo，请先更新 App"),
+        Refused::Newer => tr!("这个插件要求更新版本的 NextTodo，请联系管理员升级服务器"),
+        Refused::Invalid(m) => m,
+    };
+    ApiError::invalid(m, field)
+}
+
 /// The package from `from` checked and kept for `user`.
 pub async fn checked(st: &AppState, user: &str, from: Source) -> Result<CheckedPackage, ApiError> {
     let field = match from {
@@ -103,7 +127,7 @@ pub async fn checked(st: &AppState, user: &str, from: Source) -> Result<CheckedP
             (zip, Some((fetched, tag)))
         }
     };
-    keep(st, user, &repacked(zip, fetched, field).await?).await
+    keep(st, user, &repacked(st, zip, fetched, field).await?).await
 }
 
 /// A package checked, its files stored as they are, to keep.
@@ -116,10 +140,17 @@ pub(crate) struct Repacked {
 
 /// `zip` checked, a package from a release with the tag `fetched` has when downloaded from GitHub; what is
 /// wrong with it is about `field`.
-pub(crate) async fn repacked(zip: Vec<u8>, fetched: Option<(Fetched, String)>, field: &'static str) -> Result<Repacked, ApiError> {
+pub(crate) async fn repacked(
+    st: &AppState,
+    zip: Vec<u8>,
+    fetched: Option<(Fetched, String)>,
+    field: &'static str,
+) -> Result<Repacked, ApiError> {
     let invalid = |m| ApiError::invalid(m, Some(field.into()));
-    let (manifest, zip) =
-        crate::spawn_blocking(move || nexttodo_plugin_check::repack(&zip)).await.expect("checking a package panicked").map_err(invalid)?;
+    let (manifest, zip) = crate::spawn_blocking(move || nexttodo_plugin_check::repack(&zip))
+        .await
+        .expect("checking a package panicked")
+        .map_err(|r| refused(st, r, Some(field.into())))?;
     if let Some((_, tag)) = &fetched
         && version_of(tag) != manifest.version.as_str()
     {
@@ -215,7 +246,7 @@ async fn from_github(_: &AppState, _: &str) -> Result<(Vec<u8>, Fetched, String)
     Err(ApiError::invalid(tr!("网页的本机模式仅可从文件安装插件"), Some("repo".into())))
 }
 
-/// A plugin on the community list (docs/design/plugins.md#安装和更新).
+/// A plugin on the community list (docs/design/plugins/install.md).
 #[cfg(not(target_family = "wasm"))]
 #[derive(Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -227,6 +258,31 @@ pub struct ListedPlugin {
     categories: BTreeSet<Category>,
     screens: BTreeSet<DeviceKind>,
     added: Date,
+    /// None till this server has counted it, or for one without a release.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    stats: Option<Counted>,
+    /// The SVG of the icon in its latest release: none till this server has read it, or when it can't.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    icon: Option<String>,
+    /// Its repository's name as GitHub writes it, `Oahgnoh/nexttodo-pixel-blocks`: none till this server has counted
+    /// it. The ID is the same in lowercase.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    repository: Option<String>,
+}
+
+/// What this server counted of a plugin on the list (docs/design/plugins/install.md).
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Counted {
+    pub(crate) stars: u32,
+    /// Of `plugin.zip` in its latest 100 releases.
+    pub(crate) downloads: u64,
+    /// When its latest release that is not a pre-release came out, in milliseconds.
+    pub(crate) released: i64,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -240,23 +296,28 @@ pub struct CommunityList {
 #[cfg(not(target_family = "wasm"))]
 pub async fn listed(State(st): State<AppState>, _: Auth) -> Result<Json<CommunityList>, ApiError> {
     #[derive(Deserialize)]
-    struct List {
-        plugins: Vec<serde_json::Value>,
+    struct Plugins<T> {
+        plugins: T,
+    }
+    fn parsed<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+        serde_json::from_slice::<Plugins<T>>(body)
+            .map(|l| l.plugins)
+            .map_err(|e| ApiError::upstream(tr!("无法解析社区列表：{{e}}", e = e.to_string())))
     }
     let github = st.github.clone();
-    let body = crate::spawn_blocking(move || github.listed()).await.expect("reading the list panicked")?;
-    let list: List = serde_json::from_slice(&body).map_err(|e| ApiError::upstream(tr!("无法解析社区列表：{{e}}", e = e.to_string())))?;
+    let list = crate::spawn_blocking(move || github.listed()).await.expect("reading the list panicked")?;
     // One written as later versions of the list have it is left out, the rest shown.
-    let plugins = list
-        .plugins
+    let plugins: Vec<ListedPlugin> = parsed::<Vec<serde_json::Value>>(&list)?
         .into_iter()
         .filter_map(|p| serde_json::from_value::<ListedPlugin>(p).ok())
         .filter(|p| p.id.github() && p.author.url.as_deref().is_none_or(web_link))
+        .map(|p| ListedPlugin { stats: st.counts.of(&p.id), icon: st.counts.icon(&p.id), repository: st.counts.name(&p.id), ..p })
         .collect();
+    counts::refresh(&st, plugins.iter().map(|p| p.id.clone()).collect());
     Ok(Json(CommunityList { plugins }))
 }
 
-/// The versions of plugins turned off for good, as the blocklist has them (docs/design/plugins.md#安装和更新).
+/// The versions of plugins turned off for good, as the blocklist has them (docs/design/plugins/install.md).
 #[cfg(not(target_family = "wasm"))]
 pub struct Blocklist(Vec<Blocked>);
 
@@ -302,6 +363,8 @@ pub struct Asking {
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct PluginRepository {
+    /// Its name as GitHub writes it, its capitals kept.
+    name: String,
     stars: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -319,6 +382,7 @@ pub async fn repository(State(st): State<AppState>, _: Auth, Query(asked): Query
     let github = st.github.clone();
     let r = crate::spawn_blocking(move || github.repository(&asked.plugin)).await.expect("reading a repository panicked")?;
     Ok(Json(PluginRepository {
+        name: r.full_name,
         stars: r.stargazers_count,
         homepage: r.homepage.filter(|h| web_link(h)),
         license: r.license.and_then(|l| l.spdx_id).filter(|l| l != "NOASSERTION"),

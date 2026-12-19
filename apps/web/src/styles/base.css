@@ -1,6 +1,8 @@
 :root {
   /* How much the system enlarges text, measured as the app starts (text-scale.ts). */
   --text-scale: 1;
+  /* The text's weight and its lines' height, which a plugin's theme can change (theme.ts). */
+  --text-weight: 400; --leading: 1.4;
   /* The default accent's primary, which its swatch shows too; the others are made in theme.ts. Each
      theme makes its primary of the accent's (styles/themes.css). */
   --accent-emerald: #1B6B51; --accent: var(--accent-emerald);
@@ -16,6 +18,8 @@
   --bar-bg: rgba(245, 251, 246, .8);
   --press: rgba(23, 29, 26, .06);
   --seg-on: #FFFFFF; --rail: #BFC9C2;
+  /* The graph's nodes and edges (styles/lists.css), which a plugin's theme may give its own of. */
+  --graph-ready: var(--primary-container); --graph-waiting: var(--group-bg); --graph-done: var(--surface-container); --graph-edge: var(--outline);
   --shadow-1: 0 1px 2px rgba(23, 29, 26, .08), 0 1px 3px rgba(23, 29, 26, .06);
   --shadow-3: 0 4px 8px rgba(23, 29, 26, .10), 0 2px 3px rgba(23, 29, 26, .08);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "MiSans", "HarmonyOS Sans SC", "Noto Sans SC", Roboto, "Segoe UI", "Microsoft YaHei UI", sans-serif;
@@ -35,6 +39,11 @@
   --ease-exit: cubic-bezier(.3, 0, .8, .15);
   /* Moving within the page: off gently, then settling. */
   --ease-move: cubic-bezier(.2, 0, 0, 1);
+  /* Slowing to a stop, never past it: the glass's. */
+  --glide: cubic-bezier(.22, 1, .36, 1);
+  /* How much longer than NextTodo's own the motion of dialogs, menus, markers and switches takes: a plugin's
+     theme's (theme.ts). */
+  --pace: 1;
   color-scheme: light;
 }
 :root[data-scheme="dark"] {
@@ -60,7 +69,11 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; }
 html, body { margin: 0; height: 100%; background: var(--surface); color: var(--on-surface); }
-body { font: 16px/1.4 var(--font); -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+body { font: var(--text-weight) 16px/var(--leading) var(--font); -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+/* Android's WebView is told not to zoom the page with a pinch, yet on some phones it still does: the page
+   refuses it too. The graph and the picture viewer zoom by their own code, as before; a pinch swipes nothing
+   (ui/swipe.ts). */
+.android { touch-action: pan-x pan-y; }
 /* Screens of an app, not a page to read: a drag, a double click or a right click picks out no words, and
    the pointer stays an arrow over them; only what is typed, and what is there to be copied, is text. */
 body { -webkit-user-select: none; user-select: none; cursor: default; }
@@ -70,6 +83,8 @@ button { background: none; border: 0; padding: 0; cursor: pointer; text-align: i
 [data-action] { cursor: pointer; }
 .scrim, .modal-scrim, .dialog-scrim { cursor: default; }
 svg { display: block; flex: none; }
+/* A plugin's theme's own icon, its shape in the text's colour (ui/icons.tsx). */
+.theme-icon { background: currentColor; mask: var(--icon) center / contain no-repeat; }
 /* Rings only once a key was pressed (ui/focus.ts), here and wherever else focus shows. */
 :focus-visible { outline: none; }
 :where([data-keys]) :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

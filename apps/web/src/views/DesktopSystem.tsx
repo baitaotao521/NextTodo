@@ -2,13 +2,12 @@
 // the panel's shortcut.
 
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
-import { X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { desktopOs } from "../api/http";
 import { type Shortcut, shortcut, trayClick } from "../desktop";
 import { Select, Switch } from "../ui/controls";
 import { Tip, forUser, useFeedback } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Icon, X } from "../ui/icons";
 import { tr } from "../i18n";
 
 const windows = desktopOs === "Windows";

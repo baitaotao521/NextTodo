@@ -3,8 +3,8 @@ import { draw, tell, ticking } from '../widgets/Draw';
 import { fetchLists, forUser } from '../widgets/Fetch';
 import { named, remove, write } from '../widgets/Files';
 import {
-  Agenda, app, card, cards, Chosen, Completing, Completions, dataOf, Due, DueBy, keepList, listOf, Look, occurrence, settle, Task,
-  updateApp,
+  Agenda, app, card, cards, Chosen, Completing, Completions, dataOf, Due, DueBy, keepList, listOf, Look, occurrence, settle, Task, TitleBadge,
+  updateApp, writtenDays,
 } from '../widgets/Kept';
 import { listed, Placed, PlacedEntry, same } from '../widgets/NextList';
 import { placeOf } from '../widgets/WeekList';
@@ -84,6 +84,7 @@ interface PageTask {
   completions?: Completions;
   step?: number[];
   tags?: string[];
+  badges?: TitleBadge[];
 }
 
 const taskOf = (t: PageTask): Task => ({
@@ -95,6 +96,7 @@ const taskOf = (t: PageTask): Task => ({
   completions: t.completions,
   step: t.step,
   tags: t.tags,
+  badges: t.badges,
 });
 
 /** The page's lists, `lists` as JSON, as of the change `seq` its copy has, and when the next task starts:
@@ -106,6 +108,7 @@ export async function updateWidgets(args: Args): Promise<undefined> {
   const ids = cards();
   updateApp((k) => {
     k.session = now;
+    k.plugins = args['plugins'] as string[];
     // Those of cards gone go.
     const filters: Record<string, Chosen> = {};
     for (const id of ids) {
@@ -147,6 +150,7 @@ export async function clearWidgets(): Promise<undefined> {
   updateApp((k) => {
     k.session = undefined;
     k.done = {};
+    k.plugins = undefined;
   });
   named('list-app-').forEach((id) => remove(`list-app-${id}`));
   await draw();
@@ -155,7 +159,13 @@ export async function clearWidgets(): Promise<undefined> {
 
 /** What is written with each day (`widgetDays`), `days` as JSON: for the cards that show days. */
 export async function updateDays(args: Args): Promise<undefined> {
-  write('days', JSON.parse(args['days'] as string) as Object);
+  const days = JSON.parse(args['days'] as string) as Object;
+  // The app hands them over each time it starts: drawn again only as they change, as on Android.
+  if (JSON.stringify(days) === JSON.stringify(writtenDays())) {
+    return undefined;
+  }
+  write('days', days);
+  await draw();
   return undefined;
 }
 
@@ -223,7 +233,7 @@ class Changes {
 }
 
 /** How long a task ticked off stays in the list, as in the app (`apps/web/src/views/marks.tsx`). */
-const LINGER_MS = 900;
+const LINGER_MS = 1200;
 
 /** Completes the task a card's circle was tapped for (docs/android.md#原生发出的改动), the system having
  * started the app's process in the background should it not be running: in local mode, the server first.

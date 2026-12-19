@@ -1,0 +1,12 @@
+{
+  "name": { "zh": "接口测试", "en": "API test" },
+  "description": { "zh": "用遍插件的接口，主仓库的检查按当前的类型编译它", "en": "Uses all of the plugin API, built against the current types by the checks" },
+  "author": { "name": "NextTodo" },
+  "version": "1.0.0",
+  "api": "1.0",
+  "categories": ["tool"],
+  "icon": "icon.svg",
+  "screens": ["phone", "computer"],
+  "permissions": ["read", "write", "notify"],
+  "pages": [{ "id": "all", "title": { "zh": "接口测试", "en": "API test" }, "icon": "icon.svg", "file": "page.html" }]
+}

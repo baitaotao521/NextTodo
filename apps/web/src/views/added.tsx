@@ -21,7 +21,7 @@ export function AddedBody({ change, now }: { change: MutationId; now: Date }) {
   const tasks = added.flatMap((id) => board.task(id) ?? []);
   if (!tasks.length) return <p className="empty">{tr("这些事项已删除。")}</p>;
   return (
-    <div className="group">
+    <div className="group tasks">
       {tasks.map((t) => (
         <TaskRow key={t.id} task={t} board={board} now={now} path selected={selected === t.id} actions={actions} />
       ))}

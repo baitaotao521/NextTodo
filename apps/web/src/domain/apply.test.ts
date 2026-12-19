@@ -4,7 +4,7 @@ import type { Op } from "../api/types/Op";
 import type { Manifest } from "../api/types/Manifest";
 import type { Repeat } from "../api/types/Repeat";
 import cases from "../../../../fixtures/undo-done.json";
-import { type Data, Rejected, apply, badgeKey, dataKey, fromSnapshot, replay, revert, stillLast } from "./apply";
+import { type Data, Rejected, apply, badgeKey, dataKey, fromSnapshot, markKey, replay, revert, stillLast } from "./apply";
 
 test.each(cases)("a time done is still the last as the fixtures say: $name", ({ done, later, last }) => {
   expect(stillLast(done[0], done[1], later as [number, number][])).toBe(last);
@@ -21,10 +21,11 @@ const cx = {
   local: { today: "2026-11-20" },
   effectsOf: (m: string) => log.get(m),
   effectsAfter: (m: string) => [...log.entries()].slice([...log.keys()].indexOf(m) + 1).map(([, e]) => e),
+  pluginOf: () => null, lastDone: () => undefined,
 };
 
 function empty(): Data {
-  return fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] });
+  return fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] });
 }
 
 /** Applies a mutation and remembers its effects under `mutation`, for undo. */
@@ -191,6 +192,20 @@ test("attachments go with their task, folder or AI job, and come back with undo"
   run(d, 132, [{ op: "undo", mutation: id(129) }]);
   run(d, 133, [{ op: "undo", mutation: id(131) }]);
   expect([d.attachments.get(id(5))!.task_id, d.attachments.get(id(5))!.job_id]).toEqual([id(2), null]);
+  // A task handed back to AI add (docs/ai.md#重新添加): its files go with the job, and come back with undo.
+  expect(() => apply(d, [{ op: "attachment.update", id: id(5), task_id: id(2), job_id: id(4) }], cx)).toThrow(Rejected);
+  run(d, 134, [
+    { op: "ai_job.create", id: id(7), text: "交发票", local_time: "2026-11-17 09:00 星期二" },
+    { op: "attachment.update", id: id(5), job_id: id(7) },
+    { op: "task.delete", id: id(2) },
+  ]);
+  expect([d.tasks.has(id(2)), d.attachments.get(id(5))!.task_id, d.attachments.get(id(5))!.job_id]).toEqual([false, null, id(7)]);
+  run(d, 135, [{ op: "undo", mutation: id(134) }]);
+  expect([d.tasks.has(id(2)), d.jobs.has(id(7)), d.attachments.get(id(5))!.task_id, d.attachments.get(id(5))!.job_id]).toEqual([true, false, id(2), null]);
+  // Not into one being organized, which has read what it is made of.
+  run(d, 136, [{ op: "ai_job.create", id: id(8), text: "交发票", local_time: "2026-11-17 09:00 星期二" }]);
+  d.jobs.set(id(8), { ...d.jobs.get(id(8))!, state: "running" });
+  expect(() => apply(d, [{ op: "attachment.update", id: id(5), job_id: id(8) }], cx)).toThrow(new Rejected("conflict", "正在整理，请稍后再修改"));
 });
 
 test("undo puts back only the fields the change touched", () => {
@@ -468,7 +483,7 @@ test("a repeat until a day is done for good the last time, which counts, and und
   expect(d.tasks.get(id(1))).toMatchObject({ done_at: null, due: { date: "2026-12-19", repeat: until }, completions: { count: 1, last: "2026-12-18" } });
 });
 
-test("a start keeps its time with a new date, loses it with the date, and is not after the due time that day", () => {
+test("when it can be done from keeps its time with a new date, loses it with the date, and is not after the due time that day", () => {
   const d = empty();
   const daily = { every: 1, unit: "day", from: "due" } as const;
   run(d, 130, [{ op: "task.create", id: id(1), title: "抢票", start: "2026-11-12", start_time: "20:00", due: { date: "2026-11-13", repeat: daily } }]);
@@ -477,8 +492,8 @@ test("a start keeps its time with a new date, loses it with the date, and is not
   // Done, it moves on a day, at the same time.
   run(d, 132, [{ op: "task.update", id: id(1), done: true, today: "2026-11-13" }]);
   expect(d.tasks.get(id(1))).toMatchObject({ start: "2026-11-14", start_time: "20:00", due: { date: "2026-11-14" } });
-  expect(() => apply(d, [{ op: "task.update", id: id(1), due: { date: "2026-11-14", time: "19:00" } }], cx)).toThrow("“抢票”的开始时间不能晚于截止时间");
-  expect(() => apply(d, [{ op: "task.update", id: id(1), start: null, start_time: "08:00" }], cx)).toThrow("设置开始时刻须先有开始日期");
+  expect(() => apply(d, [{ op: "task.update", id: id(1), due: { date: "2026-11-14", time: "19:00" } }], cx)).toThrow("“抢票”的可做时间不能晚于截止");
+  expect(() => apply(d, [{ op: "task.update", id: id(1), start: null, start_time: "08:00" }], cx)).toThrow("可做时间要先有日期才能设几点");
   // Cleared, the time goes with the date, and comes back with it.
   run(d, 133, [{ op: "task.update", id: id(1), start: null }]);
   expect(d.tasks.get(id(1))!.start_time).toBeUndefined();
@@ -491,11 +506,25 @@ test("a start keeps its time with a new date, loses it with the date, and is not
   expect([d.tasks.get(id(1))!.start, d.tasks.get(id(1))!.start_time]).toEqual([null, undefined]);
 });
 
-test("reminders by the start go with it, and its time those so long before; those at times of their own stay; 100 of all kinds at most", () => {
+test("a span's start is a part of its due date to undo, as data whatever order its keys come in, and reminders some time before it need its time", () => {
+  const d = empty();
+  run(d, 950, [{ op: "task.create", id: id(1), title: "评审", due: { date: "2026-12-21", time: "15:00", from: { date: "2026-12-21", time: "14:00" } } }]);
+  // The due time changed, its start given again in another order, then moved: undoing the first leaves the start.
+  run(d, 951, [{ op: "task.update", id: id(1), due: { time: "16:00", date: "2026-12-21", from: { time: "14:00", date: "2026-12-21" } } }]);
+  run(d, 952, [{ op: "task.update", id: id(1), due: { date: "2026-12-21", time: "16:00", from: { date: "2026-12-21", time: "13:00" } } }]);
+  run(d, 953, [{ op: "undo", mutation: id(951) }]);
+  expect(d.tasks.get(id(1))!.due).toEqual({ date: "2026-12-21", time: "15:00", from: { date: "2026-12-21", time: "13:00" } });
+  expect(() => apply(d, [{ op: "task.update", id: id(1), due: { date: "2026-12-22", from: { date: "2026-12-21", reminders: [{ before: 15 }] } } }], cx)).toThrow(
+    "提前多久的提醒需要具体的开始时间",
+  );
+  expect(() => apply(d, [{ op: "task.update", id: id(1), due: { date: "2026-12-22", reminders: [{ before: 15 }] } }], cx)).toThrow("提前多久的提醒需要具体的截止时间");
+});
+
+test("reminders by when it can be done from go with it, and its time those so long before; those at times of their own stay; 100 of all kinds at most", () => {
   const d = empty();
   const t = () => d.tasks.get(id(1))!;
-  expect(() => apply(d, [{ op: "task.create", id: id(1), title: "抢票", start_reminders: [{ before: 0 }] }], cx)).toThrow("提前多久的提醒需要具体的开始时间");
-  expect(() => apply(d, [{ op: "task.create", id: id(1), title: "抢票", start_reminders: [{ days: 0, time: "09:00" }] }], cx)).toThrow("按开始时间算的提醒需要开始时间");
+  expect(() => apply(d, [{ op: "task.create", id: id(1), title: "抢票", start_reminders: [{ before: 0 }] }], cx)).toThrow("提前多久的提醒需要具体的可做时间");
+  expect(() => apply(d, [{ op: "task.create", id: id(1), title: "抢票", start_reminders: [{ days: 0, time: "09:00" }] }], cx)).toThrow("按可做时间算的提醒需要先设可做时间");
   const at = [{ date: "2026-12-15", time: "10:00" }, { date: "2026-12-01", time: "09:00" }, { date: "2026-12-15", time: "10:00" }];
   run(d, 140, [{ op: "task.create", id: id(1), title: "抢票", start: "2026-12-01", start_time: "20:00", start_reminders: [{ days: 1, time: "20:00" }, { before: 10 }], remind_at: at }]);
   expect([t().start_reminders, t().remind_at]).toEqual([[{ days: 1, time: "20:00" }, { before: 10 }], [at[1], at[0]]]);
@@ -533,6 +562,61 @@ test("revert undoes what replaying effects did", () => {
   ]);
   revert(d, effects);
   expect(d.tasks.size).toBe(0);
+});
+
+test("AI's results don't go in a plugin's hidden folder", () => {
+  const d = empty();
+  const habits = { ...cx, plugin: "file/habits" };
+  apply(d, [{ op: "folder.create", id: id(1), name: "习惯", access: "hidden" }, { op: "folder.create", id: id(2), name: "读书" }], habits);
+  const job = { op: "ai_job.create", id: id(3), text: "读完第三章", local_time: "2026-11-04 16:30 星期三" } as const;
+  expect(() => apply(d, [{ ...job, folder_id: id(1) }], habits)).toThrow("AI 整理不能用在插件隐藏的文件夹里");
+  apply(d, [{ ...job, folder_id: id(2) }], habits);
+  d.jobs.set(id(3), { ...d.jobs.get(id(3))!, state: "failed" });
+  expect(() => apply(d, [{ op: "ai_job.retry", id: id(3), folder_id: id(1) }], habits)).toThrow("AI 整理不能用在插件隐藏的文件夹里");
+});
+
+test("a plugin's folder out of the folder tree stays at the root, fenced, and out of the tree", () => {
+  const d = empty();
+  const courses = { ...cx, plugin: "file/courses" };
+  apply(d, [{ op: "folder.create", id: id(1), name: "课", access: "edit", show: ["reminders", "calendar"] }, { op: "task.create", id: id(2), title: "高数", folder_id: id(1) }], courses);
+  expect(d.folders.get(id(1))!.plugin).toEqual({ id: "file/courses", access: "edit", show: ["calendar", "reminders"] });
+  expect(() => apply(d, [{ op: "task.update", id: id(2), folder_id: null }], cx)).toThrow("不能移进或移出插件 view、hidden 或不在文件夹树里显示的文件夹");
+  expect(() => apply(d, [{ op: "folder.update", id: id(1), show: null }], courses)).toThrow("插件的文件夹在不在文件夹树里显示，建好就不能改");
+  expect(() => apply(d, [{ op: "folder.update", id: id(1), show: ["tree", "calendar"] }], courses)).toThrow("插件的文件夹在不在文件夹树里显示，建好就不能改");
+
+  // Its plugin alone changes where else it shows.
+  expect(() => apply(d, [{ op: "folder.update", id: id(1), show: ["calendar"] }], cx)).toThrow("只有插件自己的文件夹能设置 show，且只有这个插件能改");
+  log.set(id(20), apply(d, [{ op: "folder.update", id: id(1), show: ["calendar"] }], courses));
+  expect(d.folders.get(id(1))!.plugin).toEqual({ id: "file/courses", access: "edit", show: ["calendar"] });
+  // Undone, it is where it was.
+  run(d, 21, [{ op: "undo", mutation: id(20) }]);
+  expect(d.folders.get(id(1))!.plugin).toEqual({ id: "file/courses", access: "edit", show: ["calendar", "reminders"] });
+});
+
+test("a plugin's folder out of the folder tree takes none of the user's names, till its plugin goes", () => {
+  const d = empty();
+  const courses = { ...cx, plugin: "file/courses" };
+  apply(d, [{ op: "folder.create", id: id(1), name: "课", access: "edit", show: ["calendar"] }, { op: "folder.create", id: id(3), name: "课表", access: "edit", show: ["calendar"] }], courses);
+  apply(d, [{ op: "folder.create", id: id(2), name: "课" }, { op: "folder.create", id: id(4), name: "课表" }], cx);
+  log.set(id(40), apply(d, [{ op: "folder.delete", id: id(3) }], courses));
+  apply(d, [{ op: "plugin.remove", plugin: "file/courses" }], cx);
+  // One its plugin deleted comes back the same way.
+  run(d, 41, [{ op: "undo", mutation: id(40) }]);
+  for (const [f, name] of [[id(1), "课 副本"], [id(3), "课表 副本"]]) {
+    expect(d.folders.get(f)!.name).toBe(name);
+    expect(d.folders.get(f)).not.toHaveProperty("plugin");
+  }
+});
+
+test("undoing where a plugin's folder showed leaves one made again with its ID as it is", () => {
+  const d = empty();
+  const courses = { ...cx, plugin: "file/courses" };
+  apply(d, [{ op: "folder.create", id: id(1), name: "课", access: "view", show: ["calendar"] }], courses);
+  log.set(id(30), apply(d, [{ op: "folder.update", id: id(1), show: ["calendar", "reminders"] }], courses));
+  apply(d, [{ op: "folder.delete", id: id(1) }], courses);
+  apply(d, [{ op: "folder.create", id: id(1), name: "课", access: "edit" }], courses);
+  run(d, 31, [{ op: "undo", mutation: id(30) }]);
+  expect(d.folders.get(id(1))!.plugin).toEqual({ id: "file/courses", access: "edit" });
 });
 
 test("AI jobs: only a failed one is retried, they go with their folder, and one being organized comes back failed", () => {
@@ -746,7 +830,7 @@ test("no more tag styles are kept than the server takes, as it says before it is
 test("an imported plugin turned on has what it may do agreed to, and off it stays unagreed", () => {
   const manifest: Manifest = { name: { en: "Pomodoro" }, description: { en: "Focus" }, author: { name: "A" }, version: "1.0.0", api: "1.0", categories: ["focus"], icon: "icon.svg", screens: ["phone"], permissions: ["read"], pages: [] };
   const package_ = { manifest, file: id(90), size: 10, installed_at: 0, updated_at: 0, generation: id(90), unconfirmed: true };
-  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [{ id: "file/pomodoro", on: "none", package: package_ }], plugin_data: [], plugin_badges: [], reminder_handles: [] });
+  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [{ id: "file/pomodoro", on: "none", package: package_ }], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] });
   const unconfirmed = () => d.plugins.get("file/pomodoro")!.package!.unconfirmed;
   run(d, 1, [{ op: "plugin.enable", plugin: "file/pomodoro", on: "none" }]);
   expect(unconfirmed()).toBe(true);
@@ -764,6 +848,10 @@ test("a plugin keeps data and badges as of its generation, and its removal takes
   run(d, 11, [set("count", 3), { op: "plugin.badge", plugin: "file/pomodoro", generation: file, task, badge: { text: " 3 ", color: "primary" } }]);
   expect(d.pluginData.get(dataKey("file/pomodoro", "count"))!.value).toBe(3);
   expect(d.badges.get(badgeKey("file/pomodoro", task))!.text).toBe("3");
+  run(d, 11, [{ op: "plugin.badge", plugin: "file/pomodoro", generation: file, task, badge: { text: "31 岁", color: "neutral", place: "title" } }]);
+  expect(d.badges.get(badgeKey("file/pomodoro", task))!.place).toBe("title");
+  run(d, 11, [{ op: "plugin.badge", plugin: "file/pomodoro", generation: file, task, badge: { text: "3", color: "primary" } }]);
+  expect(d.badges.get(badgeKey("file/pomodoro", task))).toEqual({ plugin: "file/pomodoro", task, text: "3", color: "primary" });
   expect(() => run(d, 12, [set("count", 4, id(93))])).toThrow(Rejected);
   expect(() => run(d, 12, [set("big", "x".repeat(1 << 20))])).toThrow(Rejected);
   run(d, 12, [set("count", null)]);
@@ -775,6 +863,27 @@ test("a plugin keeps data and badges as of its generation, and its removal takes
   expect([d.plugins.size, d.pluginData.size]).toEqual([0, 1]);
   run(d, 15, [{ op: "plugin.remove", plugin: "file/pomodoro" }]);
   expect(d.pluginData.size).toBe(0);
+});
+
+test("a plugin marks days, 2000 at most, which go with it", () => {
+  const manifest: Manifest = { name: { en: "Pomodoro" }, description: { en: "Focus" }, author: { name: "A" }, version: "1.0.0", api: "1.0", categories: ["focus"], icon: "icon.svg", screens: ["phone"], pages: [] };
+  const d = empty();
+  const file = id(91);
+  run(d, 10, [{ op: "plugin.install", plugin: "file/pomodoro", manifest, file, size: 10 }]);
+  const mark = (day: string, text = "1"): Op => ({ op: "plugin.mark", plugin: "file/pomodoro", generation: file, day, mark: { text, color: "neutral" } });
+  run(d, 11, [mark("2026-12-15", " ✓ ")]);
+  expect(d.marks.get(markKey("file/pomodoro", "2026-12-15"))).toEqual({ plugin: "file/pomodoro", day: "2026-12-15", text: "✓", color: "neutral" });
+  expect(() => run(d, 12, [mark("2026-12-16", "五个字的字")])).toThrow(Rejected);
+  run(d, 12, [{ op: "plugin.mark", plugin: "file/pomodoro", generation: file, day: "2026-12-15", mark: null }]);
+  expect(d.marks.size).toBe(0);
+
+  const days = Array.from({ length: 2001 }, (_, n) => `${2000 + Math.floor(n / 336)}-${String(Math.floor((n % 336) / 28) + 1).padStart(2, "0")}-${String((n % 28) + 1).padStart(2, "0")}`);
+  run(d, 13, days.slice(0, 1000).map((day) => mark(day)));
+  run(d, 14, days.slice(1000, 2000).map((day) => mark(day)));
+  expect(() => run(d, 15, [mark(days[2000])])).toThrow(new Rejected("invalid", "每个插件最多标记 2000 天"));
+  run(d, 15, [mark(days[0], "2")]);
+  run(d, 16, [{ op: "plugin.remove", plugin: "file/pomodoro", keep_data: true }]);
+  expect(d.marks.size).toBe(0);
 });
 
 test("sharing: a member badges what they see, viewing it only, and the badges go with the folder", () => {
@@ -796,33 +905,64 @@ test("an update keeps the version before with its data and badges, which going b
   const [v1, v2, task, anew] = [id(91), id(92), id(93), id(94)];
   run(d, 10, [{ op: "plugin.install", plugin: "file/pomodoro", manifest: manifest("1.0.0"), file: v1, size: 10 }, { op: "task.create", id: task, title: "跑步" }]);
   const set = (value: unknown, generation = v1): Op => ({ op: "plugin.set", plugin: "file/pomodoro", generation, key: "count", value });
-  run(d, 11, [set(1), { op: "plugin.badge", plugin: "file/pomodoro", generation: v1, task, badge: { text: "3", color: "primary" } }]);
+  run(d, 11, [
+    set(1),
+    { op: "plugin.badge", plugin: "file/pomodoro", generation: v1, task, badge: { text: "3", color: "primary", place: "title" } },
+    { op: "plugin.mark", plugin: "file/pomodoro", generation: v1, day: "2026-12-15", mark: { text: "✓", color: "primary" } },
+  ]);
   run(d, 12, [{ op: "plugin.install", plugin: "file/pomodoro", manifest: manifest("1.1.0"), file: v2, size: 10 }]);
   const k = () => d.plugins.get("file/pomodoro")!.package!;
-  expect([k().previous?.manifest.version, k().previous?.data, k().previous?.badges[task]?.text]).toEqual(["1.0.0", { count: 1 }, "3"]);
-  run(d, 13, [set(9), { op: "plugin.badge", plugin: "file/pomodoro", generation: v1, task, badge: null }]);
+  expect([k().previous?.manifest.version, k().previous?.data, k().previous?.badges[task]]).toEqual(["1.0.0", { count: 1 }, { text: "3", color: "primary", place: "title" }]);
+  const mark = (day: string, text: string): Op => ({ op: "plugin.mark", plugin: "file/pomodoro", generation: v1, day, mark: { text, color: "primary" } });
+  run(d, 13, [set(9), { op: "plugin.badge", plugin: "file/pomodoro", generation: v1, task, badge: null }, mark("2026-12-16", "✓")]);
 
   const rollback = (generation: string): Op => ({ op: "plugin.rollback", plugin: "file/pomodoro", generation });
   expect(() => run(d, 14, [rollback(v1)])).toThrow(Rejected);
   run(d, 14, [rollback(anew)]);
   expect([k().manifest.version, k().file, k().generation, k().declined, k().previous]).toEqual(["1.0.0", v1, anew, "1.1.0", undefined]);
-  expect([d.pluginData.get(dataKey("file/pomodoro", "count"))!.value, d.badges.get(badgeKey("file/pomodoro", task))!.text]).toEqual([1, "3"]);
+  expect([d.pluginData.get(dataKey("file/pomodoro", "count"))!.value, d.badges.get(badgeKey("file/pomodoro", task))]).toEqual([1, { plugin: "file/pomodoro", task, text: "3", color: "primary", place: "title" }]);
+  expect([...d.marks.values()]).toEqual([{ plugin: "file/pomodoro", day: "2026-12-15", text: "✓", color: "primary" }]);
   expect(() => run(d, 15, [set(2)])).toThrow(Rejected);
   expect(() => run(d, 15, [rollback(id(95))])).toThrow(new Rejected("conflict", "该插件无可退回的版本"));
+});
+
+test("going back to a version kept before marks were, as an older server or copy has it, takes the marks off", () => {
+  const manifest = (version: string): Manifest => ({ name: { en: "Pomodoro" }, description: { en: "Focus" }, author: { name: "A" }, version, api: "1.0", categories: ["focus"], icon: "icon.svg", screens: ["phone"], pages: [] });
+  const d = empty();
+  const [v1, v2] = [id(91), id(92)];
+  run(d, 10, [{ op: "plugin.install", plugin: "file/pomodoro", manifest: manifest("1.0.0"), file: v1, size: 10 }]);
+  run(d, 11, [{ op: "plugin.install", plugin: "file/pomodoro", manifest: manifest("1.1.0"), file: v2, size: 10 }]);
+  delete d.plugins.get("file/pomodoro")!.package!.previous!.marks;
+  run(d, 12, [{ op: "plugin.mark", plugin: "file/pomodoro", generation: v1, day: "2026-12-15", mark: { text: "✓", color: "primary" } }]);
+  run(d, 13, [{ op: "plugin.rollback", plugin: "file/pomodoro", generation: id(93) }]);
+  expect(d.marks.size).toBe(0);
 });
 
 test("a plugin whose version the blocklist has is not turned on", () => {
   const manifest: Manifest = { name: { en: "Pomodoro" }, description: { en: "Focus" }, author: { name: "A" }, version: "1.0.0", api: "1.0", categories: ["focus"], icon: "icon.svg", screens: ["phone"], pages: [] };
   const package_ = { manifest, file: id(90), size: 10, installed_at: 0, updated_at: 0, generation: id(90), blocked: { zh: "上传用户的事项" } };
-  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [{ id: "juniexd/pomodoro", on: "none", package: package_ }], plugin_data: [], plugin_badges: [], reminder_handles: [] });
-  expect(() => run(d, 1, [{ op: "plugin.enable", plugin: "juniexd/pomodoro", on: "all" }])).toThrow(new Rejected("invalid", "该插件在停用名单上，无法启用", "on"));
+  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [{ id: "juniexd/pomodoro", on: "none", package: package_ }], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] });
+  expect(() => run(d, 1, [{ op: "plugin.enable", plugin: "juniexd/pomodoro", on: "all" }])).toThrow(new Rejected("invalid", "该插件在停用名单上，无法启用"));
   run(d, 1, [{ op: "plugin.enable", plugin: "juniexd/pomodoro", on: "none" }]);
+});
+
+test("a plugin from GitHub keeps automatic updates turned off across versions; others have none to turn off", () => {
+  const manifest: Manifest = { name: { en: "Pomodoro" }, description: { en: "Focus" }, author: { name: "A" }, version: "1.0.0", api: "1.0", categories: ["focus"], icon: "icon.svg", screens: ["phone"], pages: [] };
+  const package_ = { manifest, file: id(90), size: 10, installed_at: 0, updated_at: 0, generation: id(90) };
+  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [{ id: "juniexd/pomodoro", on: "all", package: package_ }, { id: "file/pomodoro", on: "all", package: package_ }], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] });
+  run(d, 1, [{ op: "plugin.auto_update", plugin: "juniexd/pomodoro", on: false }]);
+  run(d, 2, [{ op: "plugin.install", plugin: "juniexd/pomodoro", manifest: { ...manifest, version: "1.1.0" }, file: id(91), size: 10 }]);
+  expect(d.plugins.get("juniexd/pomodoro")!.auto_update).toBe(false);
+  run(d, 3, [{ op: "plugin.auto_update", plugin: "juniexd/pomodoro", on: true }]);
+  expect("auto_update" in d.plugins.get("juniexd/pomodoro")!).toBe(false);
+  expect(() => run(d, 4, [{ op: "plugin.auto_update", plugin: "file/pomodoro", on: false }])).toThrow(new Rejected("invalid", "只有从 GitHub 安装的插件会自动更新"));
+  expect(() => run(d, 4, [{ op: "plugin.auto_update", plugin: "juniexd/none", on: false }])).toThrow(new Rejected("not_found", "未安装该插件"));
 });
 
 test("an imported plugin's permissions are agreed to as it is turned on, not as it is updated", () => {
   const manifest: Manifest = { name: { en: "Pomodoro" }, description: { en: "Focus" }, author: { name: "A" }, version: "1.0.0", api: "1.0", categories: ["focus"], icon: "icon.svg", screens: ["phone"], pages: [] };
   const package_ = { manifest, file: id(90), size: 10, installed_at: 0, updated_at: 0, generation: id(90), unconfirmed: true };
-  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [{ id: "file/pomodoro", on: "none", package: package_ }], plugin_data: [], plugin_badges: [], reminder_handles: [] });
+  const d = fromSnapshot({ folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [{ id: "file/pomodoro", on: "none", package: package_ }], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] });
   const newer = { ...manifest, version: "1.1.0" };
   run(d, 1, [{ op: "plugin.install", plugin: "file/pomodoro", manifest: newer, file: id(91), size: 10 }]);
   expect(d.plugins.get("file/pomodoro")!.package!.unconfirmed).toBe(true);

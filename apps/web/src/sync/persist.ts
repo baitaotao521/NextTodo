@@ -23,12 +23,14 @@ import type { Effect } from "../api/types/Effect";
 import type { Folder } from "../api/types/Folder";
 import type { Link } from "../api/types/Link";
 import type { MutationId } from "../api/types/MutationId";
+import type { PluginId } from "../api/types/PluginId";
 import type { Suggestion } from "../api/types/Suggestion";
 import type { Task } from "../api/types/Task";
 import type { User } from "../api/types/User";
 import type { Was } from "../api/types/Was";
 import { forgetAiConfig, forgetOtherAiConfigs } from "../ai";
 import { forgetDrafts, forgetOtherDrafts, withdrawn } from "./drafts";
+import { forgetDeviceData, forgetOtherDeviceData } from "../plugins/device-data";
 import { forgetNotices, forgetOtherNotices } from "../plugins/notices";
 import { forgetAdded, forgetOtherAdded } from "../added";
 import type { Copy, Pending, Saved } from "./store";
@@ -39,8 +41,11 @@ import { type OlderAttachment, type OlderDevice, type OlderFolder, type OlderSha
  * could not read; such a copy is downloaded afresh (docs/web.md#同步). 2: a time of a repeating task
  * done again on the same due date keeps a record each time, of which an earlier version kept one. 3: the
  * settings that go with the account (docs/ui/settings.md#跟着账号的设置), which an earlier version let by. 4: who
- * can only view a shared folder (docs/design/sharing.md), which an earlier version let by too. */
-export const COPY_FORMAT = 4;
+ * can only view a shared folder (docs/design/sharing.md), which an earlier version let by too. 5: how a
+ * reminder was handled (docs/design/dates.md) and plugins' marks on days (docs/design/plugins/runtime.md),
+ * changes of kinds an earlier version let by. 6: a folder shared from within a plugin's view-only one is
+ * as that one (docs/api.md#共享), which the server sent as an ordinary one before. */
+export const COPY_FORMAT = 6;
 
 let opened: Promise<IDBPDatabase> | undefined;
 export const db = () =>
@@ -159,8 +164,8 @@ type SavedEffect =
   | ({ kind: "task" } & Change<SavedTask>)
   | ({ kind: "folder" } & Change<SavedFolder>)
   | ({ kind: "completion" } & Link<SavedCompletion>);
-type SavedBase = Omit<Copy["base"], "tasks" | "folders" | "attachments" | "completions" | "ai_jobs" | "shares" | "devices" | "plugins" | "plugin_data" | "plugin_badges" | "reminder_handles"> &
-  Partial<Pick<Copy["base"], "ai_jobs" | "plugins" | "plugin_data" | "plugin_badges" | "reminder_handles">> & {
+type SavedBase = Omit<Copy["base"], "tasks" | "folders" | "attachments" | "completions" | "ai_jobs" | "shares" | "devices" | "plugins" | "plugin_data" | "plugin_badges" | "plugin_marks" | "reminder_handles"> &
+  Partial<Pick<Copy["base"], "ai_jobs" | "plugins" | "plugin_data" | "plugin_badges" | "plugin_marks" | "reminder_handles">> & {
     devices?: OlderDevice[];
     tasks: SavedTask[];
     folders: SavedFolder[];
@@ -179,7 +184,7 @@ type SavedCopy = Omit<Copy, "base" | "log"> & {
         shares?: undefined;
         people?: undefined;
       });
-  log: [MutationId, SavedEffect[]][];
+  log: [MutationId, SavedEffect[], (PluginId | null)?, number[]?][];
 };
 
 /** A copy saved by an earlier version, as one is now. Before folders could be shared, nothing was,
@@ -193,7 +198,8 @@ type SavedCopy = Omit<Copy, "base" | "log"> & {
  * none could, in the log too; before attachments could be saved back from a computer, each had the
  * file it was added with, in the log too; and before every app and browser was on the list of devices,
  * those on it said only whether they were the desktop app, in the log too; and before plugins, there were
- * none, those the server's upgrade set coming as it is connected to. */
+ * none, those the server's upgrade set coming as it is connected to. Before the log kept which plugin made a
+ * change, each in it is taken as the user's own, as the server tells undoing one apart (docs/design/plugins/folders.md). */
 function current(saved: SavedCopy, { id, username, display_name }: User): Copy {
   const looked = (f: SavedFolder): Folder => folder({ ...f, color: f.color ?? null, icon: f.icon ?? null });
   const recorded = (c: SavedCompletion): Completion => ({ ...c, again: c.again ?? 0 });
@@ -206,13 +212,14 @@ function current(saved: SavedCopy, { id, username, display_name }: User): Copy {
     plugins: saved.base.plugins ?? [],
     plugin_data: saved.base.plugin_data ?? [],
     plugin_badges: saved.base.plugin_badges ?? [],
+    plugin_marks: saved.base.plugin_marks ?? [],
     reminder_handles: saved.base.reminder_handles ?? [],
   };
   if (!saved.base.people) {
     const tasks = saved.base.tasks.map((t) => taskOf({ ...t, assignees: [], created_by: id, updated_by: id }));
     return { ...saved, base: { ...saved.base, ...kept, tasks, shares: [], people: [{ id, username, display_name }] }, log: [] };
   }
-  const log = saved.log.map(([m, effects]): [MutationId, Effect[]] => [
+  const log = saved.log.map(([m, effects, plugin = null, hidden = []]): [MutationId, Effect[], PluginId | null, number[]] => [
     m,
     effects.map((e) =>
       e.kind === "folder"
@@ -231,6 +238,8 @@ function current(saved: SavedCopy, { id, username, display_name }: User): Copy {
                     ? { ...e, before: e.before && device(e.before), after: e.after && device(e.after) }
                     : e,
     ),
+    plugin,
+    hidden,
   ]);
   return { ...saved, base: { ...saved.base, ...kept, tasks: saved.base.tasks.map(taskOf), shares: saved.base.shares.map(share) }, log };
 }
@@ -325,6 +334,7 @@ export async function forget(userId: string) {
   forgetDrafts(userId);
   forgetAiConfig(userId);
   forgetNotices(userId);
+  forgetDeviceData(userId);
   forgetAdded(userId);
   await forgetSynced(userId);
   const tx = (await db()).transaction(["files", "fileInfo"], "readwrite");
@@ -356,6 +366,7 @@ export async function forgetOthers(userId: string, kept: string[]) {
   forgetOtherDrafts([userId, ...kept]);
   forgetOtherAiConfigs([userId, ...kept]);
   forgetOtherNotices([userId, ...kept]);
+  forgetOtherDeviceData([userId, ...kept]);
   forgetOtherAdded([userId, ...kept]);
   const names = ["copies", "outbox", "files", "fileInfo"];
   const tx = (await db()).transaction(names, "readwrite");

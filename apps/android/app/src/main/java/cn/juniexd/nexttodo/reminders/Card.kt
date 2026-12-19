@@ -82,7 +82,9 @@ import cn.juniexd.nexttodo.Language
 import cn.juniexd.nexttodo.R
 import cn.juniexd.nexttodo.ui.LocalPalette
 import cn.juniexd.nexttodo.ui.NextTodoTheme
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -94,10 +96,10 @@ import kotlinx.coroutines.withContext
  * The reminder card (docs/android/reminders.md#弹窗提醒): a window over whatever is on screen, which needs only
  * the permission to draw over other apps; an activity started from the background would need HyperOS's
  * own permission too. It takes no focus, so touches around it and the back key go to the app below.
- * One reminder at a time, the others queued behind it. On the main thread.
+ * One reminder or plugin's notification at a time, the others queued behind it. On the main thread.
  */
 object Card {
-    private val queue = mutableStateListOf<Reminder>()
+    private val queue = mutableStateListOf<OnCard>()
 
     /** The card's window while it is open, what it composes in, and how to stop watching the reminders. */
     private class Open(val view: ComposeView, val owner: Owner, val unwatch: () -> Unit)
@@ -114,15 +116,27 @@ object Card {
     /** Changes go on after the card has gone. */
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** Shows `reminders` on the card, behind those on it already; one of a task there takes the place of
-     * the one before, as in the notification. */
-    fun show(context: Context, reminders: List<Reminder>) {
+    /** Shows `came` on the card, behind those on it already; one of a task there takes the place of the one
+     * before, as in the notification, and so does a plugin's of the same ID. */
+    fun show(context: Context, came: List<OnCard>) {
         now = LocalDateTime.now()
-        for (r in reminders) {
-            val i = queue.indexOfFirst { it.task == r.task }
-            if (i < 0) queue.add(r) else if (r.task != completing) queue[i] = r
+        for (c in came) {
+            val i = queue.indexOfFirst { same(it, c) }
+            if (i < 0) queue.add(c) else if (c !is Reminder || c.task != completing) queue[i] = c
         }
         if (queue.isNotEmpty() && window == null) open(Language.speaking(context.applicationContext))
+    }
+
+    /** Whether `a` and `b` take each other's place: of a task, or a plugin's of the same ID. */
+    private fun same(a: OnCard, b: OnCard) = when (a) {
+        is Reminder -> b is Reminder && a.task == b.task
+        is Reminders.Notice -> b is Reminders.Notice && a.key == b.key
+    }
+
+    /** Which it is, for the card to swap its content as another comes. */
+    private fun keyOf(c: OnCard) = when (c) {
+        is Reminder -> c.task
+        is Reminders.Notice -> "notice ${c.key}"
     }
 
     private fun open(context: Context) {
@@ -133,31 +147,46 @@ object Card {
         view.setContent {
             NextTodoTheme {
                 val first = queue.firstOrNull() ?: return@NextTodoTheme
-                AnimatedContent(first, contentKey = { it.task }, transitionSpec = { swap() }, label = "reminder") { r ->
-                    ReminderCard(
-                        r,
-                        now,
-                        more = queue.size - 1,
-                        snoozeFirst = false,
-                        close = ::close,
-                        open = {
-                            openTask(context, r.task)
-                            close()
-                        },
-                        complete = {
-                            completing = r.task
-                            complete(context, r)
-                        },
-                        snooze = {
-                            snooze(context, r, it)
-                            next(r.task)
-                        },
-                        dismiss = {
-                            dismiss(context, r)
-                            next(r.task)
-                        },
-                        next = { next(r.task) },
-                    )
+                AnimatedContent(first, contentKey = ::keyOf, transitionSpec = { swap() }, label = "reminder") { c ->
+                    when (c) {
+                        is Reminders.Notice -> NoticeCard(
+                            c,
+                            more = queue.size - 1,
+                            close = ::close,
+                            open = { url ->
+                                openNotice(context, url)
+                                close()
+                            },
+                            dismiss = {
+                                Reminders.dismiss(context, c)
+                                next(c)
+                            },
+                        )
+                        is Reminder -> ReminderCard(
+                            c,
+                            now,
+                            more = queue.size - 1,
+                            snoozeFirst = false,
+                            close = ::close,
+                            open = {
+                                openTask(context, c.task)
+                                close()
+                            },
+                            complete = {
+                                completing = c.task
+                                complete(context, c)
+                            },
+                            snooze = {
+                                snooze(context, c, it)
+                                next(c)
+                            },
+                            dismiss = {
+                                dismiss(context, c)
+                                next(c)
+                            },
+                            next = { next(c) },
+                        )
+                    }
                 }
             }
         }
@@ -174,8 +203,8 @@ object Card {
         window = Open(view, owner, Reminders.watch(context) { retain(context) })
     }
 
-    private fun next(task: String) {
-        queue.removeAll { it.task == task }
+    private fun next(c: OnCard) {
+        queue.removeAll { same(it, c) }
         completing = null
         if (queue.isEmpty()) close()
     }
@@ -183,13 +212,22 @@ object Card {
     /** Keeps the card as the reminders are: takes off what is done, deleted, moved or put off since,
      * from the notification, the widget or the app, and shows the rest as they are now, waiting for
      * another task say. Done once more from the card, a repeating task would move on twice; one that
-     * has come to wait would skip what the app asks first. */
+     * has come to wait would skip what the app asks first. A plugin's notification goes as its plugin
+     * cancels it, schedules it anew or is turned off, and shows as it is now, its content hidden say. */
     private fun retain(context: Context) {
         now = LocalDateTime.now()
         for (i in queue.indices.reversed()) {
-            // Of the same time: the next may have a reminder at the same moment.
-            val r = Reminders.shown(context, queue[i].task, queue[i].at)?.takeIf { it.occurrence == queue[i].occurrence }
-            if (r != null) queue[i] = r else if (queue[i].task != completing) queue.removeAt(i)
+            when (val c = queue[i]) {
+                is Reminder -> {
+                    // Of the same time: the next may have a reminder at the same moment.
+                    val r = Reminders.shown(context, c.task, c.at)?.takeIf { it.occurrence == c.occurrence }
+                    if (r != null) queue[i] = r else if (c.task != completing) queue.removeAt(i)
+                }
+                is Reminders.Notice -> {
+                    val n = Reminders.notice(context, c.key, c.made)
+                    if (n != null) queue[i] = n else queue.removeAt(i)
+                }
+            }
         }
         if (queue.isEmpty()) close()
     }
@@ -205,9 +243,9 @@ object Card {
         completing = null
     }
 
-    /** Puts `r` off `minutes`, on the user's other devices too. */
-    fun snooze(context: Context, r: Reminder, minutes: Int) {
-        val until = Reminders.snooze(context, r, minutes)
+    /** Puts `r` off `until` (ms), on the user's other devices too. */
+    fun snooze(context: Context, r: Reminder, until: Long) {
+        Reminders.snooze(context, r, until)
         background.launch { Changes.handle(context, r, until) }
     }
 
@@ -228,6 +266,12 @@ object Card {
 
     fun openTask(context: Context, task: String) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("nexttodo://task/$task"), context, AppActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Opens `url`, a plugin's notification's or its button's, as tapping it in the notification does: the app
+     * hands it to the plugin's background. */
+    private fun openNotice(context: Context, url: String) {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), context, AppActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** What a window outside any activity needs to compose in. */
@@ -317,7 +361,7 @@ class SnoozeActivity : ComponentActivity() {
 }
 
 /** How long a task done stays on the card, as in the app (`apps/web/src/views/marks.tsx`). */
-private const val LINGER_MS = 900L
+private const val LINGER_MS = 1200L
 
 /** Swaps what the card shows, its size changed at once: the card's window is as big as the card, and
  * resized a frame at a time it jumped up and down on HyperOS (reported 2026-12-03). */
@@ -336,7 +380,7 @@ private fun ReminderCard(
     close: () -> Unit,
     open: () -> Unit,
     complete: () -> Unit,
-    snooze: (minutes: Int) -> Unit,
+    snooze: (until: Long) -> Unit,
     dismiss: () -> Unit,
     next: () -> Unit,
 ) {
@@ -410,6 +454,44 @@ private fun ReminderCard(
     }
 }
 
+/** The card for plugin notification `n`, `more` behind it: whose it is and what it says, “知道了”, and its buttons
+ * or “打开”. `open` opens its page by the address it or a button has, as the notification does; `dismiss` lets it
+ * go; `close` takes the card away. Buttons as long as the plugin wrote them end in an ellipsis. */
+@Composable
+private fun NoticeCard(n: Reminders.Notice, more: Int, close: () -> Unit, open: (url: String) -> Unit, dismiss: () -> Unit) {
+    Surface(
+        Modifier.fillMaxWidth().padding(12.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 6.dp,
+    ) {
+        Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { open(n.open) }.padding(horizontal = 4.dp, vertical = 10.dp)) {
+                    n.from?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Text(n.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface)
+                    if (n.body.isNotEmpty()) Text(n.body, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                if (more > 0) Text(pluralStringResource(R.plurals.more, more, more), Modifier.padding(top = 14.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(close) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close)) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp), Arrangement.spacedBy(8.dp)) {
+                TextButton(dismiss) { Text(stringResource(R.string.got_it)) }
+                Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    val actions = n.actions?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty()
+                    if (actions.isEmpty()) Button({ open(n.open) }) { Text(stringResource(R.string.open)) }
+                    for ((i, a) in actions.withIndex()) {
+                        val label = @Composable { Text(a.getString("title"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        val tap = { open(a.getString("open")) }
+                        if (i == actions.lastIndex) Button(tap, Modifier.weight(1f, fill = false)) { label() } else FilledTonalButton(tap, Modifier.weight(1f, fill = false)) { label() }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** The circle of a task, as in the app's lists: done, a tick on a filled circle; waiting, in grey. */
 @Composable
 private fun Check(ready: Boolean, done: Boolean, modifier: Modifier) {
@@ -424,20 +506,24 @@ private fun Check(ready: Boolean, done: Boolean, modifier: Modifier) {
     }
 }
 
-/** How long to put a reminder off: the usual choices, or a number of minutes or hours, up to a day. */
+/** How long to put a reminder off: the usual choices, 09:00 tomorrow, or a number of minutes or hours, up to a day. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SnoozeOptions(snooze: (minutes: Int) -> Unit) {
+private fun SnoozeOptions(snooze: (until: Long) -> Unit) {
     var custom by remember { mutableStateOf(false) }
     var hours by remember { mutableStateOf(false) }
     var minutes by remember { mutableIntStateOf(10) }
     var hourCount by remember { mutableIntStateOf(2) }
+    val later = { m: Int -> snooze(System.currentTimeMillis() + m * 60_000L) }
     AnimatedContent(custom, Modifier.fillMaxWidth(), transitionSpec = { swap() }, label = "snooze") { c ->
         if (!c) {
             FlowRow(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 for (minutes in listOf(15, 30, 60, 180)) {
                     val label = if (minutes < 60) pluralStringResource(R.plurals.minutes, minutes, minutes) else pluralStringResource(R.plurals.hours, minutes / 60, minutes / 60)
-                    FilledTonalButton({ snooze(minutes) }) { Text(label) }
+                    FilledTonalButton({ later(minutes) }) { Text(label) }
+                }
+                FilledTonalButton({ snooze(LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()) }) {
+                    Text(stringResource(R.string.snooze_tomorrow))
                 }
                 FilledTonalButton({ custom = true }) { Text(stringResource(R.string.custom)) }
             }
@@ -451,7 +537,7 @@ private fun SnoozeOptions(snooze: (minutes: Int) -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth().padding(end = 8.dp), Arrangement.End) {
-                Button({ snooze(if (hours) hourCount * 60 else minutes) }) { Text(stringResource(R.string.ok)) }
+                Button({ later(if (hours) hourCount * 60 else minutes) }) { Text(stringResource(R.string.ok)) }
             }
         }
     }

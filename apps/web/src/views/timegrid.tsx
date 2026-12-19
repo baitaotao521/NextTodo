@@ -2,19 +2,18 @@
 // when it starts that day if it does, and what is due on a day alone above them; a tap on an empty cell
 // picks it to add to.
 
-import { Plus } from "lucide-react";
 import { type ComponentProps, type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { completionKey } from "../domain/apply";
 import { lateness } from "../domain/calendar";
 import { day, isoTime, monthDay, weekdayLong, weekdayName, weekdayOf } from "../domain/dates";
-import { type Block, type Piece, firstLook, layOut, opensAt, slotOf, slotTime, spanOf, timed, weekBlocks } from "../domain/timegrid";
+import { type Block, type Piece, firstLook, fit, laneSpans, layOut, opensAt, slotOf, slotTime, spanOf, spansBetween, timed, weekBlocks } from "../domain/timegrid";
 import { useCalendarShows } from "../next-filter";
 import { useMarked } from "./tags";
 import { useView } from "../session";
 import { Modal } from "../ui/feedback";
 import { useWideWindow } from "../ui/hooks";
-import { Icon } from "../ui/icons";
+import { Icon, Plus } from "../ui/icons";
 import { ContextMenu } from "../ui/menu";
 import { blockTint } from "../ui/tint";
 import { useTaskActions } from "./actions";
@@ -35,7 +34,7 @@ const AROUND = 4;
 const NEAR_NOW = 20;
 
 /** A block's key among a day's. */
-export const keyOf = (b: Block) => (b.record ? `record ${completionKey(b.record)}` : `${b.later ? "later" : "task"} ${b.task.id}`);
+export const keyOf = (b: Block) => (b.record ? `record ${completionKey(b.record)}` : `${b.later ? "later" : "task"} ${b.task.id}${b.part ? ` ${b.part}` : ""}`);
 
 /** Where a block goes: over half hours `[from, to)`, `i`th of `k` side by side. */
 const place = (from: number, to: number, i: number, k: number): CSSProperties => ({
@@ -102,6 +101,11 @@ export function TimeGrid({
   const minutes = now.getHours() * 60 + now.getMinutes();
   const thisWeek = days.includes(today);
   const fits = wide ? 3 : 2;
+  // Spans of dates, and of a day or more, across the row of whole days, a line left in each day for its own
+  // or how many more, as the month with titles has them; all of them once it is opened.
+  const spans = spansBetween(board, days[0], days[days.length - 1], now, shows, false);
+  const folded = laneSpans(spans, days, fits - 1);
+  const { lanes } = allDay ? laneSpans(spans, days, Infinity) : folded;
   // Opening a task from the panel closes it.
   const fromPanel: RowActions = { ...actions, open: (t) => (setCell(null), actions.open(t)) };
   // Gone with the week it is in, or once nothing is left in it.
@@ -151,14 +155,21 @@ export function TimeGrid({
         <div className="tg-row tg-allday">
           <span className="tg-gutter">{tr("全天")}</span>
           {days.map((d) => {
-            const list = week.get(d)!.filter((b) => !b.time);
-            const more = list.length > fits;
+            const list = week.get(d)!.filter((b) => !b.time && !b.across);
+            // As many as fit folded: the bars, then those of the day alone, the last line how many more.
+            const [bars, hidden] = [folded.lanes.get(d)!, folded.over.get(d) ?? 0];
+            const left = fits - bars.length;
+            const { shown, merged } = hidden ? { shown: list.slice(0, left - 1), merged: list.slice(left - 1) } : fit(list, left);
+            const more = merged.length + hidden;
             return (
               <div key={d} className="tg-cell" data-day={d} data-allday="" onClick={(e) => onDay(e) && onPick(d)}>
-                {(more && !allDay ? list.slice(0, fits - 1) : list).map((b) => blockButton(b))}
-                {more && (
+                {lanes.get(d)!.map((p, lane) =>
+                  p ? <SpanBar key={`${keyOf(p.span.block)} ${p.span.to}`} piece={p} now={now} actions={actions} precise tabIndex={0} /> : <span key={`lane ${lane}`} className="tg-lane" aria-hidden />,
+                )}
+                {(allDay ? list : shown).map((b) => blockButton(b))}
+                {more > 0 && (
                   <button type="button" className="tg-label more" onClick={(e) => (e.stopPropagation(), setAllDay(!allDay))}>
-                    {allDay ? tr("收起") : `+${list.length - fits + 1}`}
+                    {allDay ? tr("收起") : `+${more}`}
                   </button>
                 )}
               </div>
@@ -220,12 +231,12 @@ export function TimeGrid({
       </div>
       {cell && inCell && (
         <Modal title={`${dayName(cell.date)} ${slotTime(cell.from)}–${cell.to === 48 ? "24:00" : slotTime(cell.to)}`} onClose={() => setCell(null)}>
-          <div className="group">
+          <div className="group tasks">
             {inCell.map((b) =>
               b.later ? (
-                <Occurrence key={keyOf(b)} task={b.task} meta={tr("{{time}} · 之后的一次", { time: b.time })} onOpen={() => fromPanel.open(b.task)} />
+                <Occurrence path key={keyOf(b)} task={b.task} meta={tr("{{time}} · 之后的一次", { time: b.time })} onOpen={() => fromPanel.open(b.task)} />
               ) : b.record ? (
-                <Occurrence key={keyOf(b)} done task={b.task} meta={tr("{{time}} · 完成一次 · {{v1}}", { time: b.time, v1: lateness(b.record) })} onOpen={() => fromPanel.open(b.task)} />
+                <Occurrence path key={keyOf(b)} done task={b.task} meta={tr("{{time}} · 完成一次 · {{v1}}", { time: b.time, v1: lateness(b.record) })} onOpen={() => fromPanel.open(b.task)} />
               ) : (
                 <TaskRow key={keyOf(b)} task={b.task} board={board} now={now} path theirs={b.theirs} dueTimeOnly selected={selected === b.task.id} actions={fromPanel} />
               ),
@@ -275,8 +286,9 @@ export function SpanBar({ piece, now, actions, precise, tabIndex }: { piece: Pie
 function BlockButton({ block, label, onOpen, ...rest }: { block: Block; label: boolean; onOpen(): void } & ComponentProps<"button">) {
   const color = useTaskColor();
   const { board } = useView();
-  // Its edges dragged, longer or shorter (docs/ui/drag.md): the task as it is.
-  const edges = !label && !block.later && !block.record && sizable(board, block.task);
+  // Its edges dragged, longer or shorter (docs/ui/drag.md): the task as it is; of a span ending the next day,
+  // where its piece starts or ends it.
+  const edges = !label && !block.later && !block.record && sizable(board, block.task, block.part);
   const look = blockTint(`${label ? "tg-label" : "tg-block"} ${block.look}${block.theirs ? " theirs" : ""}`, color(block.task));
   return (
     <button
@@ -287,17 +299,14 @@ function BlockButton({ block, label, onOpen, ...rest }: { block: Block; label: b
       title={block.task.title}
       // Dragged to another day or time (docs/ui/drag.md): the task as it is, not another time of it.
       data-task={block.later || block.record ? undefined : block.task.id}
+      data-part={block.part}
       onClick={(e) => (e.stopPropagation(), onOpen())}
     >
       <span key={block.task.title} ref={label ? undefined : fitTitle}>
         {block.task.title}
       </span>
-      {edges && (
-        <>
-          <span className="tg-edge" data-edge="top" aria-hidden />
-          <span className="tg-edge" data-edge="bottom" aria-hidden />
-        </>
-      )}
+      {edges && block.part !== "tail" && <span className="tg-edge" data-edge="top" aria-hidden />}
+      {edges && block.part !== "head" && <span className="tg-edge" data-edge="bottom" aria-hidden />}
     </button>
   );
 }

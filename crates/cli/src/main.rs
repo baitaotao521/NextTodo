@@ -11,7 +11,7 @@ mod server;
 use crate::args::*;
 use crate::files::{attach, download, export, import, install};
 use crate::mcp::mcp;
-use crate::server::{Config, LOCAL, Server, connect, read_config, write_config};
+use crate::server::{Call, Config, LOCAL, Server, connect, read_config, write_config};
 use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use nexttodo_core::{i18n, tr};
@@ -43,18 +43,18 @@ fn here(args: &mut Value) {
 
 /// Calls read tool `name` and prints what it gives.
 fn read(name: &str, args: Value, out: &Out) -> anyhow::Result<()> {
-    call(name, None, args, out)
+    call(name, Call::Read, args, out)
 }
 
 /// Calls write tool `name`, which makes one change, and prints what it did.
 fn write(name: &str, args: Value, out: &Out) -> anyhow::Result<()> {
-    call(name, Some(&out.change()), args, out)
+    call(name, Call::Write(&out.change()), args, out)
 }
 
-fn call(name: &str, change: Option<&str>, mut args: Value, out: &Out) -> anyhow::Result<()> {
+fn call(name: &str, kind: Call, mut args: Value, out: &Out) -> anyhow::Result<()> {
     here(&mut args);
     let (server, token) = connect()?;
-    let (text, data) = server.tool(name, &token, change, &args)?;
+    let (text, data) = server.tool(name, &token, kind, &args)?;
     if out.json {
         println!("{}", serde_json::to_string_pretty(&data)?);
     } else {
@@ -182,7 +182,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Login(args) => login(args),
         Command::Tree => read("tree", json!({}), j),
         Command::Ls(LsArgs { folder, all, limit }) => read("list", json!({ "folder": folder, "all": all, "limit": limit }), j),
-        Command::Next(NextArgs { folders, tags, within, limit }) => {
+        Command::Next(NextArgs { folders, tags, within, limit, plugins }) => {
             let mut args = json!({ "limit": limit });
             // Only with a filter: servers before it turn down arguments they don't know.
             if let Some(folders) = folders {
@@ -194,9 +194,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             if let Some(days) = within {
                 args["within"] = days.into();
             }
+            if !plugins.is_empty() {
+                args["plugins"] = plugins.into();
+            }
             read("next", args, j)
         }
-        Command::Agenda(AgendaArgs { from, days, done, folders, tags }) => {
+        Command::Agenda(AgendaArgs { from, days, done, folders, tags, plugins }) => {
             let mut args = json!({ "days": days, "folders": folders });
             if !tags.is_empty() {
                 args["tags"] = tags.into();
@@ -208,7 +211,23 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             if done {
                 args["done"] = true.into();
             }
+            if !plugins.is_empty() {
+                args["plugins"] = plugins.into();
+            }
             read("agenda", args, j)
+        }
+        Command::Recap(RecapArgs { from, to, folders, tags }) => {
+            let mut args = json!({ "folders": folders });
+            if !tags.is_empty() {
+                args["tags"] = tags.into();
+            }
+            if let Some(from) = from {
+                args["from"] = from.into();
+            }
+            if let Some(to) = to {
+                args["to"] = to.into();
+            }
+            read("recap", args, j)
         }
         Command::Show(ShowArgs { task }) => read("show", json!({ "task": task }), j),
         Command::Search(SearchArgs { query, limit }) => read("search", json!({ "query": query.join(" "), "limit": limit }), j),
@@ -231,15 +250,22 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             let on = if on.len() == 1 { Value::from(on.remove(0)) } else { Value::from(on) };
             write("enable", json!({ "plugin": plugin, "on": on }), j)
         }
+        Command::Scope(ScopeArgs { plugin, folders }) => {
+            let folders = if folders.is_empty() { Value::Null } else { Value::from(folders) };
+            write("scope", json!({ "plugin": plugin, "folders": folders }), j)
+        }
+        Command::AutoUpdate(AutoUpdateArgs { plugin, state }) => write("auto_update", json!({ "plugin": plugin, "on": state == "on" }), j),
         Command::Install(InstallArgs { from, on }) => install(&from, on, j),
         Command::Rollback(RollbackArgs { plugin }) => write("rollback", json!({ "plugin": plugin }), j),
         Command::Uninstall(UninstallArgs { plugin, keep_data }) => {
             write("uninstall", json!({ "plugin": plugin, "keep_data": keep_data }), j)
         }
-        Command::PluginData(PluginDataArgs { plugin }) => read("plugin_data", json!({ "plugin": plugin }), j),
-        Command::PluginSet(PluginSetArgs { plugin, key, value }) => {
-            let value: Value = serde_json::from_str(&value).map_err(|e| anyhow!(tr!("值不是有效的 JSON：{{e}}", e = e)))?;
-            write("plugin_set", json!({ "plugin": plugin, "key": key, "value": value }), j)
+        Command::PluginRun(PluginRunArgs { plugin, action, args }) => {
+            let args: Value = match args {
+                Some(a) => serde_json::from_str(&a).map_err(|e| anyhow!(tr!("参数不是有效的 JSON：{{e}}", e = e)))?,
+                None => json!({}),
+            };
+            call("plugin_run", Call::Run, json!({ "plugin": plugin, "action": action, "args": args }), j)
         }
         Command::Device(DeviceArgs { device, name, no_name, note, no_note }) => {
             let mut args = json!({ "device": device });
@@ -253,8 +279,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             write("device", args, j)
         }
         Command::Lock(LockArgs { device, unlock }) => write("lock", json!({ "device": device, "unlock": unlock }), j),
-        Command::Usage(UsageArgs { days, kind, model, before }) => {
-            read("ai_usage", json!({ "days": days, "kind": kind, "model": model, "before": before }), j)
+        Command::Usage(UsageArgs { days, kind, plugin, model, before }) => {
+            read("ai_usage", json!({ "days": days, "kind": kind, "plugin": plugin, "model": model, "before": before }), j)
         }
         Command::Prefs(PrefsArgs {
             language,

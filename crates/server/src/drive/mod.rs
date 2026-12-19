@@ -175,6 +175,7 @@ pub struct Status {
 }
 
 /// Who makes a change: `Actor`, owned.
+#[derive(Clone)]
 pub(crate) struct Maker {
     pub user: String,
     pub token_id: String,
@@ -183,7 +184,7 @@ pub(crate) struct Maker {
 
 impl Maker {
     pub(crate) fn actor(&self) -> Actor<'_> {
-        Actor { user: &self.user, token_id: &self.token_id, via: self.via.as_deref() }
+        Actor { user: &self.user, token_id: &self.token_id, via: self.via.as_deref(), plugin: None }
     }
 }
 
@@ -286,38 +287,21 @@ pub(crate) type StepFn = Box<dyn Fn(&Connection, &Actor, i64) -> Result<Option<(
 enum Work {
     Mutation {
         mutation: Mutation,
+        /// The agent of the run of a plugin's action it was made in, found as it came.
+        agent: Option<String>,
         answer: Answer<Applied>,
     },
     /// A write tool, built anew each time it is tried: from the data as it is then.
-    Tool {
-        id: MutationId,
-        build: WriteFn,
-        local: Option<Now>,
-        answer: Answer<Output>,
-    },
+    Tool { id: MutationId, build: WriteFn, local: Option<Now>, answer: Answer<Output> },
     /// Answered whether it applied.
-    Step {
-        id: MutationId,
-        make: StepFn,
-        answer: Answer<bool>,
-    },
+    Step { id: MutationId, make: StepFn, answer: Answer<bool> },
     /// A note for AI organizing.
-    Note {
-        folder_id: Option<FolderId>,
-        text: NoteText,
-        answer: Answer<()>,
-    },
+    Note { folder_id: Option<FolderId>, text: NoteText, answer: Answer<()> },
     /// AI configs synced through the drive, or none to clear them; those without a key take the one
     /// kept for them as they are put in place.
-    AiSettings {
-        settings: Option<ai::settings::Synced>,
-        answer: Answer<()>,
-    },
+    AiSettings { settings: Option<ai::settings::Synced>, answer: Answer<()> },
     /// Clearing the files no attachment has used since before `before`.
-    Purge {
-        before: i64,
-        answer: Answer<()>,
-    },
+    Purge { before: i64, answer: Answer<()> },
 }
 
 impl Request {
@@ -456,9 +440,10 @@ impl Drive {
         &self,
         maker: Maker,
         mutation: Mutation,
+        agent: Option<String>,
         deadline: Option<Instant>,
     ) -> impl Future<Output = Result<Applied, ApiError>> + use<> {
-        self.queue(maker, |answer| Work::Mutation { mutation, answer }).answered(deadline)
+        self.queue(maker, |answer| Work::Mutation { mutation, agent, answer }).answered(deadline)
     }
 
     /// Queues write tool `build` as change `id`, as `mutate` does: answered as the tool answers once its

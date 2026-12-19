@@ -28,6 +28,10 @@ object WebUpdate {
 
     private val busy = AtomicBoolean(false)
 
+    /** The native version of the first builds that keep the session in one entry (docs/android.md#更新): one
+     * before it keeps it as this app no longer reads it, and runs signed out. */
+    private const val SESSION_WHOLE = 153
+
     private fun prefs(context: Context) = context.getSharedPreferences("WebUpdate", Context.MODE_PRIVATE)
     private fun builds(context: Context) = File(context.filesDir, "web")
 
@@ -108,7 +112,7 @@ object WebUpdate {
             val version = info.getString("version").takeIf { it.matches(Regex("[0-9a-f]{7,40}")) } ?: throw Unavailable("the version given is not a commit")
             val prefs = prefs(context)
             val known = setOf(running, prefs.getString("staged", null)) + prefs.getStringSet("bad", null).orEmpty()
-            if (version in known || info.getInt("native") > BuildConfig.NATIVE) return@withContext null
+            if (version in known || info.getInt("native") !in SESSION_WHOLE..BuildConfig.NATIVE) return@withContext null
             val part = File(context.filesDir, "web-part").apply { deleteRecursively() }
             val files = info.getJSONArray("files")
             for (i in 0 until files.length()) {

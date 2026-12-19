@@ -49,6 +49,7 @@
 | renamed | TEXT，可空 | 会话：用户在[已登录的设备](ui/settings.md)里改的名字，有就用它代替 `name` |
 | scope | TEXT | `read` 或 `write`；会话总是 `write`，日历订阅总是 `read` |
 | secret_hash | BLOB UNIQUE | 令牌明文的 SHA-256 |
+| origin | TEXT，可空 | 会话：登录时页面的 `Origin`，网页的同步连接据此认 Cookie，见 [API](api.md#同步协议)；不是从网页登录的、加这一列以前登录的为空 |
 | created_at / last_used_at | INTEGER | |
 
 ### folders
@@ -60,13 +61,16 @@
 | parent_id | TEXT → folders，可空 | 空表示在根目录；删除父文件夹时级联删除 |
 | name | TEXT | 1–100 字，单行，不含 `/` 和控制字符 |
 | sort_key | TEXT | 同一层内的顺序 |
-| sort_by | TEXT，可空 | 里面事项的[排序方式](design.md#排序)：`due`（截止）、`start`（开始）、`created`（创建时间）；空是自定义，按手动顺序 |
+| sort_by | TEXT，可空 | 里面事项的[排序方式](design.md#排序)：`due`（截止）、`start`（可做时间）、`created`（创建时间）；空是自定义，按手动顺序 |
 | color | TEXT，可空 | [颜色](ui.md#文件夹的颜色和图标)：预设的 `red`、`orange`、`amber`、`yellow`、`lime`、`green`、`teal`、`cyan`、`blue`、`indigo`、`purple`、`pink`、`brown`、`gray`，或自己调的 `#rrggbb`（写的时候大小写都行，存成小写）；空表示默认 |
 | icon | TEXT，可空 | [图标](ui.md#文件夹的颜色和图标)：`briefcase`、`graduation-cap`、`book`、`pen`、`file`、`laptop`、`code`、`flask`、`calculator`、`lightbulb`、`target`、`house`、`cart`、`utensils`、`coffee`、`shirt`、`baby`、`paw`、`heart`、`gift`、`dumbbell`、`bike`、`heart-pulse`、`pill`、`wallet`、`piggy-bank`、`plane`、`car`、`map-pin`、`music`、`camera`、`palette`、`gamepad`、`star`、`flag`、`rocket`、`trophy`、`wrench`、`leaf`、`users`，依次是界面上那 40 个图标；空表示默认 |
 | description | TEXT | [描述](design.md#文件夹)，Markdown，最长 20000 字；除换行和制表符外不含控制字符；空字符串表示没有 |
+| plugin | TEXT，可空 | [插件的文件夹](design/plugins/folders.md)：建它的插件的 ID，只在插件建的那一层上，里面的子文件夹和事项随它 |
+| access | TEXT，可空 | 插件以外的人能做什么：`edit`、`view`、`hidden`；有 `plugin` 时才有 |
+| show | TEXT，可空 | `edit`、`view` 的里面的事项出现在哪里：JSON 数组，`tree`、`next`、`calendar`、`reminders` 里的几个；空是全部 |
 | created_at / updated_at | INTEGER | |
 
-同一个用户同一层的文件夹不重名：唯一索引 `(owner_id, coalesce(parent_id, ''), name)`。
+同一个用户同一层的文件夹不重名：唯一索引 `(owner_id, coalesce(parent_id, ''), CASE WHEN access = 'hidden' OR instr(show, '"tree"') = 0 THEN plugin ELSE '' END, name)`，根目录里插件 `hidden` 和不在文件夹树里的文件夹只和同一个插件这样的比。
 
 ### tasks
 
@@ -80,13 +84,16 @@
 | description | TEXT | Markdown，最长 20000 字；除换行和制表符外不含控制字符 |
 | done_at | INTEGER，可空 | 空表示待办，有值是结束的时间 |
 | dropped | INTEGER | [放弃](design.md#放弃)了为 1，否则为 0；为 1 时 `done_at` 有值，是放弃的时间 |
-| start_date | TEXT，可空 | [开始时间](design/dates.md#开始时间)的日期，没到时事项等着；有 `due_date` 时开始不能晚于截止 |
-| start_time | TEXT，可空 | 开始的几点几分，只能在有 `start_date` 时设置；没有时从那天 0 点开始 |
-| start_reminders | TEXT，可空 | 按开始时间算的[提醒](design/dates.md#提醒)，JSON 列表，写法同 `reminders`；只能在有 `start_date` 时设置，提前多久的要有 `start_time`；没有时为空 |
+| start_date | TEXT，可空 | [可做时间](design/dates.md#可做时间)的日期，没到时事项等着；有 `due_date` 时不能晚于截止。它原来叫开始时间，列名和 API 的 `start` 沿用旧名：不是时段的开始（那是 `due_from_date`），改名会改掉已有字段的意思，见[可做时间](design/dates.md#可做时间) |
+| start_time | TEXT，可空 | 可做时间的几点几分，只能在有 `start_date` 时设置；没有时从那天 0 点起 |
+| start_reminders | TEXT，可空 | 按可做时间算的[提醒](design/dates.md#提醒)，JSON 列表，写法同 `reminders`；只能在有 `start_date` 时设置，提前多久的要有 `start_time`；没有时为空 |
 | remind_at | TEXT，可空 | 指定时间的提醒，JSON 列表 `[{date, time}]`，按时刻先后排、不重复；没有时为空 |
 | tags | TEXT，可空 | [标签](design/tags.md)，JSON 列表，按加上的先后排、不重复，最多 10 个；没有时为空 |
 | due_date | TEXT，可空 | |
 | due_time | TEXT，可空 | 只能在有 `due_date` 时设置 |
+| due_from_date | TEXT，可空 | [时段](design/dates.md#时段)的开始那天，API 的 `due.from`；只能在有 `due_date`、没有 `due_after` 时设置，早于截止 |
+| due_from_time | TEXT，可空 | 时段开始的几点几分：没有 `due_from_date` 时为空；有时，有 `due_time` 就必须有、没有就不能有，同一天的早于 `due_time` |
+| due_from_reminders | TEXT，可空 | 按时段的开始算的[提醒](design/dates.md#提醒)，JSON 列表，写法同 `reminders`；只能在有 `due_from_date` 时设置；没有时为空 |
 | reminders | TEXT，可空 | 按截止时间算的[提醒](design/dates.md#提醒)，JSON 列表，写法同 [API](api.md) 的 `reminders`；提前多久的只能在有 `due_time` 时设置；没有提醒时为空 |
 | repeat_every | INTEGER，可空 | [重复](design/repeat.md#重复)的间隔数，1–365；只能在有 `due_date` 时设置 |
 | repeat_unit | TEXT，可空 | `day`、`week` 或 `month` |
@@ -100,7 +107,7 @@
 | paused | INTEGER | [暂停](design/repeat.md#暂停)了为 1，否则为 0；为 1 时要有重复、没结束 |
 | repeat_moved_from | TEXT，可空 | [仅修改本次](design/repeat.md#重复)时这一次原来的截止日期，下一次从它往后推；只能在 `repeat_from` 为 `due` 时设置 |
 | due_after | TEXT，可空 | [前置完成后几天内](design/dates.md#前置完成后的截止)截止，JSON，写法同 [API](api.md#前置完成后的截止) 的 `due_after`；有它时 `due_date` 等几列是它给的截止时间，前置没都完成时为空 |
-| unlocked_on | TEXT，可空 | 前置都完成的那天，截止日期从它（或更晚的 `start_date`）算起；只能在有 `due_after` 时设置 |
+| unlocked_on | TEXT，可空 | 前置都完成的那天，截止日期从它（或更晚的可做时间 `start_date`）算起；只能在有 `due_after` 时设置 |
 | completion_count | INTEGER，可空 | 重复的事项[完成过几次](design/repeat.md#重复)，至少 1；从没完成过时为空。结束重复并完成不算 |
 | last_completed | TEXT，可空 | 最近一次完成的日期（完成那台设备上的当天） |
 | sort_key | TEXT | 文件夹内的手动顺序 |
@@ -108,7 +115,7 @@
 | created_by / updated_by | TEXT | 添加和最后修改它的用户 ID，共享的文件夹里可能不是主人 |
 | created_via / updated_via | TEXT，可空 | 用 API 令牌改动时记令牌名，AI 整理添加的记“AI 整理”；本人在设备上改动时为空 |
 
-`(owner_id, number)` 唯一。重复的三列同时有值或同时为空，已完成的事项（`done_at` 有值）不能有。开始、截止、提醒和重复的约束同时用 `CHECK` 写在表上（三种提醒加起来最多 100 个），`completion_count` 和 `last_completed` 也一样同时有值或同时为空。
+`(owner_id, number)` 唯一。重复的三列同时有值或同时为空，已完成的事项（`done_at` 有值）不能有。开始、截止、提醒和重复的约束同时用 `CHECK` 写在表上（四种提醒加起来最多 100 个），`completion_count` 和 `last_completed` 也一样同时有值或同时为空。
 
 ### completions
 
@@ -120,6 +127,7 @@
 | due_date | TEXT | 完成的是截止在哪天的那一次 |
 | again | INTEGER | 这一次在这一回以前完成过几回：第一回是 0，同一次又完成一回是 1，依此类推 |
 | done_on | TEXT | 在哪天完成（完成那台设备上的当天） |
+| deleted | INTEGER | 1 是删除了的记录：不再算数，也不显示；留着它，同一次再完成时不占用它的 `again`。默认 0 |
 
 `(task_id, due_date, again)` 是主键：同一次完成了几回就有几条。
 
@@ -266,7 +274,7 @@
 | day / time | TEXT，可空 | 提交时在日历里选中的日期、钟点，重试不变；见 [AI 整理](ai.md#接口) |
 | apply | INTEGER | 整理文件夹完成后[直接应用](ai.md#整理文件夹)，只用于 `tidy`；重试不变，撤销应用后请求回来时为 0 |
 | to_tidy | INTEGER | 整理请求的原文里有要修改已有事项的部分，[留给整理文件夹](ai.md#添加)：这时 `text` 换成摘出的那几句，`state` 是 `failed`，`error` 说明原因；只用于 `organize`，重试后为 0 |
-| reminders | TEXT，可空 | 提交（或重试）整理的设备的[默认提醒](ai.md#提示词和结果)，JSON `{timed, dated, timed_start?, dated_start?}`：`timed`、`timed_start` 是 `[{before}]`，`dated`、`dated_start` 是 `[{days, time}]`，各自排好序、不重复，每样最多 100 个；那台设备没设的为空 |
+| reminders | TEXT，可空 | 提交（或重试）整理的设备的[默认提醒](ai.md#提示词和结果)，JSON `{timed, dated, timed_from?, dated_from?, timed_start?, dated_start?}`（`*_from` 按时段的开始，`*_start` 按可做时间）：`timed`、`timed_from`、`timed_start` 是 `[{before}]`，`dated`、`dated_from`、`dated_start` 是 `[{days, time}]`，各自排好序、不重复，同一行（`timed*` 三样、`dated*` 三样）合计最多 100 个；那台设备没设的为空 |
 | state | TEXT | `waiting`（等待）、`running`（整理中）、`failed`（失败）或 `ready`（整理文件夹的建议待确认） |
 | error | TEXT，可空 | 失败的原因，只在 `failed` 时有 |
 | suggestions | TEXT，可空 | 建议，JSON 数组，每条按独有的字段区分：修改 `{task, title?, description?, due?, done?, folder?, after, unlink?, reason, was}`（`due` 为 `null` 是清除）、删除 `{delete, reason, was}`、新建 `{create, title, description?, due?, after, before, reason}`（`create` 是新事项的 ID）、调整顺序 `{order, reason}`、改文件夹的颜色和图标 `{style, color?, icon?, reason, was}`（`style` 是文件夹 ID，`null` 是改回默认）；修改和删除的 `was` 是整理时事项的 `{title, description, due}`，改颜色和图标的是文件夹的 `{color, icon}`。只在 `ready` 时有 |
@@ -379,11 +387,13 @@ AI [对话](ai.md#对话)的消息，属于一段 `ai_chats`。
 | owner_id | TEXT → users | |
 | id | TEXT | 插件 ID，和 `owner_id` 一起是主键。内置插件是 `calendar`、`lunar`、`holidays`、`countdown`、`ai`、`daily_summary`、`attachments`、`ical`、`push` |
 | on | TEXT（JSON） | `"all"`、`"phones"`、`"computers"`、`"none"`，或[设备](#devices) ID 的列表（排好序、不重复、至少一台）。迁移 059 把原来设置里关掉的农历、节假日记为 `"none"`，原来所有事项或某个标签开着倒数日的，倒数日记为 `"all"` |
-| package | TEXT（JSON），可空 | 装上的插件的包：`{manifest, file, size, installed_at, updated_at, generation, release?, unconfirmed?}`，读出的 `plugin.json`、包在 [`files`](#files) 里的 ID 和大小、装上和换上这个版本的时间（毫秒）；`release` 是从 GitHub 装的这个版本的 Release `{published_at?, notes}`，取自包的 `files.release`；`generation` 是插件的数据的[代](design/plugins.md#插件的数据)，装上时是包的文件 ID，换版本不变；`unconfirmed` 为 `true` 是[导入](local/backup.md#导入)的、权限还没确认过，启用时清掉。另有几项，没有时不写：`previous` 是[退回](design/plugins.md#安装和更新)用的上一个版本 `{manifest, file, size, release?, data, badges}`，`data` 是更新前插件的数据 `{键: 值}`，`badges` 是更新前的小标签 `{事项 ID: {text, color}}`；`pending` 是要了更多权限、等用户同意的新版本 `{manifest, file, size, release}`；`declined` 是退掉的版本，不再自动更新到它；`blocked` 是在[停用名单](design/plugins.md#安装和更新)上的原因，写法同 `name`。`previous`、`pending` 的包同 `file` 算有插件用着。内置插件为空 |
+| package | TEXT（JSON），可空 | 装上的插件的包：`{manifest, file, size, installed_at, updated_at, generation, release?, unconfirmed?}`，读出的 `plugin.json`、包在 [`files`](#files) 里的 ID 和大小、装上和换上这个版本的时间（毫秒）；`release` 是从 GitHub 装的这个版本的 Release `{published_at?, notes}`，取自包的 `files.release`；`generation` 是插件的数据的[代](design/plugins/data.md)，装上时是包的文件 ID，换版本不变；`unconfirmed` 为 `true` 是[导入](local/backup.md#导入)的、权限还没确认过，启用时清掉。另有几项，没有时不写：`previous` 是[退回](design/plugins/install.md)用的上一个版本 `{manifest, file, size, release?, data, badges, marks}`，`data` 是更新前插件的数据 `{键: 值}`，`badges` 是更新前的小标签 `{事项 ID: {text, color, place?}}`，同 [`plugin_badges`](#plugin_badges)，`marks` 是更新前日历上的标记 `{日子: {text, color}}`，同 [`plugin_marks`](#plugin_marks)，较早记下的没有这一项；`pending` 是等用户同意的新版本（要了更多权限的，或关掉了自动更新时的） `{manifest, file, size, release}`；`declined` 是退掉的版本，不再自动更新到它；`blocked` 是在[停用名单](design/plugins/install.md)上的原因，写法同 `name`。`previous`、`pending` 的包同 `file` 算有插件用着。内置插件为空 |
+| auto_update | INTEGER | 从 GitHub 装的插件是否每天自动换上新版本（[安装和更新](design/plugins/install.md)），1 是，默认 1；关掉的新版本都等用户同意 |
+| scope | TEXT（JSON），可空 | 装上的插件能读写的文件夹（[范围](design/plugins/permissions.md)）：文件夹 ID 的列表，连同子文件夹；为空是所有事项。内置插件为空 |
 
 ### plugin_data
 
-插件自己的[数据](design/plugins.md#插件的数据)，每个键一行，属于装它的用户。删除插件时留着数据的，插件没了这里还在。
+插件自己的[数据](design/plugins/data.md)，每个键一行，属于装它的用户。删除插件时留着数据的，插件没了这里还在。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -394,7 +404,7 @@ AI [对话](ai.md#对话)的消息，属于一段 `ai_chats`。
 
 ### plugin_badges
 
-插件在事项上的[小标签](design/plugins.md#插件的数据)，属于加它的用户；事项删掉时一起删。
+插件在事项上的[小标签](design/plugins/data.md)，属于加它的用户；事项删掉时一起删。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -403,6 +413,35 @@ AI [对话](ai.md#对话)的消息，属于一段 `ai_chats`。
 | task_id | TEXT → tasks | 和 `owner_id`、`plugin_id` 一起是主键：每个插件在每个事项上最多一个 |
 | text | TEXT | 文字，1 到 8 个字，一行 |
 | color | TEXT | `primary`、`error`、`warn`、`neutral` |
+| place | TEXT，可空 | 在事项行上的位置：`title` 紧跟标题；空是同标签一起，在标题下面 |
+| rank | INTEGER，可空 | 用户按这个插件的小标签给文件夹排序时用的数，小的在前，空的排在后面，见[筛选和排序](design/plugins/runtime.md) |
+
+### plugin_marks
+
+插件在日历上一天的[标记](design/plugins/data.md)，属于加它的用户。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| owner_id | TEXT → users | |
+| plugin_id | TEXT | 插件 ID |
+| day | TEXT | 日子，`YYYY-MM-DD`；和 `owner_id`、`plugin_id` 一起是主键：每个插件每天最多一个，一共最多 2000 天 |
+| text | TEXT | 文字，1 到 4 个字，一行 |
+| color | TEXT | 同 [`plugin_badges`](#plugin_badges) |
+
+### plugin_runs
+
+agent 让插件运行的[动作](design/plugins/agent.md)：排着等设备的，和交给了设备、还没回答的。设备回答了就删掉；排着的，和交给设备后一直没回答的（设备断开了），超过 7 天的在下一次发起或交出运行时删掉；删除插件时删掉它的。本机模式里是这台电脑自己的，不借网盘同步。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 运行 ID，UUIDv7 |
+| owner_id | TEXT → users | |
+| plugin_id | TEXT | 插件 ID |
+| action | TEXT | 动作 ID |
+| args | TEXT（JSON） | 参数 |
+| agent | TEXT | 让它运行的令牌名 |
+| created_at | INTEGER | |
+| sent_at | INTEGER，可空 | 交给设备的时间；排着的为空 |
 
 ### mutations
 
@@ -414,12 +453,13 @@ AI [对话](ai.md#对话)的消息，属于一段 `ai_chats`。
 | id | TEXT UNIQUE | 客户端生成的改动 ID |
 | owner_id | TEXT → users | 提交改动的用户 |
 | token_id | TEXT | 提交改动的令牌；服务端自己做的改动（AI 整理）为空字符串 |
-| actor | TEXT | 来源显示名的快照：会话为空，API 令牌为令牌名，AI 整理为“AI 整理” |
-| plugin | TEXT，可空 | 插件用 `nt.apply` 做的改动：[插件](design/plugins.md#插件的数据) ID，由主体填 |
+| actor | TEXT | 来源显示名的快照：会话为空，API 令牌为令牌名，AI 整理为“AI 整理”，插件为 agent 运行动作时做的为让它运行的令牌名 |
+| plugin | TEXT，可空 | 插件用 `nt.apply` 做的改动：[插件](design/plugins/data.md) ID，由主体填 |
 | ops | TEXT（JSON），可空 | 提交的操作 |
 | effects | TEXT（JSON），可空 | 实际产生的全部实体变化，见 [API](api.md#变化) |
 | reply | TEXT（JSON），可空 | 通过工具做的改动：工具的回复，同一个幂等键重发时原样返回 |
 | created_at | INTEGER | |
+| hidden | TEXT（JSON），可空 | `effects` 里哪几条（从 0 起的序号）发生在插件 `hidden` 的[文件夹](design/plugins/folders.md)里，[改动记录](design/history.md)里不写；没有的为空，全是的整批不列 |
 
 操作、变化和回复保留 90 天：服务端每天把更早的行的 `ops`、`effects`、`reply` 清空，删掉对应的 `deliveries`，行本身留下，这样很久以前的改动被重新提交时仍然认得出来，不会再生效一次。按序号整段清理，所有用户的 `pruned_seq` 一起推进，只增不减。
 

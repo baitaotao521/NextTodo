@@ -302,6 +302,57 @@
         }
       }
     },
+    "locating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting the location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "获取位置"
+          }
+        }
+      }
+    },
+    "location_background": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't get the location while NextTodo is in the background"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NextTodo 在后台时无法获取位置"
+          }
+        }
+      }
+    },
+    "location_off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location Services are off. Turn them on in Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定位服务已关闭，请在系统设置中打开"
+          }
+        }
+      }
+    },
     "open_settings": {
       "extractionState": "manual",
       "localizations": {
@@ -523,6 +574,23 @@
         }
       }
     },
+    "sheet_open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another picker or share sheet is still open"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还有一个选择或分享的面板没有关"
+          }
+        }
+      }
+    },
     "snooze_hours": {
       "extractionState": "manual",
       "localizations": {
@@ -581,6 +649,23 @@
         }
       }
     },
+    "snooze_tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remind tomorrow at 09:00"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "明天 09:00 提醒"
+          }
+        }
+      }
+    },
     "starting_local": {
       "extractionState": "manual",
       "localizations": {
@@ -611,6 +696,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "切换本机模式"
+          }
+        }
+      }
+    },
+    "vibrating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vibrating"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "震动"
           }
         }
       }

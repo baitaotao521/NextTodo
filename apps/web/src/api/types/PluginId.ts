@@ -2,6 +2,6 @@
 
 /**
  * A plugin's id: a built-in's name, a GitHub repository `owner/name` in lowercase, or `file/<name>` for
- * one installed from a file (docs/design/plugins.md#插件包).
+ * one installed from a file (docs/design/plugins/package.md#插件包).
  */
 export type PluginId = string;

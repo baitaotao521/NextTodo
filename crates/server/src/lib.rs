@@ -35,6 +35,7 @@ pub mod push;
 pub mod qq;
 pub mod reminders;
 pub mod rt;
+pub mod runs;
 pub mod settings;
 #[cfg(not(target_family = "wasm"))]
 pub mod snapshots;
@@ -133,9 +134,12 @@ pub struct AppState {
     #[cfg(not(target_family = "wasm"))]
     pub upgrade: Option<Arc<upgrade::Upgrade>>,
     pub files: Arc<Files>,
-    /// Where plugins are installed from; none in the browser, which can't download them (docs/design/plugins.md#安装和更新).
+    /// Where plugins are installed from; none in the browser, which can't download them (docs/design/plugins/install.md).
     #[cfg(not(target_family = "wasm"))]
     pub github: Arc<github::GitHub>,
+    /// What the community list shows of each plugin on it.
+    #[cfg(not(target_family = "wasm"))]
+    pub counts: Arc<plugins::counts::Counts>,
     /// In the app, for its one user, with its data directory (docs/local.md).
     pub local: Option<PathBuf>,
     /// The daily snapshots of the database (docs/deploy.md#备份和恢复). None in the browser: beside the
@@ -151,6 +155,8 @@ pub struct AppState {
     pub pairing: Arc<pairing::Pairing>,
     /// The codes agents get their tokens with (docs/design/agent-setup.md#接入码).
     pub agent_codes: Arc<agent_setup::AgentCodes>,
+    /// The devices running plugins' actions for agents, and the runs they were handed (docs/design/plugins/agent.md).
+    pub runners: Arc<runs::Runners>,
     /// Where email reminders come from, should the server send them (docs/design/push.md).
     #[cfg(feature = "mail")]
     pub mail: Option<Arc<mail::Mail>>,
@@ -180,12 +186,15 @@ impl AppState {
             files: Arc::new(files),
             #[cfg(not(target_family = "wasm"))]
             github: Arc::new(github::GitHub::default()),
+            #[cfg(not(target_family = "wasm"))]
+            counts: Arc::default(),
             local: None,
             #[cfg(not(target_family = "wasm"))]
             snapshots: None,
             drive: Arc::default(),
             setup: None,
             pairing: Arc::default(),
+            runners: Arc::default(),
             agent_codes: Arc::default(),
             #[cfg(feature = "mail")]
             mail: None,
@@ -285,6 +294,7 @@ pub fn app(state: AppState) -> Router {
         .route("/mutations", post(sync::mutate))
         .route("/reminders", post(reminders::device))
         .route("/plugins/check", post(plugins::check))
+        .route("/plugins/manifest", post(plugins::manifest))
         .route("/tools", get(tools::list_tools))
         .route("/calendar/{file}", get(ical::feed))
         .route("/files/{id}", get(attachments::get_file).put(attachments::put_file).layer(page_cors()))
@@ -296,6 +306,7 @@ pub fn app(state: AppState) -> Router {
         .route("/ai/test", post(ai::settings::test))
         .route("/ai/models", post(ai::settings::models))
         .route("/ai/jobs/{id}/run", post(ai::run))
+        .route("/ai/complete", post(ai::plugin::complete).layer(DefaultBodyLimit::max(ai::plugin::MAX_BODY)))
         .route("/ai/notes", get(ai::notes::get_notes).put(ai::notes::put_note))
         .route("/ai/chat", get(ai::get_chat).post(ai::chat_send).delete(ai::clear_chat).layer(page_cors()))
         .route("/ai/chats", get(ai::get_chats).layer(page_cors()))
@@ -368,11 +379,11 @@ pub(crate) async fn in_language(req: Request, next: Next) -> Response {
 /// `Authorization`; no cookie (docs/api.md#附件). Nested, as in local mode, the inner layer's headers take
 /// the outer's place.
 pub(crate) fn page_cors() -> tower_http::cors::CorsLayer {
-    use axum::http::{Method, header};
+    use axum::http::{HeaderName, Method, header};
     tower_http::cors::CorsLayer::new()
         .allow_origin([HeaderValue::from_static("https://localhost"), HeaderValue::from_static("capacitor://localhost")])
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, HeaderName::from_static("nexttodo-user")])
         .expose_headers([header::CONTENT_DISPOSITION])
         .max_age(std::time::Duration::from_secs(3600))
 }

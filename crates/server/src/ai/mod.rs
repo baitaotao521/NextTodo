@@ -5,12 +5,13 @@ pub mod chat;
 pub mod llm;
 pub mod notes;
 pub mod organize;
+pub mod plugin;
 pub mod secret;
 pub mod settings;
 pub mod tidy;
 pub mod usage;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use nexttodo_core::board::{Board, Now};
 use nexttodo_core::i18n;
 use nexttodo_core::model::{
     AiChatId, AiJob, AiJobId, Attachment, CompletionMark, Date, FolderId, Holder, JobKind, JobState, JobText, LocalTime, MutationId,
-    Suggestion, Tag, Time,
+    PluginId, Suggestion, Tag, Time,
 };
 use nexttodo_core::ops::Op;
 use nexttodo_core::tags;
@@ -52,7 +53,7 @@ pub const ACTOR: &str = "AI 整理";
 
 /// How long a job's model may take to answer.
 const TIMEOUT: Duration = Duration::from_secs(300);
-/// How many jobs are organized at once, of all users together.
+/// How many jobs are organized and plugins' calls made at once, of all users together.
 const SLOTS: usize = 4;
 
 fn check_completion_mark(done: &Option<CompletionMark>) -> Result<(), ApiError> {
@@ -64,7 +65,7 @@ fn check_completion_mark(done: &Option<CompletionMark>) -> Result<(), ApiError> 
 
 /// Who the changes made for jobs are by.
 fn actor(owner: &str) -> Actor<'_> {
-    Actor { user: owner, token_id: "", via: Some(ACTOR) }
+    Actor { user: owner, token_id: "", via: Some(ACTOR), plugin: None }
 }
 
 fn maker(owner: &str) -> Maker {
@@ -78,6 +79,8 @@ pub struct Ai {
     /// Users with a job being organized: one at a time each, as some providers take one request at
     /// a time.
     busy: Mutex<HashSet<String>>,
+    /// The plugins of users with a call under way: one at a time each (docs/design/plugins/runtime.md#调用-ai).
+    asking: Mutex<BTreeSet<(String, PluginId)>>,
     slots: Semaphore,
     /// A job has ended, and its user may have another waiting.
     freed: Notify,
@@ -85,7 +88,7 @@ pub struct Ai {
 
 impl Ai {
     pub fn new(secret: Option<SecretKey>, api: Arc<dyn Api>) -> Self {
-        Ai { secret, api, busy: Mutex::default(), slots: Semaphore::new(SLOTS), freed: Notify::new() }
+        Ai { secret, api, busy: Mutex::default(), asking: Mutex::default(), slots: Semaphore::new(SLOTS), freed: Notify::new() }
     }
 
     /// `owner`'s turn to have a job organized; none while they have one being organized.
@@ -367,7 +370,7 @@ async fn change(st: &AppState, owner: &str, job: AiJobId, round: &Round, make: S
             let tx = c.transaction()?;
             let actor = actor(&owner);
             let Some((ops, done)) = make(&tx, &actor, now)? else { return Ok(false) };
-            let recorded = mutate::record(&tx, &actor, MutationId(Uuid::now_v7()), &ops, None, &done, now)?;
+            let recorded = mutate::record(&tx, &actor, MutationId(Uuid::now_v7()), &ops, &done, now)?;
             tx.commit()?;
             hub.notify(&recorded.to);
             Ok(true)
@@ -435,7 +438,7 @@ async fn organize(st: AppState, turn: Turn, job: AiJobId, config: Config, round:
         .db
         .call(move |c| {
             let Some(j) = store::load_job(c, &owner, job)?.filter(|j| j.state == JobState::Running) else { return Ok(None) };
-            let snap = store::snapshot(c, &owner)?;
+            let snap = store::shown(c, &owner)?;
             // Organizing reads no task's status, for which the board needs the user's day.
             let board = Board::new(&snap, Now::utc(j.created_at), &owner);
             let notes = notes_along(&board, &store::ai_notes(c, &owner)?, j.folder_id);
@@ -503,7 +506,7 @@ async fn organize(st: AppState, turn: Turn, job: AiJobId, config: Config, round:
                         }
                         (Ok(r), Shown::Tidy(shown)) => tidy::parse(&r.text, &shown).map(Answer::Suggestions),
                     };
-                    (status, outcome, Some(usage::Call { at, kind, model, spent, took, error }))
+                    (status, outcome, Some(usage::Call { at, kind, plugin: None, model, spent, took, error }))
                 }
                 Err(message) => (None, Err(message), None),
             }
@@ -579,7 +582,7 @@ fn added(
 ) -> Result<Option<(Vec<Op>, Done)>, ApiError> {
     let owner = actor.user;
     let Some(j) = store::load_job(c, owner, job)?.filter(|j| j.state == JobState::Running) else { return Ok(None) };
-    let snap = store::snapshot(c, owner)?;
+    let snap = store::shown(c, owner)?;
     let local = asked(&j);
     let mut ops = Vec::new();
     if !answer.tasks.is_empty() {
@@ -590,7 +593,7 @@ fn added(
             .iter()
             .filter(|a| a.holder == Holder::Job(job))
             .map(|a| match plan.holder(a.id, shown) {
-                Some(task) => Op::AttachmentUpdate { id: a.id, name: None, task_id: Some(task) },
+                Some(task) => Op::AttachmentUpdate { id: a.id, name: None, task_id: Some(task), job_id: None },
                 None => Op::AttachmentDelete { id: a.id },
             })
             .collect();
@@ -730,7 +733,7 @@ pub async fn clear_chat(State(st): State<AppState>, auth: Auth, Query(q): Query<
                 let ops: Vec<Op> = ids.into_iter().map(|id| Op::AiJobDelete { id, if_updated_at: None }).collect();
                 let actor = actor(&owner);
                 let ran = mutate::run(c, &actor, &ops, now, &Now::utc(now))?;
-                let recorded = mutate::record(c, &actor, MutationId(Uuid::now_v7()), &ops, None, &ran, now)?;
+                let recorded = mutate::record(c, &actor, MutationId(Uuid::now_v7()), &ops, &ran, now)?;
                 to = recorded.to;
             }
             chat::delete(c, &owner, chat.id)?;
@@ -929,7 +932,7 @@ pub async fn chat_send(State(st): State<AppState>, auth: Auth, Json(input): Json
                                 }
                                 let actor = actor(&owner);
                                 let ran = mutate::run(c, &actor, &ops, now, &local)?;
-                                let recorded = mutate::record(c, &actor, MutationId(Uuid::now_v7()), &ops, None, &ran, now)?;
+                                let recorded = mutate::record(c, &actor, MutationId(Uuid::now_v7()), &ops, &ran, now)?;
                                 Some((id, recorded.to))
                             } else {
                                 None

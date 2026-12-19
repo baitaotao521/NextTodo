@@ -1,17 +1,17 @@
 import { resourceManager } from '@kit.LocalizationKit';
 import { dated, MOST, sameTime, titled } from './AgendaList';
 import { Colors } from './Colors';
-import { day, isoDay, label, midnight, overdue, upperFirst } from './Due';
-import { countdown, folderName, scaleOf, signedIn, titleOf, toneOf } from './Frame';
-import { AppKept, Card, Completing, Entry, listOf, occurrence, writtenDays } from './Kept';
-import { PlacedEntry, same, Ticked } from './NextList';
+import { day, isoDay, label, midnight, overdue, timeLabel, upperFirst } from './Due';
+import { badgeViews, countdown, folderName, scaleOf, signedIn, titleOf, toneOf } from './Frame';
+import { AppKept, Card, Completing, Entry, listOf, occurrence, timeDue, writtenDays } from './Kept';
+import { PlacedEntry, same, Spot, Ticked } from './NextList';
 import { languageOf } from './Say';
 import { CardView, Circle, DayGroup, DayHead, DayTone, DueRow, DueTone, Mark, WeekDay } from './View';
 
 /** The “一周” card (docs/android/widgets.md#一周, docs/harmonyos.md#小组件): seven days to pick one of, and
  * what is due on it, to tick off. Which day is picked the card page keeps. */
 
-/** What the card lists: what is overdue, and what is due each day from today. */
+/** What the card lists: what is overdue, and what each day lists. */
 export interface Lists {
   overdue: Entry[];
   due: Map<string, Entry[]>;
@@ -20,7 +20,13 @@ export interface Lists {
 /** The tasks ticked off in the session and being completed, where they were in the card `id`'s lists. */
 function placedIn(id: string, kept: AppKept, ticking: Map<string, Ticked>): PlacedEntry[] {
   return Array.from(ticking.values()).filter((t) => t.token === kept.session?.token && t.entries.has(id))
-    .map((t) => t.entries.get(id) as PlacedEntry).sort((a, b) => a.index - b.index);
+    .map((t) => t.entries.get(id) as PlacedEntry);
+}
+
+/** A task being completed, put back at one of its places. */
+interface Put {
+  entry: Entry;
+  spot: Spot;
 }
 
 /** What the card `id` lists at `now`, none signed out: the tasks ticked off stay where they were, whatever
@@ -37,33 +43,40 @@ export function lists(id: string, kept: AppKept, now: Date, ticking: Map<string,
   const overdue = all[0].entries;
   const due = new Map<string, Entry[]>();
   all.slice(1).forEach((d) => due.set(d.date as string, d.entries));
+  const puts: Put[] = [];
   for (const p of placed.filter((p) => !listed.some((e) => sameTime(e, p.entry)))) {
-    const into = p.entry.due.date < today ? overdue : due.get(p.entry.due.date) ?? [];
-    into.splice(Math.min(p.index, into.length), 0, p.entry);
-    if (p.entry.due.date >= today) {
-      due.set(p.entry.due.date, into);
+    p.at.forEach((s) => puts.push({ entry: p.entry, spot: s }));
+  }
+  for (const put of puts.sort((a, b) => a.spot.index - b.spot.index)) {
+    const date = put.spot.date;
+    const into = date === undefined ? overdue : due.get(date) ?? [];
+    into.splice(Math.min(put.spot.index, into.length), 0, put.entry);
+    if (date !== undefined) {
+      due.set(date, into);
     }
   }
   return { overdue: overdue, due: due };
 }
 
-/** Where `c` is in the card `id`'s lists, the time due now of its task: with what is overdue, or due on
- * its day. */
+/** Where `c` is in the card `id`'s lists, the time due now of its task. */
 export function placeOf(id: string, kept: AppKept, now: Date, ticking: Map<string, Ticked>, c: Completing): PlacedEntry | undefined {
   const l = lists(id, kept, now, ticking);
-  for (const list of [l.overdue, ...Array.from(l.due.values())]) {
+  const at: Spot[] = [];
+  const found: Entry[] = [];
+  const look = (list: Entry[], date?: string): void => {
     const index = list.findIndex((e) => e.id === c.task && e.later !== true && same(occurrence(e.due, e.completions), c.occurrence));
     if (index >= 0) {
-      return { index: index, entry: list[index] };
+      at.push({ date: date, index: index });
+      found.push(list[index]);
     }
-  }
-  return undefined;
+  };
+  look(l.overdue);
+  l.due.forEach((list: Entry[], date: string) => look(list, date));
+  return found.length === 0 ? undefined : { entry: found[0], at: at };
 }
 
-/** What is due on `date` of `l`, as of `today`: on the days before, what was due then and is open still,
- * which the overdue has. */
-export const dueOn = (l: Lists, date: string, today: string): Entry[] =>
-  date < today ? l.overdue.filter((e) => e.due.date === date) : l.due.get(date) ?? [];
+/** What `l` lists on `date`. */
+export const dueOn = (l: Lists, date: string): Entry[] => l.due.get(date) ?? [];
 
 /** The seven days of the cards of the week at `now`: from today, or from the start of this week as the look
  * says, weeks starting as the app's settings have them. */
@@ -147,19 +160,21 @@ export function weekView(id: string, card: Card, kept: AppKept, say: resourceMan
       title: e.title,
       later: e.later === true ? say.getStringSync($r('app.string.a_later_time').id) : undefined,
       // Overdue from a day before the one it is listed on, it says which.
-      time: e.later !== true && e.due.date < on ? upperFirst(label(e.due, now, countdown(kept, e.tags), say, language)) : e.due.time,
+      time: e.later !== true && e.due.date < on ? upperFirst(label(e.due, now, countdown(kept, e.tags), say, language, e.due.from)) :
+        timeLabel(timeDue(e), now, say, language, false),
       folder: oneLine || e.folder === '/' ? undefined : folderName(e.folder),
       circle: circle,
+      badges: badgeViews(e.badges, look, kept.colors),
       light: tone(false),
       dark: tone(true),
     };
   };
-  const dots = (date: string, isDark: boolean): string[] => dueOn(l, date, today).slice(0, 3)
+  const dots = (date: string, isDark: boolean): string[] => dueOn(l, date).slice(0, 3)
     .map((e) => e.later !== true && overdue(e.due, now) ? colorsOf(e, isDark).overdue : colorsOf(e, isDark).mark(e.folder));
   const weekDay = (h: DayHead): WeekDay => {
     const date = h.date;
     const late = date === today ? l.overdue : [];
-    const entries = [...late, ...dueOn(l, date, today)];
+    const entries = [...late, ...dueOn(l, date)];
     const shown = entries.slice(0, MOST);
     // The grey circle of what waits, or of a later time, tells no folder.
     const told = shown.every((e) => e.folder === '/' || e.status === 'ready' && e.later !== true) && light.byFolder(shown.map((e) => e.folder));

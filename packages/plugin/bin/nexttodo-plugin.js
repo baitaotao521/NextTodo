@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The command line of @nexttodo/plugin (docs/design/plugins.md#开发): `build` makes a plugin's package from its
+// The command line of @nexttodo/plugin (docs/design/plugins/develop.md#文档模板和工具): `build` makes a plugin's package from its
 // plugin.json and pages, `dev` builds it again as its files change for NextTodo's developer mode, `check` says
 // what keeps a package from being installed or goes against the rules for plugins, with the server's own checks
 // (crates/plugin-check).
@@ -48,7 +48,7 @@ async function build() {
   for (const file of [...named(manifest), ...["README.md", "README.en.md"].filter((f) => existsSync(f))]) {
     if (!files.has(file)) files.set(file, readFileSync(file));
   }
-  rmSync(join("dist", ".pages"), { recursive: true });
+  rmSync(join("dist", ".pages"), { recursive: true, force: true });
   for (const [file, data] of files) {
     mkdirSync(dirname(join("dist", "plugin", file)), { recursive: true });
     writeFileSync(join("dist", "plugin", file), data);
@@ -57,24 +57,37 @@ async function build() {
   console.log(say("已打包 dist/plugin.zip", "Built dist/plugin.zip"));
 }
 
-/** The HTML files of plugin.json `m`: its pages, views, panels, menu items, settings and background.
+/** The HTML files of plugin.json `m`: its pages, views, panels, menu items, dialogs, settings and background.
  * @param {Manifest} m */
 function pages(m) {
   return [
     ...[...(m.pages ?? []), ...(m.views ?? [])].map((p) => p.file),
     ...(m.panels ?? []).map((p) => p.file),
-    ...(m.menus ?? []).map((p) => p.file),
+    ...[...(m.menus ?? []), ...(m.dialogs ?? [])].map((p) => p.file),
     ...[m.settings, m.background].filter((f) => f != null),
   ];
 }
 
-/** The other files plugin.json `m` names: its icons and screenshots.
+/** The other files plugin.json `m` names: its icons, its screenshots, and its themes' pictures, fonts, sounds and
+ * icons.
  * @param {Manifest} m */
 function named(m) {
-  return [m.icon, ...(m.screenshots ?? []), ...[...(m.pages ?? []), ...(m.views ?? [])].map((p) => p.icon)];
+  return [
+    m.icon,
+    ...(m.screenshots ?? []),
+    ...[...(m.pages ?? []), ...(m.views ?? [])].map((p) => p.icon),
+    ...(m.themes ?? []).flatMap((t) => [
+      ...[t.images, t.empty, t.header].flatMap((i) => (i ? [i.light, i.dark] : [])),
+      ...(t.options ?? []).flatMap((o) => [o.on, ...(o.choices ?? [])]).flatMap((v) => (v?.images ? [v.images.light, v.images.dark] : [])),
+      ...(t.fonts ?? []).map((f) => f.file),
+      ...(t.sound ? [t.sound] : []),
+      ...Object.values(t.sounds ?? {}),
+      ...Object.values(t.icons ?? {}),
+    ]),
+  ];
 }
 
-/** Puts a page's scripts and styles in it, as each page of a plugin is one file (docs/design/plugins.md#插件包).
+/** Puts a page's scripts and styles in it, as each page of a plugin is one file (docs/design/plugins/package.md#插件包).
  * @returns {import("vite").Plugin} */
 function inline() {
   /** The `name` tag whose `attribute` is `file`, its value quoted either way or not, as HTML has it.
@@ -169,11 +182,13 @@ function zip(files) {
 const TYPES = { ".html": "text/html", ".json": "application/json", ".md": "text/markdown", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
 /** Builds the plugin, and again as its files change, serving dist/plugin/ to NextTodo's developer mode at
- * 127.0.0.1 on `--port`, 5174 unless said; `/version` is how many times it has been built.
+ * 127.0.0.1 on `--port`, 5174 unless said; `/version` is when it started and how many times it has built since:
+ * restarted, another plugin built as often is still told apart.
  * @param {string[]} args */
 async function dev(args) {
   const at = args.indexOf("--port");
   const port = at < 0 ? 5174 : Number(args[at + 1]);
+  const started = Date.now();
   let version = 0;
   /** Whether files changed while building: it builds once more after. */
   let changed = false;
@@ -199,7 +214,7 @@ async function dev(args) {
     res.setHeader("Access-Control-Allow-Private-Network", "true");
     res.setHeader("Cache-Control", "no-store");
     const path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
-    if (path === "/version") return res.end(String(version));
+    if (path === "/version") return res.end(`${started}.${version}`);
     const file = normalize(join("dist", "plugin", path));
     if (req.method !== "GET" || !file.startsWith(join("dist", "plugin") + sep) || !existsSync(file) || !statSync(file).isFile()) {
       res.statusCode = req.method === "OPTIONS" ? 204 : 404;
@@ -221,7 +236,7 @@ async function dev(args) {
 }
 
 /** Checks a package, dist/plugin.zip unless said; with `--strict`, against the rules too, as the community list
- * does (docs/design/plugins.md#安装和更新).
+ * does (docs/design/plugins/install.md).
  * @param {string[]} args */
 async function check(args) {
   const file = args.find((a) => !a.startsWith("--")) ?? join("dist", "plugin.zip");

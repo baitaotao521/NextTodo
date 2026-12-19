@@ -57,6 +57,14 @@
       "value": "Saving the attachment"
     },
     {
+      "name": "sharing",
+      "value": "Sharing"
+    },
+    {
+      "name": "vibrating",
+      "value": "Vibrating"
+    },
+    {
       "name": "no_app_for_file",
       "value": "No app can open this kind of file"
     },
@@ -303,6 +311,18 @@
     {
       "name": "setting_language",
       "value": "Setting the language"
+    },
+    {
+      "name": "locating",
+      "value": "Getting the location"
+    },
+    {
+      "name": "location_reason",
+      "value": "Lets plugins use your approximate location, such as a weather plugin showing the local weather"
+    },
+    {
+      "name": "location_off",
+      "value": "Location is off. Turn it on in Settings."
     }
   ]
 }

@@ -4,9 +4,17 @@ import { Files, named, read, remove, write } from './Files';
  * (`AppKept`, the page's lists), or the extension's (each card's `Card`, its fetched lists); `Listed` by
  * both, each its own. */
 
-/** A due date, as the web app's `Due`: `2026-11-20`, with `18:00` or not; with `repeat` should it repeat. */
+/** A due date, as the web app's `Due`: `2026-11-20`, with `18:00` or not; with `repeat` should it repeat, and the
+ * start of its span, `from`, should it have one (docs/design/dates.md#时段). */
 export interface Due extends DueBy {
   repeat?: Object;
+  from?: SpanStart;
+}
+
+/** Where a span starts: `2026-11-20`, with `14:00` or not, as its due date has one or not. */
+export interface SpanStart {
+  date: string;
+  time?: string;
 }
 
 /** The deadline of a task after one that it is to make (docs/design/dates.md#后续的截止), and that task's tags. */
@@ -28,6 +36,23 @@ export interface Task {
   /** Which step it is along its dependencies, `[2, 5]`. */
   step?: number[];
   tags?: string[];
+  badges?: TitleBadge[];
+}
+
+/** What a plugin puts right after a task's title (docs/design/plugins/runtime.md), as the tools give it: its text, in its
+ * `color`, `primary`, `error`, `warn` or `neutral`. */
+export interface TitleBadge {
+  plugin: string;
+  text: string;
+  color: string;
+}
+
+/** A plugin's mark on a day of the month, the first plugin's, as the `agenda` tool gives it. */
+export interface PluginMark {
+  date: string;
+  plugin: string;
+  text: string;
+  color: string;
 }
 
 export interface Completions {
@@ -65,6 +90,15 @@ export interface Entry {
   editable?: boolean;
   later?: boolean;
   done_on?: string;
+  badges?: TitleBadge[];
+  /** Of a later time of a repeating one, the day it is due and where its span starts, should it have one. */
+  later_due?: string;
+  later_from?: SpanStart;
+}
+
+/** The due date of this time of `e`, as it is listed: a later time's own, its span moved with it. */
+export function timeDue(e: Entry): Due {
+  return e.later === true ? { date: e.later_due ?? e.due.date, time: e.due.time, from: e.later_from } : e.due;
 }
 
 /** What is due on `date`, and what was and has ended (`done`). */
@@ -87,10 +121,11 @@ export interface EndedEntry {
   done_on?: string;
 }
 
-/** What is overdue, and what is due each day that has some. */
+/** What is overdue, and what is due each day that has some; the plugins' marks on the days. */
 export interface Agenda {
   overdue: Entry[];
   days: AgendaDay[];
+  plugin_marks?: PluginMark[];
 }
 
 /** A task to complete, as a card's circle asks the app to: at its time `occurrence` should it repeat. */
@@ -169,6 +204,8 @@ export interface AppKept {
   countdownTags?: string[];
   /** Each card's, by its id. */
   filters: Record<string, Chosen>;
+  /** The plugins whose badges and marks the cards draw, which they fetch with: those on the device that have some. */
+  plugins?: string[];
   /** Tasks done from a card, which lists from before the change that did each still have: hidden from
    * them, by the change's `seq`, or by none while it waits to be sent (docs/android.md#原生发出的改动). A
    * repeating task's by its time, `<id> 2026-11-25 3`. */

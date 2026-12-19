@@ -85,7 +85,8 @@ let persisted = false;
 const listeners = new Set<() => void>();
 let current: Place | undefined;
 
-const standalone = () =>
+/** Running as an app put on the desktop or home screen. */
+export const standalone = () =>
   matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || ("standalone" in navigator && navigator.standalone === true);
 
 function update() {

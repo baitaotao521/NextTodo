@@ -1,29 +1,32 @@
 // Tags as the views show them (docs/design/tags.md#显示), each in the colour the user chose for it, and
 // which tags the user has.
 
-import { Plus, Search } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import type { PluginBadge } from "../api/types/PluginBadge";
+import type { PluginMark } from "../api/types/PluginMark";
+import { BadgeTag, usePluginMarks } from "./badges";
 import type { Tag } from "../api/types/Tag";
 import type { TagGroup } from "../api/types/TagGroup";
 import type { Task } from "../api/types/Task";
 import { markedBetween } from "../domain/calendar";
 import type { Hex } from "../domain/color";
 import { hexOfColor } from "../domain/folder-color";
+import { useFolderPalette } from "../theme";
 import { type TagUse, grouped, markedTags, tagsOf } from "../domain/tags";
 import { checkTag } from "../domain/text";
 import { useCalendarShows } from "../next-filter";
 import { usePrefs, useView } from "../session";
 import { Box } from "../ui/controls";
 import { Modal } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Icon, Plus, Search } from "../ui/icons";
 import { tint } from "../ui/tint";
 import { tr } from "../i18n";
 
 /** The colour the user shows each tag in. */
 export function useTagColor(): (name: Tag) => Hex | null {
   const styles = usePrefs().tag_styles;
-  const colors = useMemo(() => new Map((styles ?? []).map((s) => [s.name, s.color ? hexOfColor(s.color) : null])), [styles]);
+  const palette = useFolderPalette();
+  const colors = useMemo(() => new Map((styles ?? []).map((s) => [s.name, s.color ? hexOfColor(s.color, palette) : null])), [styles, palette]);
   return (name) => colors.get(name) ?? null;
 }
 
@@ -36,7 +39,8 @@ export function useTags(): TagUse[] {
 
 /** What a calendar writes under a day a task with a tag marked is due: the tag's name, in its colour, or
  * the theme's for none. */
-export type Mark = { tag: Tag; hex: Hex | null };
+/** What a day is marked with: a tag a task due then is marked for, or else a plugin's mark. */
+export type Mark = { tag: Tag; hex: Hex | null } | PluginMark;
 
 /** The mark of each day from `from` to `to` that has one (docs/design/tags.md#颜色和日历标记). */
 export function useMarked(from: string, to: string): Map<string, Mark> {
@@ -44,10 +48,11 @@ export function useMarked(from: string, to: string): Map<string, Mark> {
   const styles = usePrefs().tag_styles;
   const shows = useCalendarShows(board);
   const color = useTagColor();
+  const plugins = usePluginMarks(from, to);
   const marked = markedTags(styles ?? []);
-  if (!marked.length) return new Map();
+  if (!marked.length) return plugins;
   const days = markedBetween(board, from, to, marked, shows);
-  return new Map([...days].map(([day, { tag }]) => [day, { tag, hex: color(tag) }]));
+  return new Map<string, Mark>([...plugins, ...[...days].map(([day, { tag }]) => [day, { tag, hex: color(tag) }] as const)]);
 }
 
 /** A task's tags, last in its row's details: each a small block in its colour; then plugins' `badges`. */
@@ -61,9 +66,7 @@ export function TagsMeta({ tags, badges }: { tags: Tag[]; badges: PluginBadge[] 
         </span>
       ))}
       {badges.map((b) => (
-        <span key={b.plugin} className={`m-tag badge-${b.color}`}>
-          {b.text}
-        </span>
+        <BadgeTag key={b.plugin} badge={b} />
       ))}
     </span>
   );

@@ -1,10 +1,10 @@
 // Writing lists in a description's Markdown (docs/ui.md#其他): the buttons below the box, Enter going
 // on with the list a line is in, items moved in and out a level, and an undo of the box's own.
 
-import { List, ListIndentDecrease, ListIndentIncrease, ListOrdered, type LucideIcon, SquareCheck, Undo2 } from "lucide-react";
+import { ListIndentDecrease, ListIndentIncrease, ListOrdered, type LucideIcon, SquareCheck } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { Tip } from "./feedback";
-import { Icon } from "./icons";
+import { BulletList, Icon, Undo2 } from "./icons";
 import { tr } from "../i18n";
 
 export type ListKind = "check" | "bullet" | "number";
@@ -451,7 +451,7 @@ export function ListButtons({ area, onDone }: { area: RefObject<HTMLTextAreaElem
   return (
     <div className="md-tools">
       {button(tr("清单"), SquareCheck, () => list("check"))}
-      {button(tr("列表"), List, () => list("bullet"))}
+      {button(tr("列表"), BulletList, () => list("bullet"))}
       {button(tr("编号"), ListOrdered, () => list("number"))}
       {button(tr("减少缩进"), ListIndentDecrease, () => indent(-1))}
       {button(tr("增加缩进"), ListIndentIncrease, () => indent(1))}

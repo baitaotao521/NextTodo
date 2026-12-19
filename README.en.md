@@ -38,7 +38,7 @@ The app can work on its own device, with no server or account, and sync between 
 - **Shared folders**: share a folder to split up a project, and assign tasks to people; everyone sees only what's theirs.
 - **AI**: hand a long note you jotted down to a model you set up, and it turns it into tasks in order.
 - **Agents**: agents manage all your tasks through the command line, MCP and the HTTP API.
-- **Plugins**: add plugins such as a Pomodoro timer or habits as you need them, or [write your own](https://juniexd.github.io/NextTodo/en/guide/plugins).
+- **Plugins**: add plugins such as a Pomodoro timer, habits or themes as you need them, or [write your own](https://juniexd.github.io/NextTodo/en/guide/plugins).
 - **Undo**: 90 days of changes are on record; undo them one by one, and find what was deleted by mistake.
 - **Sync, and offline**: use it on one device, or sync your devices through a cloud drive or your own server; it works offline and catches up once online.
 - **Widgets and the mini window**: widgets on Android, HarmonyOS, Mac and Windows, and on computers also a mini window from the menu bar or tray, to see, check off and add tasks without opening the app.

@@ -14,7 +14,7 @@ class MainViewController: CAPBridgeViewController {
     }
 
     /// Capacitor takes the messages to the app from any frame: only the page's own reach it, not a plugin's
-    /// (docs/design/plugins.md#运行).
+    /// (docs/design/plugins/runtime.md).
     override func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
         let webView = super.webView(with: frame, configuration: configuration)
         let messages = configuration.userContentController

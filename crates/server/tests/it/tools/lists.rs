@@ -87,7 +87,7 @@ async fn agenda_lists_what_is_due_each_day_and_what_is_overdue() {
     assert_eq!(
         text(&agenda),
         "已逾期：\n  #1 [可做] 交报告 · /工作 · 截止 2026-11-18\n2026-11-20（今天）：\n  #2 [可做] 开例会 · /工作 · 截止 2026-11-20 10:00，每周\n\
-         2026-11-21（明天）：\n  #3 [可做] 买菜 · 截止 2026-11-21\n2026-11-22（小雪）\n2026-11-27：\n  #2 开例会 · /工作 · 截止 2026-11-20 10:00，每周 · 之后的一次"
+         2026-11-21（明天）：\n  #3 [可做] 买菜 · 截止 2026-11-21\n2026-11-22（小雪）\n2026-11-27：\n  #2 开例会 · /工作 · 截止 2026-11-27 10:00，每周 · 之后的一次"
     );
     let data = &agenda["data"];
     assert_eq!(numbers(&data["overdue"]), [1]);
@@ -96,6 +96,24 @@ async fn agenda_lists_what_is_due_each_day_and_what_is_overdue() {
     let later = &data["days"][2]["tasks"][0];
     assert_eq!((later["later"].as_bool(), later["due"]["date"].as_str()), (Some(true), Some("2026-11-20")), "due as it is now");
     assert!(data["days"][0]["tasks"][0].get("later").is_none());
+
+    // A later time starts as far before it as the task does now, for the month widget to draw it across days.
+    t.ok(&s, "add", json!({ "title": "备课", "start": "2026-11-23", "due": "2026-11-25", "repeat": "1w" })).await;
+    let week = t.ok(&s, "agenda", json!({ "today": "2026-11-20", "days": 13 })).await;
+    let prep: Vec<(&str, Option<&str>, Option<&str>)> = week["data"]["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|d| {
+            d["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t["title"] == "备课")
+                .map(move |t| (d["date"].as_str().unwrap(), t["start"].as_str(), t["later_start"].as_str()))
+        })
+        .collect();
+    assert_eq!(prep, [("2026-11-25", Some("2026-11-23"), None), ("2026-12-02", Some("2026-11-23"), Some("2026-11-30"))]);
     assert_eq!(data["marks"], json!([{ "date": "2026-11-22", "term": "小雪" }]));
 
     let work = t.ok(&s, "agenda", json!({ "today": "2026-11-20", "folders": ["/工作"] })).await;
@@ -108,6 +126,40 @@ async fn agenda_lists_what_is_due_each_day_and_what_is_overdue() {
     t.ok(&s, "agenda", json!({ "days": 140 })).await;
     for days in [0, 141] {
         assert_eq!(t.tool(&s, "agenda", json!({ "days": days })).await.status, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn recap_lists_what_was_done_from_the_first_day_of_the_week_on_the_users_days_and_what_of_it_is_overdue() {
+    let t = TestApp::new();
+    let s = t.admin().await;
+    t.ok(&s, "add", json!({ "title": "写周报", "folder": "/工作" })).await;
+    t.ok(&s, "add", json!({ "title": "站会", "folder": "/工作", "due": "2026-11-30", "repeat": "1d" })).await;
+    t.ok(&s, "add", json!({ "title": "修打印机", "due": "2026-11-17" })).await;
+    t.ok(&s, "add", json!({ "title": "上周的", "due": "2026-11-13" })).await;
+    let local = |today: &str| json!({ "today": today, "time": "10:00" });
+    // Late on Tuesday where the user is, whatever the server's clock says.
+    t.ok(&s, "done", json!({ "tasks": [1], "at": "2026-11-17 23:30", "today": "2026-11-19", "time": "10:00" })).await;
+    for today in ["2026-11-16", "2026-11-18"] {
+        t.ok(&s, "done", json!({ "tasks": [2], "today": today })).await;
+    }
+    let recap = t.ok(&s, "recap", local("2026-11-19")).await;
+    assert_eq!(
+        text(&recap),
+        "2026-11-16 至 2026-11-19\n\n完成 2 项\n/工作\n  #1 写周报 · 2026-11-17 完成\n  #2 站会 · 完成 2 次，最近 2026-11-18\n\n已逾期 1 项\n  #3 修打印机 · 截止 2026-11-17"
+    );
+    let data = &recap["data"];
+    assert_eq!((numbers(&data["done"]), numbers(&data["overdue"])), (vec![1, 2], vec![3]));
+    assert_eq!((data["done"][1]["times"].as_u64(), data["done"][1]["last_done"].as_str()), (Some(2), Some("2026-11-18")));
+
+    t.ok(&s, "set_prefs", json!({ "week_start": "sunday" })).await;
+    let sunday = t.ok(&s, "recap", json!({ "today": "2026-11-19", "time": "10:00", "folders": ["/工作"] })).await;
+    assert!(text(&sunday).starts_with("2026-11-15 至 2026-11-19\n"), "from Sunday");
+    assert_eq!(numbers(&sunday["data"]["overdue"]), Vec::<i64>::new(), "in /工作");
+    let earlier = t.ok(&s, "recap", json!({ "today": "2026-11-19", "from": "2026-11-09", "to": "2026-11-14" })).await;
+    assert_eq!(text(&earlier), "2026-11-09 至 2026-11-14\n\n已逾期 1 项\n  #4 上周的 · 截止 2026-11-13");
+    for (from, to) in [("2026-11-19", "2026-11-18"), ("2025-11-17", "2026-11-18")] {
+        assert_eq!(t.tool(&s, "recap", json!({ "from": from, "to": to })).await.status, StatusCode::BAD_REQUEST, "{from} to {to}");
     }
 }
 

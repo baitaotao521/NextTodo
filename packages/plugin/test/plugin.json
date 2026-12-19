@@ -3,10 +3,61 @@
   "description": { "zh": "用遍插件的接口，主仓库的检查按当前的类型编译它", "en": "Uses all of the plugin API, built against the current types by the checks" },
   "author": { "name": "NextTodo" },
   "version": "1.0.0",
-  "api": "1.0",
+  "api": "1.4",
   "categories": ["tool"],
   "icon": "icon.svg",
   "screens": ["phone", "computer"],
-  "permissions": ["read", "write", "notify"],
-  "pages": [{ "id": "all", "title": { "zh": "接口测试", "en": "API test" }, "icon": "icon.svg", "file": "page.html" }]
+  "permissions": ["read", "write", "network", "notify", "undo", "attach", "settings", "share", "ai", "clipboard", "backup", "location"],
+  "network": ["login.example.com"],
+  "network_reason": { "zh": "登录测试网站", "en": "Signs in to a test site" },
+  "pages": [{ "id": "all", "title": { "zh": "接口测试", "en": "API test" }, "icon": "icon.svg", "file": "page.html" }],
+  "dialogs": [{ "id": "edit", "file": "page.html" }],
+  "background": "page.html",
+  "badges": { "filter": true, "sort": { "zh": "按测试", "en": "By test" } },
+  "themes": [
+    { "id": "paper", "name": { "zh": "测试纸", "en": "Test paper" }, "base": "default", "light": {}, "dark": {}, "images": { "light": "paper.png", "dark": "paper.png" }, "sound": "done.wav" },
+    { "id": "forest", "name": { "zh": "测试森林", "en": "Test forest" }, "base": "default",
+      "light": { "surface": "#F3F8F4", "surface-low": "#EDF3EE", "surface-container": "#E7EEE9", "surface-high": "#E1E9E3", "group": "#FFFFFF", "text": "#14201A", "text-variant": "#3F4F46", "outline": "#6F8578", "outline-variant": "#C3D1C8", "warn": "#8A5100", "on-warn": "#FFFFFF", "error": "#B3261E", "error-container": "#FFDAD6", "primary": "#2E6B4F", "on-primary": "#FFFFFF", "primary-container": "#B4EFD0", "on-primary-container": "#002113", "selection": "#D7E8DC", "on-selection": "#10241A", "inverse-surface": "#2C3630", "on-inverse-surface": "#EAF2EC", "inverse-primary": "#99D5B5", "rail": "#C3D1C8", "chart-1": "#2563EB", "chart-2": "#C2410C", "chart-3": "#15803D", "chart-4": "#7E22CE", "chart-5": "#BE185D", "graph-ready": "#B4EFD0", "graph-waiting": "#FFFFFF", "graph-done": "#E7EEE9", "graph-edge": "#6F8578" },
+      "dark": { "surface": "#14201A", "surface-low": "#18261F", "surface-container": "#1E2E25", "surface-high": "#24362C", "group": "#1A2A21", "text": "#E4EFE8", "text-variant": "#A9BDB0", "outline": "#6F8578", "outline-variant": "#2E4237", "warn": "#FFB870", "on-warn": "#4A2800", "error": "#FFB4AB", "error-container": "#93000A", "primary": "#8FD5B0", "on-primary": "#003822", "primary-container": "#1F5139", "on-primary-container": "#B4EFD0", "selection": "#223A2D", "on-selection": "#E4EFE8", "inverse-surface": "#E4EFE8", "on-inverse-surface": "#2C3630", "inverse-primary": "#2E6B4F", "rail": "#2E4237", "chart-1": "#60A5FA", "chart-2": "#FB923C", "chart-3": "#4ADE80", "chart-4": "#C084FC", "chart-5": "#F472B6", "graph-ready": "#1F5139", "graph-waiting": "#1A2A21", "graph-done": "#1E2E25", "graph-edge": "#6F8578" },
+      "folders": { "green": "#2E6B4F", "gray": "#7A8A80" },
+      "style": {
+        "rows": { "look": "cards", "density": "relaxed", "done": "fade" },
+        "checkbox": { "shape": "rounded", "stroke": 2, "mark": "dot" },
+        "badges": "outlined",
+        "text": { "weight": 500, "leading": "relaxed" },
+        "bar": { "look": "floating", "marker": "underline" },
+        "panels": "floating",
+        "buttons": "tonal",
+        "inputs": "underlined",
+        "edge": "shadow",
+        "shadow": { "x": 2, "y": 2, "blur": 0, "opacity": 30 },
+        "today": "square",
+        "graph": { "radius": 6, "edges": "elbow", "width": 2 },
+        "motion": { "look": "paper", "speed": 120 },
+        "done": "burst"
+      },
+      "icons": { "add": "icon.svg", "back": "icon.svg", "from": "icon.svg" },
+      "empty": { "light": "paper.png", "dark": "paper.png" },
+      "header": { "light": "paper.png", "dark": "paper.png" },
+      "sounds": { "done": "done.wav", "unlock": "done.wav", "clear": "done.wav" },
+      "options": [
+        { "id": "roomy", "name": { "zh": "宽松", "en": "Roomy" }, "on": { "style": { "rows": { "density": "relaxed" } } } },
+        { "id": "paper", "name": { "zh": "纸色", "en": "Paper" }, "choices": [
+          { "id": "green", "name": { "zh": "浅绿", "en": "Green" } },
+          { "id": "white", "name": { "zh": "白", "en": "White" }, "light": { "surface": "#FFFFFF" }, "images": { "light": "paper.png", "dark": "paper.png" } }
+        ] }
+      ] }
+  ],
+  "agent": {
+    "about": { "zh": "测试动作", "en": "Tries actions" },
+    "actions": [
+      {
+        "id": "today",
+        "description": { "zh": "今天专注了多久", "en": "How long today's focus was" },
+        "params": { "type": "object", "properties": { "day": { "type": "string", "format": "date" } } },
+        "changes": false,
+        "queue": false
+      }
+    ]
+  }
 }

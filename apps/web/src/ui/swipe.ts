@@ -1,6 +1,24 @@
 import { useRef } from "react";
 import { flushSync } from "react-dom";
 
+let many = false;
+
+/** Keeps whether more than one finger has been on the screen since the first of those on it touched it: a
+ * pinch, whose fingers each move as a swipe would, turns and swipes nothing. A browser zooming the page
+ * takes them away first; Android's WebView doesn't. */
+export function watchPinches() {
+  addEventListener(
+    "touchstart",
+    (e) => {
+      many = e.touches.length > 1;
+    },
+    { capture: true, passive: true },
+  );
+}
+
+/** Whether `e` is of a finger of a pinch going on, or just ended (`watchPinches`); a pen's never is. */
+export const pinching = (e: { pointerType: string }) => e.pointerType === "touch" && many;
+
 /** Turning what the element given `el` shows, days of a month or a week, or months of a year, by
  * `turn`. `step(by, from)` turns it, the next ones coming in from the side they are on, from `from`
  * px that way (docs/ui/calendar.md): from beside the ones turned away from, or, as a swipe leaves
@@ -11,8 +29,9 @@ import { flushSync } from "react-dom";
  * beside these; else these go back. What it began on takes no click from it; a browser may send none,
  * so a key's click (`detail` 0) still counts. Not in what they open, a panel or a menu, whose events
  * come by React's tree, nor on a task row swiped the way it does something, which keeps those moves
- * (rows.tsx). Up and down, the page scrolls. One finger, or pen, at a time: once sideways, that one. Taken up while they still slide, they go on from where they are (`from`), the turn going by
- * the finger alone. */
+ * (rows.tsx). Up and down, the page scrolls. One finger, or pen, at a time: once sideways, that one; a
+ * second finger down, none, as when the browser takes the touch. Taken up while they still slide, they go
+ * on from where they are (`from`), the turn going by the finger alone. */
 export function useSwipeTurn(turn: (by: number) => void) {
   const el = useRef<HTMLDivElement>(null);
   const slideIn = (from: number) => {
@@ -40,6 +59,7 @@ export function useSwipeTurn(turn: (by: number) => void) {
     onPointerMove(e: React.PointerEvent) {
       const s = mine(e);
       if (!s) return;
+      if (pinching(e)) return handlers.onPointerCancel(e);
       const [dx, dy] = [e.clientX - s.x, e.clientY - s.y];
       if (!s.sideways) {
         // A pen let go outside, and back over them unpressed.
@@ -61,6 +81,7 @@ export function useSwipeTurn(turn: (by: number) => void) {
     onPointerUp(e: React.PointerEvent) {
       const s = mine(e);
       if (!s) return;
+      if (pinching(e)) return handlers.onPointerCancel(e);
       swipe.current = null;
       if (!s.sideways) return;
       swept.current = true;

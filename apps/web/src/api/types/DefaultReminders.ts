@@ -3,7 +3,9 @@ import type { RemindBefore } from "./RemindBefore.js";
 import type { RemindOn } from "./RemindOn.js";
 
 /**
- * The reminders a task gets as it is given a due date or a start (docs/design/dates.md#提醒): by one at a
- * time those so many minutes before, by one on a date alone those by the day. Sorted, none twice.
+ * The reminders a task gets as it is given a due date, the start of a span, or a time it can be done
+ * from (docs/design/dates.md#提醒): by one at a time those so many minutes before, by one on a date alone
+ * those by the day. Sorted, none twice. Those by when it can be done from keep the old name, `start`,
+ * as the task's field does.
  */
-export type DefaultReminders = { timed: Array<RemindBefore>, dated: Array<RemindOn>, timed_start?: Array<RemindBefore>, dated_start?: Array<RemindOn>, };
+export type DefaultReminders = { timed: Array<RemindBefore>, dated: Array<RemindOn>, timed_from?: Array<RemindBefore>, dated_from?: Array<RemindOn>, timed_start?: Array<RemindBefore>, dated_start?: Array<RemindOn>, };

@@ -2,8 +2,10 @@
 
 import { ChevronRight, Copy, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useLocation } from "wouter";
 import { app } from "../api/http";
 import { inLocalMode } from "../local";
+import { reloadWhenIdle } from "../reload";
 import { checkServer, useServerVersions } from "../server-update";
 import { useSession } from "../session";
 import { ago } from "../domain/dates";
@@ -14,7 +16,26 @@ import { Help, QQ_GROUP, REPOSITORY, SPONSOR } from "../ui/help";
 import { Icon } from "../ui/icons";
 import { appVersion, check, failureText, install, newer, progressText, restart, useChecked, useChecking, usePending, useProgress, useWorker } from "../updates";
 import { Changelog } from "./Changelog";
+import { settingsUrl } from "./nav";
 import { tr } from "../i18n";
+
+/** Opens 关于, checking for a newer NextTodo at once: for a plugin that asks for one (docs/ui/settings.md#插件). */
+export function useUpdateNextTodo(): () => void {
+  const [, navigate] = useLocation();
+  const session = useSession();
+  const worker = useWorker();
+  const { snack } = useFeedback();
+  return () => {
+    // A web page without a service worker, over plain HTTP, has nothing to check with: it loads again, the server's
+    // web app with it; from 关于, whose address the server can't take for a file's, as a plugin's with a dot it can.
+    // Offline it wouldn't load at all.
+    const reload = !app && !worker;
+    if (reload && session.connection !== "online") return snack(tr("无法连接服务器，请检查网络后重试"));
+    navigate(settingsUrl("about"));
+    if (reload) return void reloadWhenIdle(session.store);
+    void check({ local: session.user.local, now: true });
+  };
+}
 
 export function About() {
   const { snack } = useFeedback();

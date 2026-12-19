@@ -1,6 +1,6 @@
 // The menu bar panel and the desktop widgets share their contents (docs/desktop.md).
 
-import { AppWindow, CalendarClock, CalendarDays, CalendarRange, Check, ChevronDown, CircleCheck, List, Pin, RefreshCw, X } from "lucide-react";
+import { AppWindow, CalendarClock, CalendarRange, Check, ChevronDown, Pin, RefreshCw } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -12,7 +12,7 @@ import type { PrivacyLock } from "../lock";
 import { useBuiltIn, useConnection, useSession, useView } from "../session";
 import { forUser, RootContext, SafeAreaContext, Tip, useFeedback } from "../ui/feedback";
 import { useNow } from "../ui/hooks";
-import { Icon } from "../ui/icons";
+import { CalendarDays, CircleCheck, Icon, List, Plus, X } from "../ui/icons";
 import { composing } from "../ui/keys";
 import { useTapOpens } from "../ui/menu";
 import { back } from "../ui/back";
@@ -27,11 +27,13 @@ import { FolderGlyph } from "./folder-look";
 import { FolderBody, NextBody } from "./lists";
 import { FilterButton } from "./filter";
 import { LockScreen } from "./Lock";
+import { PluginPanels } from "./PluginPanels";
 import { addedAt, folderUrl, settingsUrl, useSelection } from "./nav";
 import { QuickAdd } from "./quick-add";
 import { FolderName } from "./share";
 import { ConnectionNote } from "./status";
 import { tr } from "../i18n";
+import { useDesktopLook, useDragRegion, useThroughHere } from "../widget";
 
 const PANEL_PAGE = "nexttodo.panelPage";
 const PAGE = widgetLabel ? widgetPageKey(widgetLabel) : PANEL_PAGE;
@@ -79,7 +81,7 @@ export function PanelPageIcon({ path }: { path: string }) {
   const p = PAGES.find((p) => p.path === available(path));
   if (p) return <Icon of={p.icon} size={18} />;
   const folder = folderPage(path);
-  return <FolderGlyph board={board} id={folder && board.folder(folder) ? folder : null} />;
+  return <FolderGlyph board={board} id={folder && board.inTree(folder) ? folder : null} />;
 }
 
 export function PanelPageName({ path }: { path: string }) {
@@ -88,7 +90,7 @@ export function PanelPageName({ path }: { path: string }) {
   const p = PAGES.find((p) => p.path === available(path));
   if (p) return p.name;
   const folder = folderPage(path);
-  return path === "/folders" || (folder && board.folder(folder)) ? <FolderName board={board} id={folder} /> : PAGES[0].name;
+  return path === "/folders" || (folder && board.inTree(folder)) ? <FolderName board={board} id={folder} /> : PAGES[0].name;
 }
 
 export function Panel() {
@@ -103,13 +105,34 @@ export function Panel() {
   const added = addedAt(location);
   const under = localStorage.getItem(PAGE) ?? "/";
   const gone = folderPage(under);
-  const path = useAvailable()(added === undefined ? location : gone && !board.folder(gone) ? "/" : under);
+  const path = useAvailable()(added === undefined ? location : gone && !board.inTree(gone) ? "/" : under);
   const page = PAGES.find((p) => p.path === path);
   const folder = folderPage(path);
   const next = path === "/";
   const agenda = path === "/agenda";
   const view = page && "view" in page ? page.view : null;
   const pick = useCalendarPick(now, view ?? "week");
+  // A widget without the quick add bar shows it from its + or a time's box tapped in the calendar, until
+  // pressed away from or Esc; what was written in it stays (docs/desktop.md#桌面小组件).
+  const look = useDesktopLook();
+  const folds = inWidget && !look.quickAdd;
+  // Not to be clicked, a widget the pointer goes through has no quick add bar.
+  const through = useThroughHere();
+  const drag = useDragRegion();
+  const [adding, setAdding] = useState(false);
+  const [asked, setAsked] = useState(0);
+  const [boxed, setBoxed] = useState(pick.writing);
+  if (pick.writing !== boxed) {
+    setBoxed(pick.writing);
+    setAdding(true);
+  }
+  // Shown before the switch was turned off, it would stay with nothing to fold it.
+  const [folded, setFolded] = useState(folds);
+  if (folds !== folded) {
+    setFolded(folds);
+    setAdding(false);
+  }
+  const fold = folds ? () => setAdding(false) : undefined;
   const setView = (view: CalendarView) => navigate(`/calendar/${view}`);
   // Links out of the pages a panel hosts belong to the main window.
   const elsewhere = !page && path !== "/folders" && !folder;
@@ -124,7 +147,9 @@ export function Panel() {
   // A step back, the latest first: the details over the page, then choosing. A field over the page keeps
   // it, as the title being edited does; the quick add bar's closes the panel.
   useEscape((e) => {
-    if (!(e.target as Element).closest(".sheet :is(input, textarea)") && !back("panel")) close();
+    if ((e.target as Element).closest(".sheet :is(input, textarea)") || back("panel")) return;
+    if (folds && adding) setAdding(false);
+    else close();
   });
   const { store } = useSession();
   const { snack } = useFeedback();
@@ -139,19 +164,33 @@ export function Panel() {
   );
   if (elsewhere) return null;
   if (added === undefined && path !== location) return <Redirect to={path} replace />;
-  if (folder && !board.folder(folder)) return <Redirect to="/" replace />;
+  if (folder && !board.inTree(folder)) return <Redirect to="/" replace />;
+  const adds = view || board.editable(folder);
   const mainPath = view ? `/calendar?view=${view}&on=${pick.picked}` : agenda ? `/calendar?view=week&on=${board.now.today}` : path;
   return (
     <>
       {/* One element as the page changes under a sheet, which covers it (ui/Sheet.tsx). */}
       <div className={`panel-body${batch.on ? " choosing" : ""}`}>
-        <header className="panel-head" data-tauri-drag-region={inWidget ? "deep" : undefined}>
+        <header className="panel-head" data-tauri-drag-region={inWidget ? drag : undefined}>
           {batch.on ? (
             <BatchHead />
           ) : (
             <>
               <Pages path={path} />
               <span className="hero-actions">
+                {folds && !through && adds && (
+                  <Tip label={tr("添加事项")}>
+                    <button
+                      className="icon-btn"
+                      onClick={() => {
+                        setAdding(true);
+                        setAsked((n) => n + 1);
+                      }}
+                    >
+                      <Icon of={Plus} />
+                    </button>
+                  </Tip>
+                )}
                 {(next || agenda || view) && <FilterButton page={next ? "next" : "calendar"} />}
                 {inLocalMode() && <SyncNow />}
                 {!inWidget && <PinButton />}
@@ -166,10 +205,32 @@ export function Panel() {
         </header>
         <ConnectionNote connection={connection} />
         {!batch.on && (view ? (
-          <QuickAdd key="calendar" on={pick.picked} at={pick.at} writing={pick.writing} onDay={pick.pick} />
+          <QuickAdd
+            key="calendar"
+            on={pick.picked}
+            at={pick.at}
+            writing={pick.writing + asked}
+            hide={through || (folds && !adding)}
+            onLeave={fold}
+            onDay={pick.pick}
+          />
         ) : (
-          board.editable(folder) && <QuickAdd key={path} on={agenda ? board.now.today : undefined} folder={next || agenda ? undefined : folder} />
+          adds && (
+            <QuickAdd
+              key={path}
+              on={agenda ? board.now.today : undefined}
+              folder={next || agenda ? undefined : folder}
+              writing={asked}
+              hide={through || (folds && !adding)}
+              onLeave={fold}
+            />
+          )
         ))}
+        {(next || agenda || view) && (
+          <div className="tray-panels">
+            <PluginPanels at="tray" />
+          </div>
+        )}
         {/* Keyed apart from the quick add beside it, which is keyed by the page too. */}
         <div key={`page:${path}`} className="panel-scroll">
           {next ? <NextBody now={now} /> : agenda ? <AgendaBody now={now} /> : view ? <CalendarBody now={now} view={view} onView={setView} pick={pick} compact /> : <FolderBody folder={folder} now={now} />}

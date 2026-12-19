@@ -1,5 +1,5 @@
 -- Each plugin's data, a value of JSON under each key, and its badges on tasks, the user's
--- (docs/design/plugins.md#插件的数据). The data stays as a plugin is removed, unless the user says otherwise;
+-- (docs/design/plugins/data.md). The data stays as a plugin is removed, unless the user says otherwise;
 -- a badge goes with its task.
 CREATE TABLE plugin_data (
     owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,

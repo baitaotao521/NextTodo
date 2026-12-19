@@ -59,7 +59,7 @@ class ReminderReceiver : BroadcastReceiver() {
 
     /** The reminders as the server has them now, what changed elsewhere since the app last ran counted
      * (docs/android/reminders.md#弹出前先取最新的): none offline, kept off the network, from an older
-     * server, or when it does not say within `FETCH_MS`. */
+     * server, or when it does not say within `FETCH_MS`; nor once it says the session has ended, its reminders gone then. */
     private suspend fun latest(context: Context, asking: Reminders.Asking): JSONObject? {
         val token = Server.token(context) ?: return null
         Widget.pull(context, PULL_MS)
@@ -69,7 +69,9 @@ class ReminderReceiver : BroadcastReceiver() {
                 Server.reminders(context, token, asking.telling, asking.digest)
             } catch (_: IOException) {
                 null
-            } catch (_: HttpError) {
+            } catch (e: HttpError) {
+                // The session ended: its reminders go, and none shows.
+                if (e.status == 401) Widget.ended(context, token)
                 null
             }
         }

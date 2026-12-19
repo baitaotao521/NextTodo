@@ -40,6 +40,9 @@ async function elsewhere() {
   await http.keepSession("new session");
 }
 
+/** The session as the app keeps it for the native parts. */
+const session = () => JSON.parse(kept.get("session") ?? "null") as { server: string; token?: string; computer?: string } | null;
+
 beforeEach(() => kept.clear());
 
 test("a computer found at another address is connected to there from then on", async () => {
@@ -47,7 +50,35 @@ test("a computer found at another address is connected to there from then on", a
   const finding = mobile.findComputer();
   found.answer({ server: "http://192.168.1.9:7878" });
   expect(await finding).toBe(true);
-  expect([http.serverUrl(), kept.get("server"), http.syncToken()]).toEqual(["http://192.168.1.9:7878", "http://192.168.1.9:7878", "old session"]);
+  expect([http.serverUrl(), http.syncToken(), session()]).toEqual([
+    "http://192.168.1.9:7878",
+    "old session",
+    { server: "http://192.168.1.9:7878", token: "old session", computer: "9f2c41d07be34a6c8e15b0d2a7f36c58" },
+  ]);
+});
+
+test("a computer found as another window signed in elsewhere is not where that one connects", async () => {
+  await paired();
+  const finding = mobile.findComputer();
+  const signedIn = { server: "https://todo.example.com", token: "new session" };
+  kept.set("session", JSON.stringify(signedIn));
+  found.answer({ server: "http://192.168.1.9:7878" });
+  await finding;
+  expect(session()).toEqual(signedIn);
+});
+
+test("a session kept as pages before kept it goes on in one entry, its computer learned again, but not over one moved before", async () => {
+  kept.set("server", "http://192.168.1.5:7878");
+  kept.set("token", "old session");
+  // Perhaps the session's before, left by a sign-in cut off.
+  kept.set("computer", "9f2c41d07be34a6c8e15b0d2a7f36c58");
+  await http.loadServer();
+  expect([http.serverUrl(), http.syncToken(), http.pairedComputer(), [...kept.keys()]]).toEqual(["http://192.168.1.5:7878", "old session", undefined, ["session"]]);
+  // Cut off as the entries before were removed: the session since stays.
+  kept.set("server", "http://192.168.1.5:7878");
+  kept.set("session", JSON.stringify({ server: "https://todo.example.com", token: "new session" }));
+  await http.loadServer();
+  expect([http.serverUrl(), http.syncToken(), [...kept.keys()]]).toEqual(["https://todo.example.com", "new session", ["session"]]);
 });
 
 test("a computer found after signing in to another server is not where the app connects", async () => {
@@ -56,7 +87,7 @@ test("a computer found after signing in to another server is not where the app c
   await elsewhere();
   found.answer({ server: "http://192.168.1.9:7878" });
   expect(await finding).toBe(false);
-  expect([http.serverUrl(), kept.get("server"), http.syncToken()]).toEqual(["https://todo.example.com", "https://todo.example.com", "new session"]);
+  expect([http.serverUrl(), http.syncToken(), session()]).toEqual(["https://todo.example.com", "new session", { server: "https://todo.example.com", token: "new session" }]);
 });
 
 test("the app's own server is no computer to look for", async () => {
@@ -75,5 +106,5 @@ test("a computer's id heard after signing in to another server is not kept for i
   await elsewhere();
   answer(new Response(JSON.stringify({ needed: false, pairing: true, computer: "9f2c41d07be34a6c8e15b0d2a7f36c58" })));
   await learning;
-  expect([http.pairedComputer(), kept.get("computer")]).toEqual([undefined, undefined]);
+  expect([http.pairedComputer(), session()?.computer]).toEqual([undefined, undefined]);
 });

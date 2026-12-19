@@ -68,6 +68,7 @@ const TABLES: &[(&str, Kept)] = &[
     ("plugins", Kept::Shared),
     ("plugin_data", Kept::Shared),
     ("plugin_badges", Kept::Shared),
+    ("plugin_marks", Kept::Shared),
     ("reminder_handles", Kept::Shared),
     // Which session registered it is this computer's, whose sessions are its own.
     (
@@ -99,6 +100,7 @@ const TABLES: &[(&str, Kept)] = &[
             ("reply", Some("NULL")),
             ("created_at", None),
             ("plugin", None),
+            ("hidden", None),
         ]),
     ),
     // A new one is given by whoever reads the snapshot.
@@ -122,6 +124,7 @@ const TABLES: &[(&str, Kept)] = &[
     ("channels", Kept::Own),
     ("deliveries", Kept::Own),
     ("invites", Kept::Own),
+    ("plugin_runs", Kept::Own),
     ("pushed", Kept::Own),
     ("sync_runs", Kept::Own),
     ("sync_state", Kept::Own),
@@ -189,8 +192,8 @@ fn replace(c: &mut Connection, number: i64) -> rusqlite::Result<()> {
            WHERE id IN (SELECT session_id FROM main.devices);
          DELETE FROM main.mutations WHERE id NOT IN (SELECT id FROM s.mutations);
          -- Those here keep their numbers, which the replies of tools name; the others are numbered on.
-         INSERT INTO main.mutations (id, owner_id, token_id, actor, ops, effects, reply, created_at, plugin)
-           SELECT id, owner_id, token_id, actor, ops, effects, reply, created_at, plugin FROM s.mutations
+         INSERT INTO main.mutations (id, owner_id, token_id, actor, ops, effects, reply, created_at, plugin, hidden)
+           SELECT id, owner_id, token_id, actor, ops, effects, reply, created_at, plugin, hidden FROM s.mutations
            WHERE id NOT IN (SELECT id FROM main.mutations) ORDER BY seq;
          DELETE FROM main.deliveries;
          INSERT INTO main.deliveries (user_id, seq, effects) SELECT owner_id, seq, NULL FROM main.mutations WHERE effects IS NOT NULL;

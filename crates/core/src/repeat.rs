@@ -24,13 +24,16 @@ impl Repeat {
     /// The due date after `due`, the task done `today`: a step on from the start, or as many as it
     /// takes to reach today, so that the times missed are made up for at once and today's is still to
     /// do. On some days of the week or month, a step is to the next of them: later
-    /// that week or month, or in the first one `every` on. Moved this time only, it steps on from the
+    /// that week or month, or in the first one `every` on; counted from the day done, from `due` if done
+    /// before it. Moved this time only, it steps on from the
     /// day it was moved from, past `due`. None when that was the last time: the next
     /// is after `until`, past the year 9999, which dates don't go beyond, or past the lunar calendar's
     /// table for a repeat by it.
     pub fn next(&self, due: &Date, today: &Date) -> Option<Date> {
         let (y, m, d) = parts(match self.from {
             RepeatFrom::Due => self.moved_from.as_ref().unwrap_or(due),
+            // Done early, the first of the days from today on may be this very time again.
+            RepeatFrom::Done if !matches!(self.period, Period::Day | Period::Week(None) | Period::Month(None)) => today.max(due),
             RepeatFrom::Done => today,
         });
         let start = day_number((y, m, d));

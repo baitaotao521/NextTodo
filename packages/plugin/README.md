@@ -39,7 +39,7 @@ const ready: Task[] = tasks.filter((t) => t.status === "ready");
 |---|---|
 | `nexttodo-plugin build` | 用 Vite 把 `plugin.json` 写的每个页面连同它的脚本、样式和图片打成一个 HTML 文件，和图标、截图、`README.md` 一起打出 `dist/plugin.zip`，`dist/plugin/` 里是解开的样子 |
 | `nexttodo-plugin check [plugin.zip]` | 检查插件包，默认是 `dist/plugin.zip`：装不上的说明原因，不合开发规范的逐条列出；和 NextTodo 安装插件时用的是同一份代码 |
-| `nexttodo-plugin check --strict` | 不合开发规范也算不过，社区列表用这个 |
+| `nexttodo-plugin check --strict` | 不合开发规范也算不过；社区列表用最新版这样查，提 PR 前先 `npm i -D @nexttodo/plugin@latest` |
 
 ## 许可证
 

@@ -13,7 +13,7 @@ const task = (n: number, title: string, extra: Partial<Task>): Task => ({
   created_at: 0, updated_at: 0, assignees: [], created_by: ME, updated_by: ME, created_via: null, updated_via: null, ...extra,
 });
 const board = (tasks: Task[], completions: Completion[] = []) =>
-  new Board({ folders: [], tasks, dependencies: [], completions, attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] }, { today: "2026-11-20" }, ME);
+  new Board({ folders: [], tasks, dependencies: [], completions, attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] }, { today: "2026-11-20" }, ME);
 
 test("a repeating task is due each time on, as if done on the day, up to the day it repeats until", () => {
   const b = board([
@@ -97,7 +97,7 @@ test("editing a completion so a repeat ends does not add a third completion to t
   const d = fromSnapshot(b.snapshot);
   const now = new Date(2026, 10, 20, 9).getTime();
   apply(d, [{ op: "completion.update", task_id: t.id, due: "2026-11-15", again: 0, done: "2026-11-17" }], {
-    me: ME, now, local: b.now, effectsOf: () => undefined, effectsAfter: () => [],
+    me: ME, now, local: b.now, effectsOf: () => undefined, effectsAfter: () => [], pluginOf: () => null, lastDone: () => undefined,
   });
   const ended = new Board(toSnapshot(d), b.now, ME);
   expect(ended.task(t.id)?.done_at).toBe(now);
@@ -112,7 +112,7 @@ test("the last repeat's timestamp and completion record stay together from eithe
   const last = { task_id: t.id, due: "2026-11-15", done: "2026-11-15", again: 0 };
   const b = board([t], [previous, last]);
   const d = fromSnapshot(b.snapshot);
-  const cx = { me: ME, now: at(20, 19), local: b.now, effectsOf: () => undefined, effectsAfter: () => [] };
+  const cx = { me: ME, now: at(20, 19), local: b.now, effectsOf: () => undefined, effectsAfter: () => [], pluginOf: () => null, lastDone: () => undefined };
   const edit = (ops: Op[], doneAt: number, dates: string[]) => {
     apply(d, ops, cx);
     const changed = new Board(toSnapshot(d), b.now, ME);
@@ -144,6 +144,9 @@ test("a day is marked with the first due of its tasks with a marked tag, open, c
       task(4, "看展", { tags: ["纪念日"], due: { date: "2026-11-21" }, done_at: 1, dropped: true }),
       task(5, "交房租", { tags: ["纪念日"], due: { date: "2026-12-19", repeat: { every: 1, unit: "month", from: "due" } } }),
       task(6, "写周记", { due: { date: "2026-11-21" } }),
+      // Marked on the day it ends, not the others it covers, open or done.
+      task(7, "蜜月", { tags: ["纪念日"], due: { date: "2026-11-30", from: { date: "2026-11-27" } } }),
+      task(8, "露营", { tags: ["纪念日"], due: { date: "2026-12-06", from: { date: "2026-12-04" } }, done_at: 1 }),
     ],
     // Done for the 19 November time early, on the 18th.
     [{ task_id: id(5), due: "2026-11-19", again: 0, done: "2026-11-18" }],
@@ -152,6 +155,8 @@ test("a day is marked with the first due of its tasks with a marked tag, open, c
   expect(marked).toEqual([
     ["2026-11-25", "结婚纪念", "纪念日"],
     ["2026-12-19", "交房租", "纪念日"],
+    ["2026-11-30", "蜜月", "纪念日"],
+    ["2026-12-06", "露营", "纪念日"],
     ["2026-11-19", "交房租", "纪念日"],
   ]);
 });
@@ -163,7 +168,7 @@ test("of tasks due as early on a marked day, the first to do next is marked", ()
     task(3, "寄贺卡", { due: { date: "2026-11-22" } }),
   ];
   const b = new Board(
-    { folders: [], tasks, dependencies: [{ before: id(2), after: id(3), created_at: 0 }], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] },
+    { folders: [], tasks, dependencies: [{ before: id(2), after: id(3), created_at: 0 }], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] },
     { today: "2026-11-20" },
     ME,
   );
@@ -177,7 +182,7 @@ test("a day with several marked tags shows the first of them in the user's order
     task(1, "结婚纪念", { tags: ["纪念日"], due: { date: "2026-11-25", time: "09:00" } }),
     task(2, "妈妈生日", { tags: ["家里", "生日"], due: { date: "2026-11-25", time: "20:00" } }),
   ];
-  const b = new Board({ folders: [], tasks, dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] }, { today: "2026-11-20" }, ME);
+  const b = new Board({ folders: [], tasks, dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] }, { today: "2026-11-20" }, ME);
   expect(markedBetween(b, "2026-11-25", "2026-11-25", ["生日", "纪念日"], showsAll(b, () => true)).get("2026-11-25")).toMatchObject({ tag: "生日" });
   expect(markedBetween(b, "2026-11-25", "2026-11-25", ["纪念日", "生日"], showsAll(b, () => true)).get("2026-11-25")).toMatchObject({ tag: "纪念日" });
 });

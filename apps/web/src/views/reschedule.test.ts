@@ -27,11 +27,12 @@ const task = (extra: Partial<Task>): Task => ({
   ...extra,
 });
 
-/** The change moving `t` to `date` makes, on a board whose new due dates get a reminder the day before. */
-function moved(t: Task, date: string) {
+/** The change moving `t` to `date`, at `time` or none if given, makes, on a board whose new due dates get a
+ * reminder the day before. */
+function moved(t: Task, date: string, time?: string | null) {
   const prefs = { reminders: { timed: [{ before: 30 }], dated: [{ days: 1, time: "20:00" }] } };
-  const board = new Board({ folders: [], tasks: [t], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] }, { today: "2026-12-13" }, ME);
-  return rescheduled(board, t, date);
+  const board = new Board({ folders: [], tasks: [t], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] }, { today: "2026-12-13" }, ME);
+  return rescheduled(board, t, date, time);
 }
 
 test("moving keeps the time and the reminders, and takes the start along", () => {
@@ -75,4 +76,16 @@ test("a repeat ending before the day stops it", () => {
   const t = task({ due: { date: "2026-12-10", repeat: { every: 1, unit: "day", from: "due", until: "2026-12-12" } } });
   expect(pastUntil(t, "2026-12-14")).toBe(true);
   expect(pastUntil(t, "2026-12-12")).toBe(false);
+});
+
+test("a span moves whole, its length kept across midnight, and follows the due date's time", () => {
+  const night = task({ due: { date: "2026-12-11", time: "02:00", from: { date: "2026-12-10", time: "22:00", reminders: [{ before: 10 }] } } });
+  expect(moved(night, "2026-12-14")).toMatchObject({ due: { date: "2026-12-14", time: "02:00", from: { date: "2026-12-13", time: "22:00", reminders: [{ before: 10 }] } } });
+  expect(moved(night, "2026-12-14", "09:00")).toMatchObject({ due: { date: "2026-12-14", time: "09:00", from: { date: "2026-12-14", time: "05:00" } } });
+  const trip = task({ due: { date: "2026-12-23", from: { date: "2026-12-21" } } });
+  expect(moved(trip, "2026-12-30")).toMatchObject({ due: { date: "2026-12-30", from: { date: "2026-12-28" } } });
+  // Losing its time, one on the day goes; one before keeps its day.
+  const meeting = task({ due: { date: "2026-12-10", time: "15:00", from: { date: "2026-12-10", time: "14:00" } } });
+  expect(moved(meeting, "2026-12-10", null)).toEqual({ op: "task.update", id: ID, due: { date: "2026-12-10" } });
+  expect(moved(night, "2026-12-11", null)).toMatchObject({ due: { date: "2026-12-11", from: { date: "2026-12-10" } } });
 });

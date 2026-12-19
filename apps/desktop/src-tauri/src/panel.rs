@@ -34,16 +34,31 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .visible(false)
-        .shadow(true)
+        .shadow(!crate::windows_10())
         // Files dragged in reach the page, to be added as attachments (docs/desktop.md#附件).
         .disable_drag_drop_handler()
-        // Rounded: on macOS and Linux the page draws the corners, clear outside them; Windows 11 rounds
-        // those of a window with a shadow itself.
-        .transparent(cfg!(any(target_os = "macos", target_os = "linux")));
+        // Rounded: Windows 11 rounds the corners itself; elsewhere the page draws them, clear outside them,
+        // and on Windows 10 without a shadow, which would be square around them.
+        .transparent(true);
     let _panel = crate::common(builder).build()?;
     #[cfg(windows)]
-    crate::reveal::tell_dropped_paths(&_panel)?;
+    {
+        crate::reveal::tell_dropped_paths(&_panel)?;
+        if !crate::windows_10() {
+            rounded(_panel.hwnd()?);
+        }
+    }
     Ok(())
+}
+
+/// Windows 11 rounds the corners of a window with a shadow, but of a clear one only when asked to.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "the windows crate marks every Win32 call unsafe; this one reads a value it is given")]
+fn rounded(panel: windows::Win32::Foundation::HWND) {
+    use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
+    let round = DWMWCP_ROUND;
+    // SAFETY: the value the attribute takes, alive for the call.
+    let _ = unsafe { DwmSetWindowAttribute(panel, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const round).cast(), size_of_val(&round) as u32) };
 }
 
 /// The app in front as it last opened, when another one (macOS): it has the focus back as it closes.

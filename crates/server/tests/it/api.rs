@@ -24,6 +24,14 @@ async fn login_sessions_and_logout() {
     let via_cookie =
         Request::builder().uri("/api/v1/me").header(header::COOKIE, cookie.split(';').next().unwrap()).body(Body::empty()).unwrap();
     assert_eq!(t.app.clone().oneshot(via_cookie).await.unwrap().status(), StatusCode::OK);
+    // Asked for one user, with another's cookie, as after a sign-in in another tab: no answer.
+    let user = me.body["id"].as_str().unwrap();
+    let asked_as = |who: &str| {
+        let session = cookie.split(';').next().unwrap();
+        Request::builder().uri("/api/v1/me").header(header::COOKIE, session).header("NextTodo-User", who).body(Body::empty()).unwrap()
+    };
+    assert_eq!(t.app.clone().oneshot(asked_as(user)).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(t.app.clone().oneshot(asked_as(&id())).await.unwrap().status(), StatusCode::UNAUTHORIZED);
 
     assert_eq!(t.call("POST", "/auth/logout", Some(&admin), None).await.status, StatusCode::NO_CONTENT);
     let after = t.call("GET", "/me", Some(&admin), None).await;

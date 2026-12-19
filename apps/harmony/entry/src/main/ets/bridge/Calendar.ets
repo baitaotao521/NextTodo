@@ -1,5 +1,5 @@
 import { calendarManager } from '@kit.CalendarKit';
-import { allowed, deleteCalendar, makeCalendar, ownCalendar, writeEvents } from './Calendars';
+import { allowed, deleteCalendar, deleteCalendars, makeCalendar, ownCalendars, writeEvents } from './Calendars';
 import { Args } from './Plugin';
 import { prefs } from './Preferences';
 import { GREEN } from './Reminders';
@@ -13,6 +13,9 @@ const ON = 'systemCalendar';
 
 const on = (): boolean => prefs().getSync(ON, false) as boolean;
 
+/** Set as writing was turned off while the calendar was not allowed: it goes once it is. */
+const OWED = 'systemCalendarOwed';
+
 /** A task with a deadline, as `calendarEvents` in `apps/web/src/mobile.ts` gives it. */
 interface Deadline {
   task: string;
@@ -21,25 +24,34 @@ interface Deadline {
   due: Due;
 }
 
-/** `2026-12-10`, with `09:00` or not. */
+/** `2026-12-10`, with `09:00` or not; a due date with the start of its span, `from`, if it has one. */
 interface Due {
   date: string;
   time?: string;
+  from?: Due;
 }
 
-/** A date alone is the day's, all day; with a time, the moment, as on Android. No alarm: the reminders are
- * the app's. */
+/** When `date` is at `time`, or starts, here. */
+function at(date: string, time?: string): number {
+  const day = date.split('-').map(Number);
+  const hm = (time ?? '00:00').split(':').map(Number);
+  return new Date(day[0], day[1] - 1, day[2], hm[0], hm[1]).getTime();
+}
+
+/** A date alone is the day's, all day; with a time, the moment; with a span, from its start, all day from the day
+ * it starts for one of dates, as on Android. No alarm: the reminders are the app's. */
 function event(d: Deadline): calendarManager.Event {
+  const due = at(d.due.date, d.due.time);
   const day = d.due.date.split('-').map(Number);
-  const at = (d.due.time ?? '00:00').split(':').map(Number);
-  const start = new Date(day[0], day[1] - 1, day[2], at[0], at[1]).getTime();
+  const from = d.due.from;
   return {
     type: calendarManager.EventType.NORMAL,
     identifier: d.task,
     title: d.title,
     description: d.description,
-    startTime: start,
-    endTime: d.due.time === undefined ? new Date(day[0], day[1] - 1, day[2] + 1).getTime() : start,
+    // A start in the hour the clocks skip comes out an hour later, maybe past the end: the moment alone then.
+    startTime: from === undefined ? due : Math.min(at(from.date, from.time), due),
+    endTime: d.due.time === undefined ? new Date(day[0], day[1] - 1, day[2] + 1).getTime() : due,
     isAllDay: d.due.time === undefined,
   };
 }
@@ -67,6 +79,8 @@ export const deviceCalendars = async (): Promise<Listed> => new Listed();
 export async function setCalendar(args: Args): Promise<undefined> {
   if (allowed()) {
     await deleteCalendar(ACCOUNT);
+  } else {
+    prefs().putSync(OWED, true);
   }
   prefs().putSync(ON, args['target'] !== undefined);
   await prefs().flush();
@@ -75,10 +89,21 @@ export async function setCalendar(args: Args): Promise<undefined> {
 
 /** Makes the calendar show `events`, while writing it is on and allowed: what differs from what is there. */
 export async function updateCalendar(args: Args): Promise<undefined> {
-  if (on() && allowed()) {
+  if (!allowed()) {
+    return undefined;
+  }
+  if (prefs().getSync(OWED, false) as boolean) {
+    await deleteCalendar(ACCOUNT);
+    prefs().deleteSync(OWED);
+    await prefs().flush();
+  }
+  if (on()) {
     const wanted = (JSON.parse(args['events'] as string) as Deadline[]).map(event);
-    const calendar = await ownCalendar(ACCOUNT) ?? await makeCalendar(ACCOUNT, ACCOUNT, GREEN, false);
+    const calendars = await ownCalendars(ACCOUNT);
+    const calendar = calendars.length > 0 ? calendars[0] : await makeCalendar(ACCOUNT, ACCOUNT, GREEN, false);
     await writeEvents(calendar, wanted, () => true);
+    // Copies go once the one kept holds all of them.
+    await deleteCalendars(calendars.slice(1));
   }
   return undefined;
 }

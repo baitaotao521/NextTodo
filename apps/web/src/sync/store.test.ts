@@ -1,10 +1,12 @@
 import { v7 as uuidv7 } from "uuid";
 import { expect, onTestFinished, test, vi } from "vitest";
+import type { Effect } from "../api/types/Effect";
 import type { ErrorBody } from "../api/types/ErrorBody";
+import type { Folder } from "../api/types/Folder";
 import type { LogEntry } from "../api/types/LogEntry";
 import type { Mutation } from "../api/types/Mutation";
 import type { Task } from "../api/types/Task";
-import { Rejected } from "../domain/apply";
+import { type Base, Rejected } from "../domain/apply";
 import { isoDate } from "../domain/dates";
 import { type Pending, type Saved, Store } from "./store";
 
@@ -104,7 +106,7 @@ test("a change shows at once, is sent once saved, and leaves the queue when the 
 });
 
 test("changes the Android widget could not send join the queue in the order made, and are sent once saved", async () => {
-  const { store, sent, hold, saved } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "交房租")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store, sent, hold, saved } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "交房租")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   const mine = store.commit([{ op: "task.create", id: id(2), title: "买菜", sort_key: "a2" }]);
   await settle();
   const earlier = { id: uuidv7({ msecs: 1 }), ops: [{ op: "task.update" as const, id: id(1), done: true }] };
@@ -129,12 +131,50 @@ test("a completion record moved to today says the day here, which the server che
 });
 
 test("changes from elsewhere merge under the ones still queued", () => {
-  const { store, titles, arrived } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "写初稿")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store, titles, arrived } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "写初稿")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   store.commit([{ op: "task.update", id: id(1), title: "写终稿" }]);
   const other = { kind: "task" as const, before: null, after: task(2, "投稿") };
   store.receive([{ seq: 5, id: id(50), user: ME, actor: "Claude Code", effects: [other], plugin: null, created_at: 0 }], 5);
   expect(titles()).toEqual(["写终稿", "投稿"]);
   expect(arrived.flat().map((e) => e.actor)).toEqual(["Claude Code"]);
+});
+
+test("those listening hear of each change the server tells of, this copy's own too, with the data the server had before and after them", () => {
+  const { store } = setup();
+  const heard: [string[], string[], string[]][] = [];
+  const titles = (s: Base) => s.tasks.map((t) => t.title);
+  store.hear((entries, before, after) => heard.push([entries.map((e) => e.id), titles(before), titles(after)]));
+  const { id: mine } = store.commit([{ op: "task.create", id: id(1), title: "写初稿" }]);
+  const added = { kind: "task" as const, before: null, after: task(2, "投稿") };
+  const hidden = { kind: "task" as const, before: null, after: task(3, "打卡") };
+  store.receive([{ seq: 1, id: mine, user: ME, actor: null, effects: store.effectsOf(mine)!, plugin: null, created_at: 0 }], 1);
+  store.commit([{ op: "task.create", id: id(4), title: "改稿" }]);
+  store.receive([{ seq: 2, id: id(52), user: ME, actor: "Claude Code", effects: [added], plugin: null, created_at: 0 }, { seq: 3, id: id(53), user: ME, actor: null, effects: [hidden], hidden: [0], plugin: "file/habits", created_at: 0 }], 3);
+  expect(heard).toEqual([
+    [[mine], [], ["写初稿"]],
+    [[id(52)], ["写初稿"], ["写初稿", "投稿", "打卡"]],
+  ]);
+});
+
+test("what went on in plugins' hidden folders is told of only to the plugins", () => {
+  const { store, arrived } = setup();
+  const added = (n: number) => ({ kind: "task" as const, before: null, after: task(n, `第 ${n} 项`) });
+  const entry = (seq: number, effects: Effect[], hidden: number[]) => ({ seq, id: id(50 + seq), user: ME, actor: null, effects, hidden, plugin: "file/habits", created_at: 0 });
+  store.receive([entry(1, [added(1)], [0]), entry(2, [added(2), added(3)], [0])], 2);
+  expect(arrived.flat().map((e) => e.effects)).toEqual([[added(3)]]);
+  expect(store.getView().all.tasks.map((t) => t.id)).toEqual([id(1), id(2), id(3)]);
+});
+
+test("undoing a plugin's change waiting to be sent breaks nothing once what it changed is deleted elsewhere", () => {
+  const { store } = setup();
+  const f: Folder = { id: id(9), parent_id: null, name: "书单", sort_key: "a0", color: null, icon: null, description: "", created_at: 0, updated_at: 0 };
+  const t = task(1, "读书", { folder_id: f.id });
+  const renamed = { ...t, title: "读书笔记" };
+  const entry = (seq: number, effects: Effect[], plugin: string | null): LogEntry => ({ seq, id: id(50 + seq), user: ME, actor: null, effects, plugin, created_at: 0 });
+  store.receive([entry(1, [{ kind: "folder", before: null, after: f }, { kind: "task", before: null, after: t }], null), entry(2, [{ kind: "task", before: t, after: renamed }], "file/habits")], 2);
+  store.commit([{ op: "undo", mutation: id(52) }]);
+  store.receive([entry(3, [{ kind: "task", before: renamed, after: null }, { kind: "folder", before: f, after: null }], null)], 3);
+  expect([store.getView().all.tasks, store.getView().stuck.size]).toEqual([[], 0]);
 });
 
 test("a rejected change leaves the view and is reported", async () => {
@@ -167,7 +207,7 @@ test("a change heard turned down before another tab hands it over is not taken",
 });
 
 test("a change that no longer applies waits for the server instead of breaking the view", () => {
-  const { store, titles } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "旧")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store, titles } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "旧")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   const { id: change } = store.commit([{ op: "task.update", id: id(1), title: "新" }]);
   store.receive([{ seq: 1, id: id(60), user: ME, actor: null, effects: [{ kind: "task", before: task(1, "旧"), after: null }], plugin: null, created_at: 0 }], 1);
   expect(titles()).toEqual([]);
@@ -199,29 +239,29 @@ test("an attachment the server has not yet is made by the last change adding it 
 
 test("the last time a repeating task was done is found among the changes, also after undoing it, one time after another", () => {
   const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
-  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   // Done once on another device, then here.
   const first = task(1, "背单词", { due: { ...due, date: "2026-11-11" }, completions: { count: 1, last: "2026-11-10" } });
   store.receive([{ seq: 1, id: id(70), user: ME, actor: null, effects: [{ kind: "task", before: task(1, "背单词", { due }), after: first }], plugin: null, created_at: 0 }], 1);
   const { id: second } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-11" }]);
   store.commit([{ op: "task.update", id: id(1), title: "背单词 30 个" }]);
   const count = () => store.getView().board.task(id(1))!.completions?.count;
-  expect([count(), store.completedAt(id(1), 2)]).toEqual([2, second]);
+  expect([count(), store.lastDone(store.getView().board.task(id(1))!)]).toEqual([2, second]);
 
   const { id: undone } = store.commit([{ op: "undo", mutation: second }]);
-  expect([count(), store.completedAt(id(1), 1)]).toEqual([1, id(70)]);
+  expect([count(), store.lastDone(store.getView().board.task(id(1))!)]).toEqual([1, id(70)]);
   // Undoing the undo is the last time again.
   const { id: redone } = store.commit([{ op: "undo", mutation: undone }]);
-  expect([count(), store.completedAt(id(1), 2)]).toEqual([2, redone]);
+  expect([count(), store.lastDone(store.getView().board.task(id(1))!)]).toEqual([2, redone]);
   // Brought back after being deleted, it was not done one more time.
   const { id: deleted } = store.commit([{ op: "task.delete", id: id(1) }]);
   store.commit([{ op: "undo", mutation: deleted }]);
-  expect(store.completedAt(id(1), 2)).toBe(redone);
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(redone);
 });
 
 test("a time done is not taken back once the task was done again since", () => {
   const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
-  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   const { id: first } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-10" }]);
   store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-11" }]);
   // As offered on a copy that had not heard of the second time yet.
@@ -231,7 +271,7 @@ test("a time done is not taken back once the task was done again since", () => {
 
 test("a time done, taken back and done again that day, is not taken back by undoing the first", () => {
   const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
-  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   const done = { op: "task.update" as const, id: id(1), done: true, today: "2026-11-10" };
   const { id: first } = store.commit([done]);
   const { id: undone } = store.commit([{ op: "undo", mutation: first }]);
@@ -246,7 +286,7 @@ test("a time done, taken back and done again that day, is not taken back by undo
 
 test("times done are taken back one after another, the last first", () => {
   const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
-  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   const { id: first } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-10" }]);
   const { id: second } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-11" }]);
   store.commit([{ op: "undo", mutation: second }]);
@@ -256,7 +296,7 @@ test("times done are taken back one after another, the last first", () => {
 
 test("a change that did a task twice is undone whole", () => {
   const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
-  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   const { id: both } = store.commit(
     ["2026-11-10", "2026-11-11"].map((today) => ({ op: "task.update" as const, id: id(1), done: true, today })),
   );
@@ -265,6 +305,15 @@ test("a change that did a task twice is undone whole", () => {
   expect([t.completions, t.due?.date]).toEqual([undefined, "2026-11-10"]);
 });
 
+test("the last time is offered to undo though doing it cleared how its reminder was handled", () => {
+  const due = { date: "2026-11-20", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
+  store.commit([{ op: "reminder.handle", task: id(1), at: 1000, until: 2000 }]);
+  const { id: done } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-20" }]);
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(done);
+});
+
+
 test("the last time is not offered to undo when made and done in one change", () => {
   const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
   const { store } = setup();
@@ -272,17 +321,27 @@ test("the last time is not offered to undo when made and done in one change", ()
     { op: "task.create", id: id(1), title: "背单词", sort_key: "a1", due },
     { op: "task.update", id: id(1), done: true, today: "2026-11-10" },
   ]);
-  expect([store.getView().board.task(id(1))!.completions?.count, store.completedAt(id(1), 1)]).toEqual([1, undefined]);
+  expect([store.getView().board.task(id(1))!.completions?.count, store.lastDone(store.getView().board.task(id(1))!)]).toEqual([1, undefined]);
 });
 
 test("the last time is not offered to undo when done together with other tasks", () => {
   const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
   const tasks = [task(1, "背单词", { due }), task(2, "跑步", { due })];
-  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks, dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks, dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   store.commit([1, 2].map((n) => ({ op: "task.update" as const, id: id(n), done: true, today: "2026-11-10" })));
   // Undoing both would take back the run done since as well.
   store.commit([{ op: "task.update", id: id(2), done: true, today: "2026-11-11" }]);
-  expect(store.completedAt(id(1), 1)).toBeUndefined();
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBeUndefined();
+});
+
+test("taking back the last time done is queued as undoing the change that did it, to take back no other once replayed", () => {
+  const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const } };
+  const { store, saved } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
+  store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-10" }]);
+  const { id: second } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-11" }]);
+  store.commit([{ op: "completion.undo", task_id: id(1) }]);
+  expect(store.getView().board.task(id(1))!.completions?.count).toBe(1);
+  expect(saved().outbox.at(-1)!.mutation.ops).toEqual([{ op: "undo", mutation: second }]);
 });
 
 test("a refused change is not queued", () => {
@@ -292,16 +351,16 @@ test("a refused change is not queued", () => {
 });
 
 test("a fresh copy keeps the queued changes on top", () => {
-  const { store, titles } = setup({ ...Store.empty(), seq: 3, base: { folders: [], tasks: [task(1, "旧")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store, titles } = setup({ ...Store.empty(), seq: 3, base: { folders: [], tasks: [task(1, "旧")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   store.commit([{ op: "task.create", id: id(2), title: "新", sort_key: "a2" }]);
-  store.resync({ user: "u", seq: 90, folders: [], tasks: [task(3, "服务器上的")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] });
+  store.resync({ user: "u", seq: 90, folders: [], tasks: [task(3, "服务器上的")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] });
   expect(titles()).toEqual(["新", "服务器上的"]);
   expect(store.since).toBe(90);
 });
 
 test("a copy without the settings that go with the account, or its devices, gets them on connecting", () => {
   // Downloaded while the server was too old to keep them.
-  const { store } = setup({ ...Store.empty(), seq: 3, base: { folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store } = setup({ ...Store.empty(), seq: 3, base: { folders: [], tasks: [], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   expect(() => store.commit([{ op: "prefs.set", keep_done: 2 }])).toThrow(Rejected);
   store.receive([], 3, { prefs: { keep_done: 4 }, devices: [], plugins: [] });
   store.commit([{ op: "prefs.set", keep_done: 2, if_unset: true }]);
@@ -314,7 +373,7 @@ test("a change the fresh copy already has leaves the queue when the server ackno
   store.commit([{ op: "task.create", id: id(1), title: "交电费", sort_key: "a1" }]);
   await settle();
   // The server applied it at 5, but the reply was lost; later the copy was too old and downloaded afresh.
-  store.resync({ user: "u", seq: 9, folders: [], tasks: [task(1, "交电费")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] });
+  store.resync({ user: "u", seq: 9, folders: [], tasks: [task(1, "交电费")], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] });
   expect(store.getView().stuck.has(sent[0].id)).toBe(true);
   store.acked(sent[0].id, 12);
   expect(store.unconfirmed).toHaveLength(1);
@@ -354,6 +413,19 @@ test("a task becomes ready as its start comes, the view moving on then and not b
   expect([status(), moved]).toEqual(["waiting", 2]);
 });
 
+test("the view moves on as a task in a plugin's hidden folder starts, for the plugin to see", () => {
+  vi.useFakeTimers({ now: new Date(2026, 10, 12, 19, 59, 30) });
+  onTestFinished(() => void vi.useRealTimers());
+  const saved = Store.empty();
+  const habits = { id: id(1), parent_id: null, name: "习惯", sort_key: "a1", color: null, icon: null, description: "", created_at: 0, updated_at: 0 };
+  saved.base.folders = [{ ...habits, plugin: { id: "file/habits", access: "hidden" } }];
+  saved.base.tasks = [task(1, "抢票", { folder_id: id(1), start: "2026-11-12", start_time: "20:00" })];
+  const { store } = setup(saved);
+  vi.setSystemTime(new Date(2026, 10, 12, 20, 0, 5));
+  store.tick();
+  expect(store.getView().board.now.time).toBe("20:00");
+});
+
 test("a change adding attachments goes once its files are uploaded, and those after it once the server has it", async () => {
   const { store, sent, uploaded, awaited } = setup();
   store.connected();
@@ -387,12 +459,69 @@ test("a change adding attachments goes once its files are uploaded, and those af
 });
 
 test("the last time of a repeat is what made the task done until it is reopened and done again", () => {
+  vi.useFakeTimers({ now: new Date(2026, 10, 10, 9) });
+  onTestFinished(() => void vi.useRealTimers());
   const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const, until: "2026-11-10" } };
-  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] } });
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
   const { id: last } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-10" }]);
-  expect([store.completedAt(id(1), 1), store.doneBy(id(1))]).toEqual([last, last]);
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(last);
   store.commit([{ op: "task.update", id: id(1), done: false }]);
-  const { id: again } = store.commit([{ op: "task.update", id: id(1), done: true }]);
+  vi.setSystemTime(new Date(2026, 10, 10, 10));
+  store.commit([{ op: "task.update", id: id(1), done: true }]);
   // Done again as it is now, the last time is no longer why.
-  expect([store.completedAt(id(1), 1), store.doneBy(id(1))]).toEqual([last, again]);
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(undefined);
+});
+
+test("the last time of a repeat is what made the task done again once doing it again and reopening it are undone", () => {
+  vi.useFakeTimers({ now: new Date(2026, 10, 10, 9) });
+  onTestFinished(() => void vi.useRealTimers());
+  const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const, until: "2026-11-10" } };
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
+  const { id: last } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-10" }]);
+  const { id: reopened } = store.commit([{ op: "task.update", id: id(1), done: false }]);
+  vi.setSystemTime(new Date(2026, 10, 10, 10));
+  const { id: again } = store.commit([{ op: "task.update", id: id(1), done: true }]);
+  store.commit([{ op: "undo", mutation: again }]);
+  store.commit([{ op: "undo", mutation: reopened }]);
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(last);
+});
+
+test("the last time of a repeat stays what made the task done as the time it was done is changed", () => {
+  const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const, until: "2026-11-10" } };
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
+  const { id: last } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-10" }]);
+  const at = store.getView().board.task(id(1))!.done_at!;
+  store.commit([{ op: "task.update", id: id(1), done_at: at - 60_000 }]);
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(last);
+});
+
+test("the last time of a repeat a plugin did is what made the task done, what it did in its hidden folders aside", () => {
+  const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const, until: "2026-11-10" } };
+  const habits: Folder = { id: id(9), parent_id: null, name: "习惯", sort_key: "a0", color: null, icon: null, description: "", created_at: 0, updated_at: 0, plugin: { id: "file/habits", access: "hidden" } };
+  const { store } = setup({ ...Store.empty(), base: { folders: [habits], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
+  const { id: last } = store.commit([
+    { op: "task.update", id: id(1), done: true, today: "2026-11-10" },
+    { op: "folder.create", id: id(8), name: "统计", parent_id: habits.id },
+  ], "file/habits");
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(last);
+});
+
+test("the last time of a repeat is the undo that did it again, its time changed before it was undone", () => {
+  const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const, until: "2026-11-10" } };
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
+  const { id: last } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-10" }]);
+  const at = store.getView().board.task(id(1))!.done_at!;
+  store.commit([{ op: "task.update", id: id(1), done_at: at - 60_000 }]);
+  const { id: undone } = store.commit([{ op: "undo", mutation: last }]);
+  const { id: again } = store.commit([{ op: "undo", mutation: undone }]);
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(again);
+});
+
+test("the last time of a repeat is what made the task done again once reopening it is undone", () => {
+  const due = { date: "2026-11-10", repeat: { every: 1, unit: "day" as const, from: "due" as const, until: "2026-11-10" } };
+  const { store } = setup({ ...Store.empty(), base: { folders: [], tasks: [task(1, "背单词", { due })], dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] } });
+  const { id: last } = store.commit([{ op: "task.update", id: id(1), done: true, today: "2026-11-10" }]);
+  const { id: reopened } = store.commit([{ op: "task.update", id: id(1), done: false }]);
+  store.commit([{ op: "undo", mutation: reopened }]);
+  expect(store.lastDone(store.getView().board.task(id(1))!)).toBe(last);
 });

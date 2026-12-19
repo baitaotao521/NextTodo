@@ -74,10 +74,38 @@ impl Period {
     }
 }
 
-/// How `Repeat` looks in JSON.
+/// How `Repeat` looks in JSON. Its schema has what `Repeat::try_from` checks too, for plugins' values to be checked
+/// by it on the device (apps/web/src/plugins/ops.ts).
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[ts(rename = "RepeatFields")]
+#[schemars(extend("allOf" = [
+    { "if": { "properties": { "unit": { "const": "day" } } }, "then": { "properties": { "days": false } } },
+    { "if": { "properties": { "unit": { "const": "week" } } }, "then": { "properties": { "days": { "items": { "maximum": 7 } } } } },
+    {
+        "if": { "properties": { "lunar": { "const": true } }, "required": ["lunar"] },
+        "then": { "properties": { "unit": { "const": "month" }, "days": { "items": { "maximum": 30 } } }, "required": ["days"] }
+    },
+    {
+        "if": { "properties": { "legal": { "const": true } }, "required": ["legal"] },
+        "then": {
+            "properties": {
+                "unit": { "const": "week" },
+                "every": { "const": 1 },
+                "days": {
+                    "items": { "maximum": 5 },
+                    "allOf": [
+                        { "contains": { "const": 1 } }, { "contains": { "const": 2 } }, { "contains": { "const": 3 } },
+                        { "contains": { "const": 4 } }, { "contains": { "const": 5 } }
+                    ]
+                }
+            },
+            "required": ["days"]
+        }
+    },
+    { "if": { "required": ["region"] }, "then": { "properties": { "legal": { "const": true } }, "required": ["legal"] } },
+    { "if": { "required": ["moved_from"] }, "then": { "properties": { "from": { "const": "due" } } } }
+]))]
 pub struct RepeatFields {
     every: Every,
     unit: RepeatUnit,
@@ -86,6 +114,7 @@ pub struct RepeatFields {
     /// 1–31, when not just the due date's; a lunar one's always, 1–30.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    #[schemars(length(min = 1), inner(range(min = 1, max = 31)))]
     days: Option<Vec<u8>>,
     /// Whether a monthly one goes by the lunar calendar.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -203,12 +232,17 @@ pub struct Completion {
     // Missing in what was recorded while a time kept only its latest record: the only one.
     #[serde(default)]
     pub again: u32,
+    /// No longer counted nor shown, kept so that no later record takes its `again`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub deleted: bool,
 }
 
 /// How many units apart the due dates of a repeating task are: 1–365.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(try_from = "u32", into = "u32")]
 #[ts(export, type = "number")]
+#[schemars(extend("minimum" = 1, "maximum" = 365))]
 pub struct Every(u32);
 
 impl Every {

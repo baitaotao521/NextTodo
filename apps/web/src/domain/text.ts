@@ -10,16 +10,31 @@ const length = (s: string) => [...s].length;
  * seen to be taken out. Some chat apps, QQ on Android among them, copy them in place of emoji. */
 const control = /[^\P{Cc}\n\r\t]/gu;
 
+/** `s` as a line keeps it: without control characters, a tab a space (between cells pasted from a
+ * spreadsheet, say), trimmed. */
+const asLine = (s: string) => s.replace(control, "").replace(/\t/g, " ").trim();
+
 function line(s: string, what: string, max: number): Checked {
-  // A tab on one line is a space: between cells pasted from a spreadsheet, say.
-  const value = s.replace(control, "").replace(/\t/g, " ").trim();
+  const value = asLine(s);
   if (!value) return { ok: false, error: tr("{{what}}不能为空", { what }) };
   if (/[\n\r]/.test(value)) return { ok: false, error: tr("{{what}}不能换行", { what }) };
   if (length(value) > max) return { ok: false, error: tr("{{what}}不能超过 {{max}} 个字", { what, max }) };
   return { ok: true, value };
 }
 
-export const checkTitle = (s: string) => line(s, tr("标题"), 200);
+/** The longest a title may be, in characters. */
+export const MAX_TITLE = 200;
+
+export const checkTitle = (s: string) => line(s, tr("标题"), MAX_TITLE);
+
+/** `s` on one line, as a title takes text pasted or shared: each break, with the blanks about it, a space. */
+export const oneLine = (s: string) => s.replace(/\s+/g, (blank) => (/[\r\n]/.test(blank) ? " " : blank));
+
+/** Whether `s` is too long for a title, once on a line. */
+export const tooLongTitle = (s: string) => length(asLine(s)) > MAX_TITLE;
+
+/** The title a line too long for one makes: its first characters, as many as a title may have. */
+export const cutTitle = (s: string) => [...asLine(s)].slice(0, MAX_TITLE).join("").trim();
 
 /** Blanks, control characters and punctuation but `_` and `-` (docs/design/tags.md#标点). */
 const stops = /[\p{White_Space}\p{Cc}!-,./:-@[-^`{-~\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u2010-\u2027\u00b7]/u;

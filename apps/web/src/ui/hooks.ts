@@ -19,6 +19,16 @@ const across = (px: number) => `(min-width: ${px * textScale()}px)`;
 const phoneScreen = () => Math.min(screen.width, screen.height) < 480;
 /** A window as wide as the desktop layout takes, on a phone, turned too, as three columns: room for more
  * side by side, in the panel or a widget too. */
+/** Whether the page is in sight: not while its window is hidden or minimized (desktop: seen.rs). */
+export const useInSight = () =>
+  useSyncExternalStore(
+    (onChange) => {
+      document.addEventListener("visibilitychange", onChange);
+      return () => document.removeEventListener("visibilitychange", onChange);
+    },
+    () => !document.hidden,
+  );
+
 export const useWideWindow = () => useMedia(across(phoneScreen() ? 1000 : 640));
 /** The desktop layout, in a wide window; never in the panel or a widget, which have the phone's however
  * wide they are. */

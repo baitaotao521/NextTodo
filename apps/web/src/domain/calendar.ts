@@ -6,17 +6,20 @@
 
 import type { Op } from "../api/types/Op";
 import type { Completion } from "../api/types/Completion";
+import type { Due } from "../api/types/Due";
 import type { Tag } from "../api/types/Tag";
 import type { Task } from "../api/types/Task";
 import { type Board, cmp } from "./board";
 import { day, isoDate } from "./dates";
-import { daysBefore, movedOn, nextDue } from "./repeat";
+import { daysBefore, movedOn, nextDue, plus, shifted } from "./repeat";
 import { tr } from "../i18n";
 
-/** A task due on a day: when it is due now, or, `later`, a time a repeating one will be due after that. */
+/** A task due on a day, or with its span over the day (docs/design/dates.md#时段): when it is due now, or,
+ * `later`, a time a repeating one will be due after that; that time due on `due`. */
 export interface DueOn {
   task: Task;
   later: boolean;
+  due: string;
 }
 
 /** Something done on a day: a task, or a time a repeating one was done, as its `record` says. */
@@ -37,57 +40,94 @@ export interface Shows {
   task: (t: Task) => boolean;
   later: boolean;
   ended: boolean;
-  /** Those starting days before they are due drawn across those days, in the month with titles. */
-  spans: boolean;
 }
 
 /** All of the tasks `task` lets through, by default those on the user's calendar (`Board.onCalendar`). */
-export const showsAll = (board: Board, task = (t: Task) => board.onCalendar(t)): Shows => ({ task, later: true, ended: true, spans: false });
+export const showsAll = (board: Board, task = (t: Task) => board.onCalendar(t)): Shows => ({ task, later: true, ended: true });
 
-/** The tasks the calendar `shows` due from `from` to `to` (`YYYY-MM-DD`, both in), by day: those with a time first
- * by the time, then in folder order and manual order. A repeating one is due again each time on from
- * its due date, as if done on the day, up to the day it repeats until, unless `shows` leaves out those
- * `later`. */
+/** The days from `from` to `to` (both in) that `due` is on: the day it is due and those its span is over. */
+function daysOf(due: Due, from: string, to: string): string[] {
+  const start = due.from?.date ?? due.date;
+  const first = start > from ? start : from;
+  const last = due.date < to ? due.date : to;
+  return Array.from({ length: Math.max(0, daysBefore(first, last) + 1) }, (_, i) => plus(first, i));
+}
+
+/** Where a task due on `on` comes in the list of `day` (docs/ui/calendar.md): spans over all the day first,
+ * then by the time it starts that day or else is due, those on a date alone last. The times are those of
+ * `due`, its due date now, which a later time of a repeating one keeps. As `in_day` in Rust. */
+function inDay(due: Due | null, on: string, day: string): [number, string] {
+  if (!due) return [2, ""];
+  const f = due.from;
+  if (!f) return due.time ? [1, due.time] : [2, ""];
+  if (f.time && shifted(f.date, due.date, on) === day) return [1, f.time];
+  if (f.time && on === day) return [1, "00:00"];
+  return [0, ""];
+}
+
+/** Sorts each day's list, stably, by `inDay` of what `on` gives for each, in folder order and manual order at the
+ * same time. */
+function byDay<T extends { task: Task }>(days: Map<string, T[]>, on: (item: T, day: string) => string) {
+  for (const [day, list] of days) {
+    const key = new Map(list.map((d) => [d, inDay(d.task.due, on(d, day), day)]));
+    list.sort((a, b) => key.get(a)![0] - key.get(b)![0] || cmp(key.get(a)![1], key.get(b)![1]));
+  }
+}
+
+/** The tasks the calendar `shows` due from `from` to `to` (`YYYY-MM-DD`, both in), or with their span over those
+ * days, by day, in the order of the calendar's list of the day (`inDay`), else in folder order and manual order. A
+ * repeating one is due again each time on from its due date, as if done on the day, up to the day it repeats until,
+ * unless `shows` leaves out those `later`. As `due_between` in Rust. */
 export function dueBetween(board: Board, from: string, to: string, shows = showsAll(board)): Map<string, DueOn[]> {
   const days = new Map<string, DueOn[]>();
   for (const task of board.sort(board.snapshot.tasks.filter((t) => t.done_at === null && !t.paused && shows.task(t)))) {
     if (!task.due) continue;
-    const { date } = task.due;
-    if (date >= from && date <= to) add(days, date, { task, later: false });
-    // As it goes on when done each time.
-    for (let at = task.due; shows.later && at.repeat; ) {
-      const next = nextDue(at.repeat, at.date, at.date);
-      if (!next || next > to) break;
-      if (next >= from) add(days, next, { task, later: true });
+    // As it goes on when done each time, till a time begins after the days.
+    for (let at = task.due, later = false; ; later = true) {
+      for (const d of daysOf(at, from, to)) add(days, d, { task, later, due: at.date });
+      const next = shows.later && at.repeat ? nextDue(at.repeat, at.date, at.date) : null;
+      if (!next) break;
       at = movedOn(at, next);
+      if ((at.from?.date ?? at.date) > to) break;
     }
   }
-  // Stable: in folder order and manual order at the same time.
-  const time = (d: DueOn) => d.task.due!.time ?? "24:00";
-  for (const list of days.values()) list.sort((a, b) => cmp(time(a), time(b)));
+  byDay(days, (d) => d.due);
+  return days;
+}
+
+/** The days from `from` to `to` (both in) one due as `due` is: that day, and a repeating one's times after it, as it
+ * goes on when done on each. */
+export function timesBetween(due: Due, from: string, to: string): string[] {
+  const days = due.date >= from && due.date <= to ? [due.date] : [];
+  for (let at = due; at.repeat; ) {
+    const next = nextDue(at.repeat, at.date, at.date);
+    if (!next || next > to) break;
+    if (next >= from) days.push(next);
+    at = movedOn(at, next);
+  }
   return days;
 }
 
 /** What was due from `from` to `to` (both in) and has ended, by the day it was due, as the month with
- * titles shows it: the tasks the calendar `shows` done or given up, and the times repeating ones were done, but for the
- * one that ended a task, which is there as the task. Those with a time first by the time, then the tasks
- * in folder order and manual order, then the times. None when `shows` leaves out what has `ended`. */
+ * titles shows it: the tasks the calendar `shows` done or given up, also on the days their span was over, and the
+ * times repeating ones were done, but for the one that ended a task, which is there as the task. In the order of
+ * the calendar's list of the day (`inDay`), then the tasks in folder order and manual order, then the times. None
+ * when `shows` leaves out what has `ended`. As `ended_between` in Rust. */
 export function endedBetween(board: Board, from: string, to: string, shows = showsAll(board)): Map<string, DoneOn[]> {
   const days = new Map<string, DoneOn[]>();
   if (!shows.ended) return days;
   const within = (d: string) => d >= from && d <= to;
   const ending = new Set<Completion>();
-  for (const task of board.sort(board.snapshot.tasks.filter((t) => t.done_at !== null && t.due && within(t.due.date) && shows.task(t)))) {
-    add(days, task.due!.date, { task });
+  for (const task of board.sort(board.snapshot.tasks.filter((t) => t.done_at !== null && t.due && shows.task(t)))) {
+    for (const d of daysOf(task.due!, from, to)) add(days, d, { task });
     const record = endingRecord(board, task);
     if (record) ending.add(record);
   }
   for (const record of board.snapshot.completions) {
     const task = board.task(record.task_id);
-    if (task && shows.task(task) && within(record.due) && !ending.has(record)) add(days, record.due, { task, record });
+    if (task && !record.deleted && shows.task(task) && within(record.due) && !ending.has(record)) add(days, record.due, { task, record });
   }
-  const time = (d: DoneOn) => d.task.due?.time ?? "24:00";
-  for (const list of days.values()) list.sort((a, b) => cmp(time(a), time(b)));
+  byDay(days, (d, day) => d.record?.due ?? d.task.due?.date ?? day);
   return days;
 }
 
@@ -101,8 +141,11 @@ export function markedBetween(board: Board, from: string, to: string, marks: rea
   const days = new Map<string, Task[]>();
   const marked: Shows = { ...shows, task: (t) => rank(t) >= 0 && shows.task(t) };
   const add = (day: string, task: Task) => days.set(day, [...(days.get(day) ?? []), task]);
-  for (const [day, list] of dueBetween(board, from, to, marked)) for (const { task } of list) add(day, task);
-  for (const [day, list] of endedBetween(board, from, to, marked)) for (const { task, record } of list) if (record || !task.dropped) add(day, task);
+  // On the day each time is due, not the others its span covers.
+  for (const [day, list] of dueBetween(board, from, to, marked)) for (const { task, due } of list) if (due === day) add(day, task);
+  for (const [day, list] of endedBetween(board, from, to, marked)) {
+    for (const { task, record } of list) if ((record || !task.dropped) && (record?.due ?? task.due?.date) === day) add(day, task);
+  }
   const time = (t: Task) => t.due?.time ?? "24:00";
   // Due first; of those due as early, the first in the order of what to do next.
   const first = (all: Task[]) => {
@@ -133,11 +176,13 @@ export function agenda(board: Board, from: string, days: number, shows = showsAl
 
 /** The record of the time that ended `task`, done for good the last time it repeated: its due date
  * stays that time's, and that time done more than once, the record is the latest. None for a task
- * given up, which was not done; the times it was done before were. */
-const endingRecord = (board: Board, task: Task): Completion | undefined =>
-  task.done_at === null || task.dropped
-    ? undefined
-    : board.completions(task.id).reduce<Completion | undefined>((l, r) => (r.due === task.due?.date && (!l || r.again > l.again) ? r : l), undefined);
+ * given up, which was not done; the times it was done before were. None too once that record is
+ * deleted: an earlier one of that day is its own time, not the end. */
+export function endingRecord(board: Board, task: Task): Completion | undefined {
+  if (task.done_at === null || task.dropped) return;
+  const record = board.completions(task.id).reduce<Completion | undefined>((l, r) => (r.due === task.due?.date && (!l || r.again > l.again) ? r : l), undefined);
+  return record?.deleted ? undefined : record;
+}
 
 /** The ending record, while the task's end is still that time's: reopened and done again later, it
  * ended another day, apart from the record. */
@@ -184,7 +229,7 @@ export function doneByDay(board: Board, shown = (t: Task) => board.onCalendar(t)
   }
   for (const record of board.snapshot.completions) {
     const task = board.task(record.task_id);
-    if (task && shown(task) && !last.has(record)) add(days, record.done, { task, record });
+    if (task && !record.deleted && shown(task) && !last.has(record)) add(days, record.done, { task, record });
   }
   return days;
 }

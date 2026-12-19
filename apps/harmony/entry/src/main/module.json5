@@ -20,6 +20,8 @@
         "label": "$string:EntryAbility_label",
         "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
+        // Turns as the home screen does: upright on phones, turning on tablets and unfolded foldables (docs/ui.md#布局).
+        "orientation": "follow_desktop",
         "exported": true,
         "skills": [
           {
@@ -29,6 +31,12 @@
             "actions": [
               "action.system.home"
             ]
+          },
+          {
+            // A plugin's sign-in on another site coming back from the browser (docs/design/plugins/runtime.md#登录别的网站).
+            "actions": ["ohos.want.action.viewData"],
+            "entities": ["entity.system.browsable"],
+            "uris": [{ "scheme": "nexttodo", "host": "oauth" }]
           },
           {
             "actions": ["ohos.want.action.sendData"],
@@ -51,6 +59,12 @@
     "requestPermissions": [
       { "name": "ohos.permission.INTERNET" },
       { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },
+      { "name": "ohos.permission.VIBRATE" },
+      {
+        "name": "ohos.permission.APPROXIMATELY_LOCATION",
+        "reason": "$string:location_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
       {
         "name": "ohos.permission.READ_CALENDAR",
         "reason": "$string:calendar_reason",

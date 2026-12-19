@@ -2,8 +2,8 @@ import { formInfo } from '@kit.FormKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { Colors } from './Colors';
 import { day, deadline, isoDay, label, midnight, overdue, shortLabel, startOf, today, upperFirst } from './Due';
-import { countdown, folderName, low, narrow, scaleOf, signedIn, titleOf, toneOf } from './Frame';
-import { AppKept, Card, Completing, DueBy, Entry, hidden, Listed, listOf, Occurrence, occurrence, Task } from './Kept';
+import { badgeViews, countdown, folderName, low, narrow, scaleOf, signedIn, titleOf, toneOf } from './Frame';
+import { AppKept, Card, Completing, DueBy, Entry, hidden, Listed, listOf, Occurrence, occurrence, SpanStart, Task } from './Kept';
 import { languageOf } from './Say';
 import { CardView, RowTone, TaskRow } from './View';
 
@@ -28,10 +28,16 @@ export interface Placed {
   task: Task;
 }
 
-/** Where a task was in a “一周” card's list of its day, or of what is overdue. */
+/** A task being completed, and where it was in each of a “一周” card's lists it was in. */
 export interface PlacedEntry {
-  index: number;
   entry: Entry;
+  at: Spot[];
+}
+
+/** A place in a “一周” card's list of a day, or of what is overdue (no date). */
+export interface Spot {
+  date?: string;
+  index: number;
 }
 
 /** Whether two times of a task are one, none being a task that does not repeat. */
@@ -79,26 +85,28 @@ export function nextView(id: string, card: Card, kept: AppKept, say: resourceMan
   };
   // Narrow, in a line, the deadline alone and short.
   const short = narrow(card) && oneLine;
-  const written = (due: DueBy, counting: boolean): string =>
-    short ? shortLabel(due, now, counting, say, language) : label(due, now, counting, say, language);
+  const written = (due: DueBy, counting: boolean, from?: SpanStart): string =>
+    short ? shortLabel(due, now, counting, say, language, from) : label(due, now, counting, say, language, from);
   const row = (t: Task): TaskRow => {
     const at = occurrence(t.due, t.completions);
     // Not when catching up left it due today still: today's time is to do (docs/design/repeat.md#重复).
-    const doneToday = t.completions?.last === isoDay(now) && t.due !== undefined && day(t.due.date).getTime() > midnight(now).getTime() ?
-      say.getStringSync($r('app.string.done_today').id) : undefined;
+    const doneToday = t.completions?.last === isoDay(now) && t.due !== undefined && day(t.due.date).getTime() > midnight(now).getTime();
     // Its own deadline, or else that of a task after it it is to make (docs/design/dates.md#后续的截止).
     const counting = countdown(kept, t.due !== undefined ? t.tags : t.due_by?.tags);
-    const dueText = t.due !== undefined ? upperFirst(written(t.due, counting)) :
+    const dueText = t.due !== undefined ? upperFirst(written(t.due, counting, t.due.from)) :
       t.due_by !== undefined ? say.getStringSync($r('app.string.follow_up_due').id, written(t.due_by, counting)) : undefined;
     const folder = t.folder !== '/' && !oneLine ? folderName(t.folder) : undefined;
     return {
       task: t.id,
       title: t.title,
       ticked: ticked.some((e) => e[0] === t.id && same(e[1].at, at)),
+      doneToday,
       step: t.step === undefined ? undefined : `${t.step[0]}/${t.step[1]}`,
-      meta: (short ? [dueText] : [folder, doneToday, dueText]).filter((s) => s !== undefined).join(' · '),
+      meta: (short ? [dueText] : [folder, doneToday ? say.getStringSync($r('app.string.done_today').id) : undefined, dueText])
+        .filter((s) => s !== undefined).join(' · '),
       late: t.due !== undefined && t.due_by !== undefined ? say.getStringSync($r('app.string.later_than_follow_up').id) : undefined,
       complete: JSON.stringify(new Completing(t.id, t.title, at)),
+      badges: badgeViews(t.badges, look, kept.colors),
       light: tones(t, light),
       dark: tones(t, dark),
     };

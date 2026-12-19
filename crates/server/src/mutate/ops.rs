@@ -5,9 +5,10 @@ use std::num::NonZeroU32;
 
 use nexttodo_core::board::Now;
 use nexttodo_core::model::{
-    AiJob, Attachment, Badge, BuiltIn, Completion, Completions, Dependency, Device, DeviceApp, DeviceKind, Effect, Enabled, EnabledKind,
-    FileId, Filter, Folder, Holder, JobKind, JobState, JobText, LockRequest, PLUGIN_DATA_MAX, Package, Plugin, PluginBadge, PluginData,
-    PluginId, Prefs, Previous, ReminderHandle, RepeatFrom, Role, SortKey, Tag, Task, Updated,
+    Access, AiJob, Attachment, Badge, BuiltIn, Completion, Completions, Dependency, Device, DeviceApp, DeviceKind, Effect, Enabled,
+    EnabledKind, FileId, Filter, Folder, Holder, JobKind, JobState, JobText, LockRequest, MARKS_MAX, Mark, PLUGIN_DATA_MAX, Package,
+    Plugin, PluginBadge, PluginData, PluginFolder, PluginId, PluginMark, Prefs, Previous, ReminderHandle, RepeatFrom, Role, Show, SortKey,
+    Tag, Task, Updated,
 };
 use nexttodo_core::ops::Op;
 use nexttodo_core::tr;
@@ -31,10 +32,17 @@ impl Cx<'_> {
 
     pub(super) fn op(&mut self, op: &Op, local: &Now) -> Result<(), ApiError> {
         match op {
-            Op::FolderCreate { id, name, parent_id, sort_key, sort_by, color, icon, description } => {
+            Op::FolderCreate { id, name, parent_id, sort_key, sort_by, color, icon, description, access, show } => {
                 if store::folder_id_taken(self.c, *id)? {
                     return Err(ApiError::conflict(tr!("文件夹 ID 已存在")));
                 }
+                let plugin = match (access, &self.plugin) {
+                    (Some(access), Some(id)) => Some(PluginFolder { id: id.clone(), access: *access, show: show.clone() }),
+                    (Some(_), None) => return Err(ApiError::forbidden(tr!("只有插件能有自己的文件夹"))),
+                    (None, _) if show.is_some() => return Err(unowned_show()),
+                    (None, _) => None,
+                };
+                check_show(plugin.as_ref())?;
                 let owner = self.owner_in(*parent_id)?;
                 let sort_key = match sort_key {
                     Some(k) => k.clone(),
@@ -51,12 +59,28 @@ impl Cx<'_> {
                     description: description.clone(),
                     created_at: self.now,
                     updated_at: self.now,
+                    plugin,
                 };
                 self.create_folder(f, &owner)
             }
-            Op::FolderUpdate { id, name, parent_id, sort_key, sort_by, color, icon, description } => {
+            Op::FolderUpdate { id, name, parent_id, sort_key, sort_by, color, icon, description, show } => {
                 let (before, owner) = self.folder(*id)?;
                 let mut f = before.clone();
+                if let Some(show) = show {
+                    // A plugin's folder is of the account it is installed in: another's, shared, is not
+                    // this one's to show elsewhere, nor one shared from within it (Side::folder).
+                    let Some(p) = f.plugin.as_mut().filter(|p| owner == self.user && self.plugin.as_ref() == Some(&p.id)) else {
+                        return Err(unowned_show());
+                    };
+                    p.show = show.clone();
+                    check_show(f.plugin.as_ref())?;
+                    // In the folder tree or out of it as it was made, as its access is: never out of it once
+                    // the user could pick it somewhere (docs/design/plugins/folders.md).
+                    let listed = |f: &Folder| f.plugin.as_ref().is_some_and(|p| p.shows(Show::Tree));
+                    if listed(&f) != listed(&before) {
+                        return Err(ApiError::invalid(tr!("插件的文件夹在不在文件夹树里显示，建好就不能改"), Some("show".into())));
+                    }
+                }
                 if let Some(name) = name {
                     f.name = name.clone();
                 }
@@ -276,10 +300,11 @@ impl Cx<'_> {
                                 .as_ref()
                                 .ok_or_else(|| ApiError::invalid(tr!("完成重复的事项须提供今天的日期"), Some("today".into())))?;
                             let again = store::next_again(self.c, t.id, &d.date)?;
-                            record = Some(Completion { task_id: t.id, due: d.date.clone(), done: today.clone(), again });
+                            record = Some(Completion { task_id: t.id, due: d.date.clone(), done: today.clone(), again, deleted: false });
                             match r.next(&d.date, today) {
                                 Some(next) => {
-                                    // The start date keeps as far before it, at the same time (docs/design/dates.md#开始时间).
+                                    // When it can be done from keeps as far before it, at the same time
+                                    // (docs/design/dates.md#可做时间); the span moves with it.
                                     t.start = t.start.as_ref().map(|s| d.next_start(s, t.start_time.as_ref(), &next));
                                     d.moved_on(next);
                                 }
@@ -321,8 +346,9 @@ impl Cx<'_> {
             }
             Op::CompletionUpdate { task_id, due, again, done } => {
                 let (before, owner) = self.task(*task_id)?;
-                let old =
-                    store::load_completion(self.c, *task_id, due, *again)?.ok_or_else(|| ApiError::not_found(tr!("该完成记录不存在")))?;
+                let old = store::load_completion(self.c, *task_id, due, *again)?
+                    .filter(|r| !r.deleted)
+                    .ok_or_else(|| ApiError::not_found(tr!("该完成记录不存在")))?;
                 super::check_completion_date(done).map_err(|e| ApiError::invalid(e, Some("done".into())))?;
                 if done > &local.today {
                     return Err(ApiError::invalid(tr!("完成日期不能晚于今天"), Some("done".into())));
@@ -352,9 +378,31 @@ impl Cx<'_> {
                         due.clone()
                     };
                     t.start = t.start.as_ref().map(|s| s.shifted(&d.date, &date));
-                    d.date = date;
+                    d.move_to(date);
                 }
                 self.update_task(before, &owner, t, None)
+            }
+            Op::CompletionDelete { task_id, due, again } | Op::CompletionRestore { task_id, due, again } => {
+                let deleted = matches!(op, Op::CompletionDelete { .. });
+                let (before, owner) = self.task(*task_id)?;
+                let old =
+                    store::load_completion(self.c, *task_id, due, *again)?.ok_or_else(|| ApiError::not_found(tr!("该完成记录不存在")))?;
+                if old.deleted == deleted {
+                    return Ok(());
+                }
+                // The record alone: how often the task was done stays as doing it and undoing that left it, which
+                // undoing goes by; what is shown leaves deleted records out (`Board::completions_of`).
+                let space = self.space(&owner, before.folder_id)?;
+                self.delete_completion(old.clone(), &space)?;
+                self.record_completion(Completion { deleted, ..old })
+            }
+            Op::CompletionUndo { task_id } => {
+                let (t, _) = self.task(*task_id)?;
+                let id = self
+                    .completed_at(&t)?
+                    .ok_or_else(|| ApiError::conflict(tr!("“{{title}}”没有能撤销的那次完成", title = t.title.as_str())))?;
+                self.done.undid.push(id);
+                self.undo(id)
             }
             Op::DepAdd { before, after } => {
                 if before == after {
@@ -363,7 +411,11 @@ impl Cx<'_> {
                 let (b, b_owner) = self.task(*before)?;
                 let (a, a_owner) = self.task(*after)?;
                 let space = self.space(&b_owner, b.folder_id)?;
-                if space != self.space(&a_owner, a.folder_id)? {
+                let there = self.space(&a_owner, a.folder_id)?;
+                if space.hidden != there.hidden {
+                    return Err(ApiError::invalid(tr!("插件 hidden 的文件夹里的事项只能和这个插件 hidden 的文件夹里的事项相连"), None));
+                }
+                if space != there {
                     return Err(ApiError::invalid(tr!("只能连接同一处的事项：私人事项之间，或同一个共享文件夹中的事项之间"), None));
                 }
                 if store::load_dependency(self.c, *before, *after)?.is_some() {
@@ -401,14 +453,25 @@ impl Cx<'_> {
                 };
                 self.create_attachment(a, side)
             }
-            Op::AttachmentUpdate { id, name, task_id } => {
+            Op::AttachmentUpdate { id, name, task_id, job_id } => {
                 let (before, side) = self.attachment(*id)?;
                 let mut a = before.clone();
                 if let Some(name) = name {
                     a.name = name.clone();
                 }
-                if let Some(t) = task_id {
-                    a.holder = Holder::Task(*t);
+                match (task_id, job_id) {
+                    (Some(t), None) => a.holder = Holder::Task(*t),
+                    (None, Some(j)) => {
+                        // What it is made of is read as it starts.
+                        if self.job(*j)?.state == JobState::Running {
+                            return Err(ApiError::conflict(tr!("正在整理，请稍后再修改")));
+                        }
+                        a.holder = Holder::Job(*j)
+                    }
+                    (None, None) => {}
+                    (Some(_), Some(_)) => {
+                        return Err(ApiError::invalid(tr!("附件只能改属一个事项或一条 AI 整理请求：task_id 和 job_id 只能指定一个"), None));
+                    }
                 }
                 self.update_attachment(before, side, a)
             }
@@ -693,13 +756,29 @@ impl Cx<'_> {
                 self.on_devices(on)?;
                 let mut after = match &before {
                     Some(p) => Plugin { on: on.clone(), ..p.clone() },
-                    None => Plugin { id: plugin.clone(), on: on.clone(), package: None },
+                    None => Plugin { id: plugin.clone(), on: on.clone(), package: None, scope: None, auto_update: true },
                 };
                 // Turned on, what it may do is agreed to.
                 if let Some(k) = after.package.as_mut().filter(|_| *on != Enabled::OFF) {
                     k.unconfirmed = false;
                 }
                 self.put_plugin(before, after)
+            }
+            Op::PluginScope { plugin, folders } => {
+                if plugin.built_in().is_some() {
+                    return Err(ApiError::invalid(tr!("内置插件没有可读写的范围"), Some("plugin".into())));
+                }
+                let before = store::load_plugin(self.c, self.user, plugin)?.ok_or_else(|| ApiError::not_found(tr!("未安装该插件")))?;
+                let after = Plugin { scope: folders.clone(), ..before.clone() };
+                self.put_plugin(Some(before), after)
+            }
+            Op::PluginAutoUpdate { plugin, on } => {
+                if !plugin.github() {
+                    return Err(ApiError::invalid(tr!("只有从 GitHub 安装的插件会自动更新"), Some("plugin".into())));
+                }
+                let before = store::load_plugin(self.c, self.user, plugin)?.ok_or_else(|| ApiError::not_found(tr!("未安装该插件")))?;
+                let after = Plugin { auto_update: *on, ..before.clone() };
+                self.put_plugin(Some(before), after)
             }
             Op::PluginInstall { plugin, manifest, file, size, on } => {
                 if plugin.built_in().is_some() {
@@ -763,7 +842,13 @@ impl Cx<'_> {
                         blocked: None,
                     },
                 };
-                let after = Plugin { id: plugin.clone(), on, package: Some(package) };
+                let after = Plugin {
+                    id: plugin.clone(),
+                    on,
+                    package: Some(package),
+                    scope: before.as_ref().and_then(|p| p.scope.clone()),
+                    auto_update: before.as_ref().is_none_or(|p| p.auto_update),
+                };
                 if after.on != Enabled::OFF {
                     self.not_blocked(Some(&after))?;
                 }
@@ -792,12 +877,21 @@ impl Cx<'_> {
                         self.delete_plugin_badge(b)?;
                     }
                 }
-                for (task, Badge { text, color }) in previous.badges {
+                for (task, Badge { text, color, place, rank }) in previous.badges {
                     // On the tasks still there.
                     if store::sees_task(self.c, self.user, task)? {
                         let was = store::load_plugin_badge(self.c, self.user, plugin, task)?;
-                        self.put_plugin_badge(was, PluginBadge { plugin: plugin.clone(), task, text, color })?;
+                        self.put_plugin_badge(was, PluginBadge { plugin: plugin.clone(), task, text, color, place, rank })?;
                     }
+                }
+                for m in store::marks_of(self.c, self.user, plugin)? {
+                    if !previous.marks.contains_key(&m.day) {
+                        self.delete_plugin_mark(m)?;
+                    }
+                }
+                for (day, Mark { text, color }) in previous.marks {
+                    let was = store::load_plugin_mark(self.c, self.user, plugin, &day)?;
+                    self.put_plugin_mark(was, PluginMark { plugin: plugin.clone(), day, text, color })?;
                 }
                 let package = Package {
                     manifest: Box::new(previous.manifest),
@@ -819,12 +913,30 @@ impl Cx<'_> {
                 for b in store::badges_of(self.c, self.user, plugin)? {
                     self.delete_plugin_badge(b)?;
                 }
+                for m in store::marks_of(self.c, self.user, plugin)? {
+                    self.delete_plugin_mark(m)?;
+                }
                 // Kept from a removal before, the data goes now unless kept again.
                 if !keep_data {
                     for d in store::data_of(self.c, self.user, plugin)? {
                         self.delete_plugin_data(d)?;
                     }
                 }
+                // Its hidden folders go with its data, the others stay as the user's own: as the rules have
+                // it, which plugins' folders bar nothing to (docs/design/plugins/folders.md).
+                let unbarred = std::mem::replace(&mut self.unbarred, true);
+                for id in store::plugin_folders(self.c, self.user, plugin)? {
+                    let Some((before, owner)) = store::load_folder(self.c, id)? else { continue };
+                    match before.plugin.as_ref().map(|p| p.access) {
+                        Some(Access::Hidden) if !keep_data => self.delete_folder(id, &owner)?,
+                        Some(Access::Edit | Access::View) => {
+                            let after = self.disowned(before.clone(), &owner)?;
+                            self.update_folder(before, &owner, after)?;
+                        }
+                        _ => {}
+                    }
+                }
+                self.unbarred = unbarred;
                 match store::load_plugin(self.c, self.user, plugin)? {
                     Some(p) => self.delete_plugin(p),
                     None => Ok(()),
@@ -848,12 +960,29 @@ impl Cx<'_> {
                 self.seen_task(*task)?;
                 let before = store::load_plugin_badge(self.c, self.user, plugin, *task)?;
                 match badge {
-                    Some(Badge { text, color }) => {
-                        let after = PluginBadge { plugin: plugin.clone(), task: *task, text: text.clone(), color: *color };
+                    Some(Badge { text, color, place, rank }) => {
+                        let after = PluginBadge {
+                            plugin: plugin.clone(),
+                            task: *task,
+                            text: text.clone(),
+                            color: *color,
+                            place: *place,
+                            rank: *rank,
+                        };
                         self.put_plugin_badge(before, after)
                     }
                     None => before.map_or(Ok(()), |b| self.delete_plugin_badge(b)),
                 }
+            }
+            Op::PluginMark { plugin, generation, day, mark } => {
+                self.installed(plugin, *generation)?;
+                let before = store::load_plugin_mark(self.c, self.user, plugin, day)?;
+                let Some(Mark { text, color }) = mark else { return before.map_or(Ok(()), |m| self.delete_plugin_mark(m)) };
+                if before.is_none() && store::count_marks(self.c, self.user, plugin)? >= MARKS_MAX {
+                    return Err(ApiError::invalid(tr!("每个插件最多标记 2000 天"), Some("day".into())));
+                }
+                let after = PluginMark { plugin: plugin.clone(), day: day.clone(), text: text.clone(), color: *color };
+                self.put_plugin_mark(before, after)
             }
             Op::ReminderHandle { task, at, until } => {
                 if until.is_some_and(|until| until <= *at) {
@@ -892,8 +1021,9 @@ impl Cx<'_> {
             data: store::data_of(self.c, self.user, id)?.into_iter().map(|d| (d.key, d.value)).collect(),
             badges: store::badges_of(self.c, self.user, id)?
                 .into_iter()
-                .map(|b| (b.task, Badge { text: b.text, color: b.color }))
+                .map(|b| (b.task, Badge { text: b.text, color: b.color, place: b.place, rank: b.rank }))
                 .collect(),
+            marks: store::marks_of(self.c, self.user, id)?.into_iter().map(|m| (m.day, Mark { text: m.text, color: m.color })).collect(),
         })
     }
 
@@ -986,4 +1116,19 @@ fn asks(kind: JobKind, text: &JobText) -> Result<(), ApiError> {
 
 fn done_at_error(message: String) -> ApiError {
     ApiError::invalid(message, Some("done_at".into()))
+}
+
+/// Why `show` is turned down on a folder other than the plugin's own.
+fn unowned_show() -> ApiError {
+    ApiError::invalid(tr!("只有插件自己的文件夹能设置 show，且只有这个插件能改"), Some("show".into()))
+}
+
+/// Turns down `show` on a hidden folder, which shows nowhere.
+fn check_show(p: Option<&PluginFolder>) -> Result<(), ApiError> {
+    match p {
+        Some(p) if p.access == Access::Hidden && p.show.is_some() => {
+            Err(ApiError::invalid(tr!("hidden 的文件夹不显示在任何地方，不能设置 show"), Some("show".into())))
+        }
+        _ => Ok(()),
+    }
 }

@@ -78,10 +78,10 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// Whether it lets `t` through: folders deleted or no longer shared count no more, all of them when none
-    /// is left, as in the filters on devices (docs/design/tags.md#筛选).
+    /// Whether it lets `t` through: folders deleted, no longer shared or out of the folder tree count no more,
+    /// all of them when none is left, as in the filters on devices (docs/design/tags.md#筛选).
     pub fn passes(&self, b: &Board, t: &Task) -> bool {
-        let folders: Vec<FolderId> = self.folders.iter().copied().filter(|&f| b.folder(f).is_some()).collect();
+        let folders: Vec<FolderId> = self.folders.iter().copied().filter(|&f| b.in_tree(f)).collect();
         (folders.is_empty() || folders.iter().any(|&f| b.in_subtree(t.folder_id, Some(f))))
             && (self.tags.is_empty() || self.tags.iter().any(|g| t.tags.contains(g)))
     }

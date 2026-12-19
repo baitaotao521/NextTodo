@@ -8,10 +8,13 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
+    "core:window:allow-set-resizable",
     "core:window:allow-is-always-on-top",
     "core:window:allow-set-effects",
     "core:window:allow-set-theme",
     "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-set-badge-count",
+    "core:window:allow-set-overlay-icon",
     "core:webview:allow-set-webview-zoom",
     "autostart:default",
     {

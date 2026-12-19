@@ -4,13 +4,15 @@ import { Router } from "wouter";
 import { App } from "./App";
 import { followAccent, iconChanges } from "./app-icon";
 import { loadAiMode } from "./ai";
-import { app, desktopOs, loadServer, native, phoneApp } from "./api/http";
+import { app, desktopOs, inCard, loadServer, native, phoneApp } from "./api/http";
+import { badgesHere } from "./remind-settings";
+import { showBadge } from "./badge";
 import { refuseStrayDrops } from "./attach";
 import * as mobile from "./mobile";
 import * as desktop from "./desktop";
 import { loadMode } from "./local";
 import { startLock } from "./lock";
-import { invoke } from "./native";
+import { NextTodo, invoke } from "./native";
 import { loadAccounts } from "./accounts";
 import { onAccountElsewhere } from "./session";
 import { registerWorker } from "./updates";
@@ -19,14 +21,17 @@ import { listenForFailures } from "./ui/failures";
 import { preloadMarkdown } from "./ui/lazy-markdown";
 import { limitBrowserMenu } from "./ui/menu";
 import { ringsByKeys } from "./ui/focus";
+import { watchPinches } from "./ui/swipe";
+import { Tips } from "./ui/Root";
 import { arrive } from "./reload";
 import { restorePage } from "./views/Panel";
 import { ReminderCard } from "./views/ReminderCard";
 import "./index.css";
-import { applyTheme, nativeLook, onThemeChange } from "./theme";
+import { applyTheme, folderPalette, nativeLook, onThemeChange } from "./theme";
 import { keepShown } from "./prefs";
 import { language, onLanguageChange } from "./i18n";
 import { paintWidget } from "./paint-widget";
+import { followLockedInPlace, followThrough } from "./widget";
 import { measureTextScale } from "./text-scale";
 import { followZoom } from "./zoom";
 import { startSafety } from "./plugins/safety";
@@ -35,26 +40,32 @@ import { startSafety } from "./plugins/safety";
 document.documentElement.dataset.running = "";
 listenForFailures();
 arrive();
-if (phoneApp) void mobile.NextTodo.setLanguage({ language });
+if (phoneApp) void NextTodo.setLanguage({ language });
 if (app === "desktop" && !desktop.inReminderCard) void desktop.setLanguage(language);
 keepShown();
 applyTheme();
-if (mobile.widgetsHere) mobile.paintWith(nativeLook, onThemeChange);
+if (mobile.widgetsHere) mobile.paintWith(nativeLook, folderPalette, onThemeChange);
 measureTextScale();
 limitBrowserMenu();
 refuseStrayDrops();
 ringsByKeys();
+watchPinches();
 // The macOS app draws under the title bar, around the window's buttons.
 if (app === "desktop" && desktopOs === "macOS") document.documentElement.classList.add("macos");
 if (app === "desktop" && desktopOs === "Linux") document.documentElement.classList.add("linux");
+if (desktop.windows10) document.documentElement.classList.add("windows10");
+// Before any plugin's frame, which keeps the touch-action it finds as it is made (styles/base.css).
+if (app === "android") document.documentElement.classList.add("android");
 // The reminder card is drawn at its own size, which the app sizes its window by.
 if (app === "desktop" && !desktop.inReminderCard) void followZoom();
 if (desktop.inPanel) {
   document.documentElement.classList.add("in-panel");
-  if (desktop.inWidget) {
+  if (desktop.widgetLabel) {
     document.documentElement.classList.add("in-widget");
     paintWidget();
     desktop.reportUse();
+    followThrough(desktop.widgetLabel);
+    followLockedInPlace(desktop.widgetLabel);
     void desktop.followDock();
   }
   restorePage();
@@ -65,9 +76,11 @@ if (desktop.inPanel) {
 }
 // Android's quick add card shows the app it is over around its sheet. The app icon follows the accent
 // from the main window on a computer, there from start to end.
-if (mobile.inCard) document.documentElement.classList.add("in-card");
+if (inCard) document.documentElement.classList.add("in-card");
 else if (desktop.inReminderCard) document.documentElement.classList.add("in-reminder-card");
 else if (iconChanges && !desktop.inPanel) followAccent();
+// A number an installed web app was left with: the session, should there be one, shows it anew.
+if (app === null && badgesHere) void showBadge(0);
 // The app carries its files in the package; only the web app needs a service worker for offline use, and
 // only as built: Vite serves the files in development. None where the page is not a secure context.
 if (!native && import.meta.env.PROD && "serviceWorker" in navigator) void registerWorker();
@@ -89,7 +102,9 @@ if (desktop.inReminderCard) {
   root.render(
     <StrictMode>
       <ErrorBoundary>
-        <ReminderCard />
+        <Tips>
+          <ReminderCard />
+        </Tips>
       </ErrorBoundary>
     </StrictMode>,
   );

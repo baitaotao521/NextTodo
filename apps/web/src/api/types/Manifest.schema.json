@@ -4,6 +4,16 @@
   "description": "A plugin's `plugin.json`.",
   "type": "object",
   "properties": {
+    "agent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Agent"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "api": {
       "$ref": "#/$defs/ApiVersion"
     },
@@ -20,6 +30,16 @@
         }
       ]
     },
+    "badges": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BadgeUse"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "categories": {
       "type": "array",
       "items": {
@@ -29,6 +49,16 @@
     },
     "description": {
       "$ref": "#/$defs/Localized"
+    },
+    "dialogs": {
+      "description": "Since 1.2: asking for it written empty too, which older versions refuse.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/Dialog"
+      }
     },
     "homepage": {
       "type": [
@@ -143,6 +173,66 @@
     "screens"
   ],
   "$defs": {
+    "Action": {
+      "type": "object",
+      "properties": {
+        "changes": {
+          "description": "Whether it may change anything; one that may not, read-only tokens run too.",
+          "type": "boolean"
+        },
+        "description": {
+          "$ref": "#/$defs/Localized"
+        },
+        "id": {
+          "$ref": "#/$defs/ActionId"
+        },
+        "params": {
+          "description": "The JSON Schema of its arguments, an object.",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "queue": {
+          "description": "Whether it waits, when no device can run it, until one can.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description",
+        "params"
+      ]
+    },
+    "ActionId": {
+      "type": "string",
+      "format": "ActionId"
+    },
+    "Agent": {
+      "description": "What a plugin tells agents and lets them do, through its background (docs/design/plugins/agent.md).",
+      "type": "object",
+      "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Localized"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Action"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "actions"
+      ]
+    },
     "ApiVersion": {
       "type": "string",
       "format": "ApiVersion"
@@ -165,6 +255,93 @@
         "name"
       ]
     },
+    "BadgeUse": {
+      "description": "What the user can do in their own lists with a plugin's badges (docs/design/plugins/runtime.md): pick them in\nthe filters, and list a folder by their ranks, under the name `sort` in its sort menu.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "type": "boolean"
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Localized"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Badges": {
+      "description": "Tags and badges tinted in their colour, or with a line round them in it.",
+      "type": "string",
+      "enum": [
+        "tonal",
+        "outlined"
+      ]
+    },
+    "BarLook": {
+      "type": "string",
+      "enum": [
+        "solid",
+        "floating"
+      ]
+    },
+    "BarMarker": {
+      "description": "What marks the page the tab bar is on: a tinted pill under its icon, a short line under it, or its icon and\nname in the primary colour alone.",
+      "type": "string",
+      "enum": [
+        "pill",
+        "underline",
+        "icon"
+      ]
+    },
+    "BarStyle": {
+      "description": "The phone's tab bar: along the bottom or a capsule floating over it; and what marks the page it is on.",
+      "type": "object",
+      "properties": {
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BarLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "marker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BarMarker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Buttons": {
+      "type": "string",
+      "enum": [
+        "filled",
+        "tonal",
+        "outlined"
+      ]
+    },
+    "Cards": {
+      "description": "The groups of a list: cards inside the page's edges, or edge to edge.",
+      "type": "string",
+      "enum": [
+        "inset",
+        "flush"
+      ]
+    },
     "Category": {
       "description": "What a plugin is for, as the community list sorts them.",
       "type": "string",
@@ -176,7 +353,71 @@
         "reminder",
         "integration",
         "theme",
-        "tool"
+        "tool",
+        "entertainment",
+        "other"
+      ]
+    },
+    "CheckMark": {
+      "description": "What marks a box done: a tick, the box filled with a tick in it, or a dot in it.",
+      "type": "string",
+      "enum": [
+        "check",
+        "fill",
+        "dot"
+      ]
+    },
+    "CheckShape": {
+      "type": "string",
+      "enum": [
+        "circle",
+        "rounded",
+        "square"
+      ]
+    },
+    "CheckboxStyle": {
+      "description": "The check boxes: their shape, their line 1 to 3 wide, and what marks one done.",
+      "type": "object",
+      "properties": {
+        "mark": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckMark"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckShape"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Density": {
+      "description": "How close the task rows are: even compact ones take a finger, 44 high at least.",
+      "type": "string",
+      "enum": [
+        "compact",
+        "standard",
+        "relaxed"
       ]
     },
     "DeviceKind": {
@@ -185,6 +426,126 @@
       "enum": [
         "phone",
         "computer"
+      ]
+    },
+    "Dialog": {
+      "description": "A dialog the plugin opens itself, over the whole window (`nt.ui.dialog`). Since 1.2.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "file"
+      ]
+    },
+    "DoneEffect": {
+      "description": "What ticking a task does: nothing, the box bouncing, dots bursting round it, or its tick drawn in one stroke.",
+      "type": "string",
+      "enum": [
+        "none",
+        "pop",
+        "burst",
+        "ink"
+      ]
+    },
+    "DoneLook": {
+      "description": "A task done or given up: its title struck through, faded, or both.",
+      "type": "string",
+      "enum": [
+        "strike",
+        "fade",
+        "both"
+      ]
+    },
+    "Edge": {
+      "description": "What is round a card: nothing, a fine line, or a line and a soft shadow.",
+      "type": "string",
+      "enum": [
+        "none",
+        "line",
+        "shadow"
+      ]
+    },
+    "FontStyle": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "italic"
+      ]
+    },
+    "GraphEdges": {
+      "type": "string",
+      "enum": [
+        "curved",
+        "straight",
+        "elbow"
+      ]
+    },
+    "GraphStyle": {
+      "description": "The dependency graph: its tasks' corners up to 20, its lines curved, straight or at right angles, 1 to 3 wide.",
+      "type": "object",
+      "properties": {
+        "edges": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GraphEdges"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "radius": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Icons": {
+      "description": "How heavy the icons' lines are.",
+      "type": "string",
+      "enum": [
+        "light",
+        "regular",
+        "bold"
+      ]
+    },
+    "Inputs": {
+      "description": "Fields filled, in a line round them, or over a line.",
+      "type": "string",
+      "enum": [
+        "filled",
+        "outlined",
+        "underlined"
+      ]
+    },
+    "Leading": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "relaxed"
       ]
     },
     "Localized": {
@@ -231,6 +592,32 @@
         "task",
         "folder"
       ]
+    },
+    "MotionStyle": {
+      "description": "How things move: as which of NextTodo's own themes moves them, and how fast, 50 to 150 percent.",
+      "type": "object",
+      "properties": {
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Theme"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "speed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "PackagePath": {
       "type": "string",
@@ -282,21 +669,38 @@
       ]
     },
     "PanelAt": {
-      "description": "Where a panel goes: under a task's description in its details, or above “接下来”.",
+      "description": "Where a panel goes: under a task's description in its details, above “接下来”, or in the desktop app's menu bar\npanel (since 1.2).",
       "type": "string",
       "enum": [
         "detail",
-        "next"
+        "next",
+        "tray"
+      ]
+    },
+    "Panels": {
+      "description": "The sidebar and the details against the window's edges, or two panes floating apart from them.",
+      "type": "string",
+      "enum": [
+        "solid",
+        "floating"
       ]
     },
     "Permission": {
-      "description": "What a plugin may do beyond its own place (docs/design/plugins.md#权限).",
+      "description": "What a plugin may do beyond its own place (docs/design/plugins/permissions.md).",
       "type": "string",
       "enum": [
         "read",
         "write",
         "network",
-        "notify"
+        "notify",
+        "undo",
+        "attach",
+        "settings",
+        "share",
+        "ai",
+        "clipboard",
+        "backup",
+        "location"
       ]
     },
     "PlaceId": {
@@ -304,7 +708,7 @@
       "format": "PlaceId"
     },
     "PluginTheme": {
-      "description": "A theme: the values of the theme variables, in light and dark, over one of NextTodo's own.",
+      "description": "A theme: the values of the theme variables, in light and dark, and its look, over one of NextTodo's own.",
       "type": "object",
       "properties": {
         "base": {
@@ -316,8 +720,185 @@
             "type": "string"
           }
         },
+        "empty": {
+          "description": "The pictures over what is said where a list has nothing in it, light and dark, as `images`. Since 1.3.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImages"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "folders": {
+          "description": "The presets' colours, light and dark alike, in place of NextTodo's own: drawn as the user's own colours are,\nmade readable where they are used. Since 1.3: asking for it written empty too, which older versions refuse.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "amber": {
+              "type": "string"
+            },
+            "blue": {
+              "type": "string"
+            },
+            "brown": {
+              "type": "string"
+            },
+            "cyan": {
+              "type": "string"
+            },
+            "gray": {
+              "type": "string"
+            },
+            "green": {
+              "type": "string"
+            },
+            "indigo": {
+              "type": "string"
+            },
+            "lime": {
+              "type": "string"
+            },
+            "orange": {
+              "type": "string"
+            },
+            "pink": {
+              "type": "string"
+            },
+            "purple": {
+              "type": "string"
+            },
+            "red": {
+              "type": "string"
+            },
+            "teal": {
+              "type": "string"
+            },
+            "yellow": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "fonts": {
+          "description": "Fonts in the package, which `font` and `title-font` name. Since 1.2: asking for it written empty too, which\nolder versions refuse.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ThemeFont"
+          }
+        },
+        "header": {
+          "description": "The pictures above the pages' titles, light and dark, as `images`. Since 1.3.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImages"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "icons": {
+          "description": "NextTodo's icons by their public names, each an SVG in the package, drawn in the text's colour. Since 1.3.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "add": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "attachment": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "back": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "calendar": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "close": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "delete": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "done": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "due": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "filter": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "folder": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "from": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "graph": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "list": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "more": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "next": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "people": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "plugins": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "reminder": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "repeat": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "search": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "settings": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "start": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "tag": {
+              "$ref": "#/$defs/PackagePath"
+            },
+            "undo": {
+              "$ref": "#/$defs/PackagePath"
+            }
+          },
+          "additionalProperties": false
+        },
         "id": {
           "$ref": "#/$defs/PlaceId"
+        },
+        "images": {
+          "description": "The pictures behind the page, in light and in dark: PNG, JPEG or WebP in the package. Since 1.2.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImages"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "light": {
           "type": "object",
@@ -327,6 +908,49 @@
         },
         "name": {
           "$ref": "#/$defs/Localized"
+        },
+        "options": {
+          "description": "Choices it leaves to the user, each going over its values once picked (`picked`). Since 1.3.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ThemeOption"
+          }
+        },
+        "sound": {
+          "description": "What a task marked done sounds like, in the package: MP3 or WAV, played for 3 seconds at most.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackagePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sounds": {
+          "description": "What ticking a task, what it unlocks and the next list emptied sound like, in the package, as `sound`, which\n`done` is in place of. Since 1.3.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeSounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "description": "Its look, light and dark alike: the base's where not given. Since 1.2.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -342,9 +966,158 @@
       "type": "string",
       "format": "PluginVersion"
     },
+    "Radius": {
+      "description": "How round the corners are, in pixels: of the cards up to 28, of the controls up to 20, which is round at\nthe ends, and of the dialogs up to 32.",
+      "type": "object",
+      "properties": {
+        "card": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "control": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "dialog": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "RowsLook": {
+      "type": "string",
+      "enum": [
+        "list",
+        "cards"
+      ]
+    },
+    "RowsStyle": {
+      "description": "The task rows: one card with lines between them, or a small card each; how close they are; and how a task done\nor given up looks.",
+      "type": "object",
+      "properties": {
+        "density": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Density"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "done": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DoneLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RowsLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Separators": {
+      "description": "Where the lines between rows start: under the text, or at the card's edge.",
+      "type": "string",
+      "enum": [
+        "inset",
+        "full"
+      ]
+    },
+    "Shadow": {
+      "description": "The cards' shadow in the text's colour: across -8 to 8, down 0 to 16, blurred 0 to 32, hard as in pixel art at 0,\nand 0 to 40 percent strong.",
+      "type": "object",
+      "properties": {
+        "blur": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "opacity": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "x": {
+          "type": "integer",
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128
+        },
+        "y": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "blur",
+        "opacity"
+      ]
+    },
     "Site": {
       "type": "string",
       "format": "Site"
+    },
+    "TextStyle": {
+      "description": "The text: its weight, 400 or 500, and how far apart its lines are.",
+      "type": "object",
+      "properties": {
+        "leading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Leading"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "Theme": {
       "description": "The whole look of the apps, not only their colours (docs/ui/themes.md).",
@@ -354,6 +1127,588 @@
         "plain",
         "paper",
         "glass"
+      ]
+    },
+    "ThemeChoice": {
+      "description": "One of an option's choices, and what picking it changes.",
+      "type": "object",
+      "properties": {
+        "dark": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "folders": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "amber": {
+              "type": "string"
+            },
+            "blue": {
+              "type": "string"
+            },
+            "brown": {
+              "type": "string"
+            },
+            "cyan": {
+              "type": "string"
+            },
+            "gray": {
+              "type": "string"
+            },
+            "green": {
+              "type": "string"
+            },
+            "indigo": {
+              "type": "string"
+            },
+            "lime": {
+              "type": "string"
+            },
+            "orange": {
+              "type": "string"
+            },
+            "pink": {
+              "type": "string"
+            },
+            "purple": {
+              "type": "string"
+            },
+            "red": {
+              "type": "string"
+            },
+            "teal": {
+              "type": "string"
+            },
+            "yellow": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        },
+        "images": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImages"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "light": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "$ref": "#/$defs/Localized"
+        },
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "ThemeFont": {
+      "description": "A font in the package: WOFF2, 4 MB at most, under the name `family`, of weight 100 to 900 in hundreds,\n400 if not given.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "file"
+      ]
+    },
+    "ThemeImages": {
+      "type": "object",
+      "properties": {
+        "dark": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "light": {
+          "$ref": "#/$defs/PackagePath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "light",
+        "dark"
+      ]
+    },
+    "ThemeOption": {
+      "description": "A choice a theme leaves to the user (docs/design/plugins/theme.md): a switch, off at first, with what\nturning it on changes; or one of its `choices`, the first at first.",
+      "type": "object",
+      "properties": {
+        "choices": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ThemeChoice"
+          }
+        },
+        "id": {
+          "$ref": "#/$defs/PlaceId"
+        },
+        "name": {
+          "$ref": "#/$defs/Localized"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeValues"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "ThemeSounds": {
+      "type": "object",
+      "properties": {
+        "clear": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackagePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "done": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackagePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unlock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackagePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThemeStyle": {
+      "description": "A theme's choices of the look, each the base's where not given.",
+      "type": "object",
+      "properties": {
+        "badges": {
+          "description": "The tags and badges on tasks.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Badges"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bar": {
+          "description": "The phone's tab bar.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BarStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "buttons": {
+          "description": "The main buttons: a dialog's OK, adding.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Buttons"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cards": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cards"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkbox": {
+          "description": "The tasks' check boxes, over those of `controls`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckboxStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "controls": {
+          "description": "Whose checkboxes, switches, markers of what is picked and motion, of NextTodo's own themes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Theme"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "done": {
+          "description": "What ticking a task does, over that of `controls`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DoneEffect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "edge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Edge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "graph": {
+          "description": "The dependency graph.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GraphStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "icons": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Icons"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputs": {
+          "description": "The fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Inputs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "motion": {
+          "description": "How dialogs, menus, markers and switches move, over those of `controls`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MotionStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "panels": {
+          "description": "The sidebar and the details on a computer.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Panels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "radius": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Radius"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "description": "The task rows. Since 1.3, as all below.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RowsStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "separators": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Separators"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shadow": {
+          "description": "The cards' shadow, with `edge` a shadow.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Shadow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "The text, its size as the system has it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TitleStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "today": {
+          "description": "Today in the calendars, the month and the timeline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Today"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThemeValues": {
+      "description": "What an option changes of a theme's values, written as the theme writes them.",
+      "type": "object",
+      "properties": {
+        "dark": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "folders": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "amber": {
+              "type": "string"
+            },
+            "blue": {
+              "type": "string"
+            },
+            "brown": {
+              "type": "string"
+            },
+            "cyan": {
+              "type": "string"
+            },
+            "gray": {
+              "type": "string"
+            },
+            "green": {
+              "type": "string"
+            },
+            "indigo": {
+              "type": "string"
+            },
+            "lime": {
+              "type": "string"
+            },
+            "orange": {
+              "type": "string"
+            },
+            "pink": {
+              "type": "string"
+            },
+            "purple": {
+              "type": "string"
+            },
+            "red": {
+              "type": "string"
+            },
+            "teal": {
+              "type": "string"
+            },
+            "yellow": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "images": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImages"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "light": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "TitleStyle": {
+      "description": "The large titles: their weight, 400 to 900 in hundreds, and their tracking, -4 to 12 hundredths of their size.",
+      "type": "object",
+      "properties": {
+        "tracking": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128
+        },
+        "weight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Today": {
+      "description": "Today: a disc, a square, a line under it or a ring round it.",
+      "type": "string",
+      "enum": [
+        "circle",
+        "square",
+        "underline",
+        "outline"
       ]
     }
   }

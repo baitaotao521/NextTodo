@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use crate::board::{Board, Now};
 use crate::i18n;
-use crate::model::{Date, Occurrence, Remind, RemindOn, Task, TaskId, Time};
+use crate::model::{Date, Occurrence, Remind, RemindOn, Show, Task, TaskId, Time};
 use crate::repeat::{day_number, parts};
 use crate::tr;
 
@@ -30,11 +30,17 @@ pub struct Reminder<'a> {
     /// Milliseconds since 1970-01-01.
     pub at: i64,
     pub body: String,
-    /// Of what the body says, when the task is due or starts, and its folder.
+    /// Of what the body says, when the task is due, starts or can be done from, and its folder.
     pub when: Option<String>,
     pub place: Option<String>,
     /// Whether one of the reminders at its moment is at a time of its own.
     pub own: bool,
+}
+
+/// Whether task `t` is reminded of: the user's, or in a plugin's view-only folder, and not in a plugin's
+/// folder that leaves it out of reminders (docs/design/plugins/folders.md).
+fn reminded(b: &Board, t: &Task) -> bool {
+    (b.mine(t) || b.viewed(t.folder_id).is_some()) && b.shows(t.folder_id, Show::Reminders)
 }
 
 /// Every reminder there is, those past too, earliest first.
@@ -44,11 +50,13 @@ pub fn reminders<'a>(b: &Board<'a>, zone: &impl Zone) -> Vec<Reminder<'a>> {
     all
 }
 
-/// The user's unfinished tasks due by the end of `date`, earliest due first: what a daily digest of that
+/// The unfinished tasks reminded of due by the end of `date`, earliest due first: what a daily digest of that
 /// day lists (docs/design/dates.md#提醒), as the web app's `digests` has it.
 pub fn digest<'a>(b: &Board<'a>, date: &Date) -> Vec<&'a Task> {
-    let mut left: Vec<&Task> =
-        b.tasks().filter(|t| t.done_at.is_none() && !t.paused && b.mine(t) && t.due.as_ref().is_some_and(|d| d.date <= *date)).collect();
+    let mut left: Vec<&Task> = b
+        .tasks()
+        .filter(|t| t.done_at.is_none() && !t.paused && reminded(b, t) && t.due.as_ref().is_some_and(|d| d.date <= *date))
+        .collect();
     b.by_due(&mut left);
     left
 }
@@ -112,7 +120,7 @@ pub fn device_reminders(b: &Board, zone: &impl Zone, telling: Telling, now: i64)
             }
             let until = handle.and_then(|h| h.until).filter(|_| last_come.get(&t.id).is_none_or(|&last| last <= r.at));
             // Of a repeating task, one at a time of its own is of none of its times.
-            let completable = !(r.own && t.due.as_ref().is_some_and(|d| d.repeat.is_some()));
+            let completable = b.viewed(t.folder_id).is_none() && !(r.own && t.due.as_ref().is_some_and(|d| d.repeat.is_some()));
             let (title, body, note) = match telling {
                 Telling::Hidden => (tr!("有事项提醒"), String::new(), None),
                 Telling::Brief => (t.title.as_str().to_owned(), r.body, None),
@@ -389,23 +397,30 @@ fn single(s: &[char]) -> Vec<char> {
     out
 }
 
-/// A due date or a start, which reminders go by.
+/// What reminders go by: the due date, the start of the span, or when the task can be done from.
 struct Until<'t> {
     date: &'t Date,
     time: Option<&'t Time>,
-    /// Whether it is the start, not the due date.
-    starts: bool,
+    by: By,
+}
+
+#[derive(Clone, Copy)]
+enum By {
+    Due,
+    From,
+    Start,
 }
 
 /// The reminders of `t`, one at each moment, but for those before the first date there is.
 fn reminders_of<'a>(b: &Board<'a>, t: &'a Task, zone: &impl Zone) -> Vec<Reminder<'a>> {
-    if t.done_at.is_some() || t.paused || !b.mine(t) {
+    if t.done_at.is_some() || t.paused || !reminded(b, t) {
         return Vec::new();
     }
-    let due = t.due.as_ref().map(|d| Until { date: &d.date, time: d.at.as_ref().map(|a| &a.time), starts: false });
-    let start = t.start.as_ref().map(|date| Until { date, time: t.start_time.as_ref(), starts: true });
-    // What a moment says is what the first of its reminders, by the due date, the start or at a time
-    // of its own, goes by.
+    let due = t.due.as_ref().map(|d| Until { date: &d.date, time: d.time(), by: By::Due });
+    let from = t.due.as_ref().and_then(|d| d.from.as_ref()).map(|f| Until { date: &f.date, time: f.time(), by: By::From });
+    let start = t.start.as_ref().map(|date| Until { date, time: t.start_time.as_ref(), by: By::Start });
+    // What a moment says is what the first of its reminders, by the due date, the start of the span, when
+    // it can be done from or at a time of its own, goes by.
     let mut moments: Vec<(i64, Option<&Until>, bool)> = Vec::new();
     let mut add = |at: Option<i64>, says, own| {
         let Some(at) = at else { return };
@@ -419,6 +434,11 @@ fn reminders_of<'a>(b: &Board<'a>, t: &'a Task, zone: &impl Zone) -> Vec<Reminde
             add(remind_at(zone, u, &r), Some(u), false);
         }
     }
+    if let (Some(d), Some(u)) = (&t.due, &from) {
+        for r in d.from_reminders() {
+            add(remind_at(zone, u, &r), Some(u), false);
+        }
+    }
     if let Some(u) = &start {
         for r in &t.start_reminders {
             add(remind_at(zone, u, r), Some(u), false);
@@ -428,23 +448,21 @@ fn reminders_of<'a>(b: &Board<'a>, t: &'a Task, zone: &impl Zone) -> Vec<Reminde
         add(zone.moment(&r.date, &r.time), due.as_ref(), true);
     }
     let place = t.folder_id.map(|f| b.place(f));
-    let times = t
-        .due
-        .as_ref()
-        .filter(|d| d.repeat.is_some())
-        .and(t.completions.as_ref())
-        .map(|c| tr!("已完成 {{count}} 次", count = c.count.get()));
+    let times =
+        t.due.as_ref().filter(|d| d.repeat.is_some()).and(b.completions_of(t)).map(|c| tr!("已完成 {{count}} 次", count = c.count.get()));
     moments
         .into_iter()
         .filter_map(|(at, says, own)| {
             let today = zone.now(at)?.today;
             let when = says.map(|u| {
                 let when = format_due(u.date, u.time, &today);
-                i18n::upper_first(&match (u.starts, u.time.is_some()) {
-                    (false, true) => tr!("{{when}} 截止", when = when),
-                    (false, false) => tr!("{{when}}截止", when = when),
-                    (true, true) => tr!("{{when}} 开始", when = when),
-                    (true, false) => tr!("{{when}}开始", when = when),
+                i18n::upper_first(&match (u.by, u.time.is_some()) {
+                    (By::Due, true) => tr!("{{when}} 截止", when = when),
+                    (By::Due, false) => tr!("{{when}}截止", when = when),
+                    (By::From, true) => tr!("{{when}} 开始", when = when),
+                    (By::From, false) => tr!("{{when}}开始", when = when),
+                    (By::Start, true) => tr!("{{when}} 起可做", when = when),
+                    (By::Start, false) => tr!("{{when}}起可做", when = when),
                 })
             });
             let body = [when.clone(), place.clone(), times.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");

@@ -1,17 +1,19 @@
 // Panels for choosing: a folder or several, a task to link.
 
-import { Check, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { FolderId } from "../api/types/FolderId";
 import type { Task } from "../api/types/Task";
 import { type Board, matches } from "../domain/board";
+import { isoDate } from "../domain/dates";
 import { checkTitle } from "../domain/text";
 import { useView } from "../session";
 import { Box } from "../ui/controls";
 import { Modal } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Back, Icon, Plus, Search } from "../ui/icons";
 import { tint } from "../ui/tint";
 import { Crumbs } from "./crumbs";
+import { Calendar } from "./due";
 import { FolderGlyph, useTaskColor } from "./folder-look";
 import { FolderName } from "./share";
 import { tr } from "../i18n";
@@ -24,12 +26,15 @@ export function FolderPicker({
   mode,
   current,
   exclude,
+  only,
   onPick,
   onClose,
 }: {
   mode: "add" | "move" | "note" | "plugin";
   current?: FolderId | null;
   exclude?: FolderId;
+  /** For a plugin limited to some folders, those it reads. */
+  only?: (f: FolderId) => boolean;
   onPick(f: FolderId | null): void;
   onClose(): void;
 }) {
@@ -56,7 +61,7 @@ export function FolderPicker({
   };
   // Those it can be put in: not where the user can only view (docs/ui/sharing.md); for a plugin, any but
   // the root.
-  const tree = board.folderTree().filter((f) => (mode === "plugin" ? f !== null : board.editable(f)));
+  const tree = board.folderTree().filter((f) => (mode === "plugin" ? f !== null && (!only || only(f)) : board.editable(f)));
   const theirs = tree.filter((f) => board.ownerOf(f) !== board.me);
   return (
     <Modal title={{ add: tr("添加到"), move: tr("移动到"), note: tr("选择文件夹"), plugin: tr("选择文件夹") }[mode]} onClose={onClose}>
@@ -148,11 +153,14 @@ export function FolderCheckRows({
  * folder the panel is at. */
 export function TaskPicker({
   link,
+  only,
   onPick,
   onClose,
 }: {
   /** The task to link to, which way, and how to make one not there yet; without, for a plugin, any task. */
   link?: { task: Task; dir: "pred" | "succ"; onCreate(title: string, folder: FolderId | null): void };
+  /** For a plugin limited to some folders, the tasks it reads. */
+  only?: (t: Task) => boolean;
   onPick(t: Task): void;
   onClose(): void;
 }) {
@@ -161,9 +169,9 @@ export function TaskPicker({
   // `move`: the last step, into a subfolder or up, whose way the folder's page slides in.
   const [nav, setNav] = useState<{ folder: FolderId | null; move?: "forth" | "back" }>({ folder: link?.task.folder_id ?? null });
   const top = link ? (board.sharedRoot(link.task.folder_id) ?? null) : null;
-  // Deleted meanwhile, on another device say, or out of the task's shared folder, the task moved: from
-  // the top.
-  const at = board.hasFolder(nav.folder) && (!link || (board.sharedRoot(nav.folder) ?? null) === top) ? nav.folder : top;
+  // Deleted meanwhile, on another device say, out of the task's shared folder, the task moved, or out of the
+  // folder tree, as a plugin's the task is in may be: from the top.
+  const at = board.inTree(nav.folder) && (!link || (board.sharedRoot(nav.folder) ?? null) === top) ? nav.folder : top;
   const go = (folder: FolderId | null, move: "forth" | "back") => setNav({ folder, move });
   const field = useRef<HTMLLabelElement>(null);
   const color = useTaskColor();
@@ -174,7 +182,7 @@ export function TaskPicker({
     field.current!.parentElement!.scrollTo(0, 0);
   }, [at, searching]);
   const linked = new Set(link ? [link.task.id, ...(link.dir === "pred" ? board.before(link.task) : board.after(link.task)).map((t) => t.id)] : []);
-  const choice = (t: Task) => !link || (!linked.has(t.id) && board.together(t, link.task));
+  const choice = (t: Task) => board.shows(t.folder_id, "tree") && (!link || (!linked.has(t.id) && board.together(t, link.task))) && (!only || only(t));
   const choices = board.snapshot.tasks.filter(choice);
   const row = (t: Task, path: boolean) => {
     const loop = link && (link.dir === "pred" ? board.chain(link.task.id, t.id) : board.chain(t.id, link.task.id));
@@ -243,7 +251,7 @@ export function TaskPicker({
             <button className="row" onClick={() => go(board.parent(at), "back")}>
               <div className="row-inner">
                 <span className="chev">
-                  <Icon of={ChevronLeft} size={18} />
+                  <Icon of={Back} size={18} />
                 </span>
                 <span className="folder-main">{tr("上一级")}</span>
               </div>
@@ -285,6 +293,16 @@ export function TaskPicker({
         <input value={query} onChange={(e) => (setQuery(e.target.value), setNav({ folder: at }))} placeholder={link ? tr("搜索或新建") : tr("搜索")} autoComplete="off" />
       </label>
       {list}
+    </Modal>
+  );
+}
+
+/** Picks a day on a month's calendar, from `value`, or today. */
+export function DatePicker({ title = tr("选择日期"), value, onPick, onClose }: { title?: string; value?: string; onPick(date: string): void; onClose(): void }) {
+  const [date, setDate] = useState(() => value ?? isoDate(new Date()));
+  return (
+    <Modal title={title} onClose={onClose}>
+      <Calendar value={date} onChange={setDate} onPicked={onPick} />
     </Modal>
   );
 }

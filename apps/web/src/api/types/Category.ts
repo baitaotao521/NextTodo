@@ -3,4 +3,4 @@
 /**
  * What a plugin is for, as the community list sorts them.
  */
-export type Category = "view" | "focus" | "habit" | "stats" | "reminder" | "integration" | "theme" | "tool";
+export type Category = "view" | "focus" | "habit" | "stats" | "reminder" | "integration" | "theme" | "tool" | "entertainment" | "other";

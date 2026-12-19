@@ -1,5 +1,6 @@
-//! GitHub, as plugins are installed from it and shown (docs/design/plugins.md#安装和更新): read through its
-//! API without an account, which allows 60 calls an hour, so what does not change often is kept a day. Packages
+//! GitHub, as plugins are installed from it and shown (docs/design/plugins/install.md): read through its
+//! API without an account, which allows 60 calls an hour, so what does not change often is kept a while, and what is
+//! only counted waits for what the hour has to spare. Packages
 //! are downloaded from the website, which is not a call of the API; when the API turns the server away for the
 //! hour, files come from where GitHub serves them as they are, and the latest release's tag from the website.
 
@@ -14,11 +15,16 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::ApiError;
+use crate::plugins::Counted;
 
 /// The repository of the community list and the plugins turned off for good.
 pub const LIST: &str = "JunieXD/nexttodo-plugins";
 
 const A_DAY: Duration = Duration::from_secs(24 * 3600);
+/// How long the list is kept: a plugin merged into it shows within this.
+const LIST_KEPT: Duration = Duration::from_secs(5 * 60);
+/// The most calls an hour reading the list again takes, of the API's 60.
+pub const LIST_READS: u32 = (3600 / LIST_KEPT.as_secs()) as u32;
 const JSON: &str = "application/vnd.github+json";
 /// A file's content as it is.
 const RAW: &str = "application/vnd.github.raw";
@@ -33,6 +39,15 @@ pub struct GitHub {
     agent: ureq::Agent,
     /// What it answered, by what was asked.
     kept: Mutex<HashMap<String, Answer>>,
+    /// What the API said it allows more this hour, and when it allows more again; none before it said.
+    left: Mutex<Option<Left>>,
+}
+
+#[derive(Clone, Copy)]
+struct Left {
+    calls: u32,
+    /// When the hour ends, by this server's clock.
+    until: Instant,
 }
 
 struct Answer {
@@ -66,13 +81,35 @@ struct Released {
 struct Asset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    download_count: u64,
+}
+
+/// A release among a repository's, as the API lists them.
+#[derive(Deserialize)]
+struct Listed {
+    prerelease: bool,
+    #[serde(with = "rfc3339")]
+    published_at: i64,
+    assets: Vec<Asset>,
 }
 
 #[derive(Deserialize)]
 pub struct Repository {
+    /// `Oahgnoh/nexttodo-pixel-blocks`, its capitals as GitHub writes them: plugin IDs are lowercase.
+    pub full_name: String,
     pub stargazers_count: u32,
     pub homepage: Option<String>,
     pub license: Option<License>,
+}
+
+/// What counting a plugin on the list finds.
+pub struct Found {
+    pub counted: Counted,
+    /// Where its latest release's `plugin.zip` is downloaded, if it has one.
+    pub package: Option<String>,
+    /// Its repository's name as GitHub writes it.
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -83,7 +120,7 @@ pub struct License {
 /// Why the API gave no answer.
 enum Refused {
     /// It has had all it allows this hour, and allows more in so many minutes.
-    Limited(i64),
+    Limited(u64),
     Failed(ApiError),
 }
 
@@ -117,7 +154,7 @@ impl GitHub {
             .timeout_per_read(Some(Duration::from_secs(60)))
             .build()
             .into();
-        GitHub { api: api.into(), raw: raw.into(), web: web.into(), agent, kept: Mutex::default() }
+        GitHub { api: api.into(), raw: raw.into(), web: web.into(), agent, kept: Mutex::default(), left: Mutex::default() }
     }
 
     /// The latest release of `repo` now: one just published is what its author wants installed.
@@ -159,12 +196,43 @@ impl GitHub {
 
     pub fn repository(&self, repo: &PluginId) -> Result<Repository, ApiError> {
         let path = format!("/repos/{}", repo.as_str());
-        json(&self.kept(&path, || Ok(self.api(&path, JSON)?))?)
+        json(&self.kept(&path, A_DAY, || Ok(self.api(&path, JSON)?))?)
     }
 
     /// The community list.
     pub fn listed(&self) -> Result<Arc<[u8]>, ApiError> {
-        self.kept("plugins.json", || self.listed_file("plugins.json"))
+        self.kept("plugins.json", LIST_KEPT, || self.listed_file("plugins.json"))
+    }
+
+    /// What plugin `repo` counts now (docs/design/plugins/install.md): its stars, the downloads of `plugin.zip`
+    /// in its latest 100 releases, and when the latest of them that is not a pre-release came out; where that one's
+    /// `plugin.zip` is downloaded, if it has one; and the repository's name as GitHub writes it. None without such a
+    /// release, or without the repository. Turned away rather than leave fewer than `keep` calls this hour.
+    pub fn count(&self, repo: &PluginId, keep: u32) -> Result<Option<Found>, ApiError> {
+        let releases: Vec<Listed> = match self.api(&format!("/repos/{}/releases?per_page=100", repo.as_str()), JSON) {
+            Ok(body) => json(&body)?,
+            Err(Refused::Failed(e)) if e.code() == "not_found" => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let Some(latest) = releases.iter().find(|r| !r.prerelease) else { return Ok(None) };
+        let downloads = releases.iter().flat_map(|r| &r.assets).filter(|a| a.name == "plugin.zip").map(|a| a.download_count).sum();
+        // The repository is one call more, unless kept from the details page.
+        if let Some(wait) = self.spare(keep + 1) {
+            return Err(limited(wait).into());
+        }
+        let package = latest.assets.iter().find(|a| a.name == "plugin.zip").map(|a| a.browser_download_url.clone());
+        let r = self.repository(repo)?;
+        Ok(Some(Found {
+            counted: Counted { stars: r.stargazers_count, downloads, released: latest.published_at },
+            package,
+            name: r.full_name,
+        }))
+    }
+
+    /// How long to wait for `calls` calls to be left this hour: none when they are.
+    pub fn spare(&self, calls: u32) -> Option<Duration> {
+        let left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        left.as_ref().filter(|l| l.calls < calls).and_then(|l| l.until.checked_duration_since(Instant::now()))
     }
 
     /// The blocklist now: a version added to it is not to be installed from then on.
@@ -188,7 +256,8 @@ impl GitHub {
         Ok(Some(bytes))
     }
 
-    /// File `path` of the community list's repository as it is now.
+    /// File `path` of the community list's repository as it is now: from the API, which servers in mainland China
+    /// reach where raw.githubusercontent.com often isn't; from there while the API turns the server away.
     fn listed_file(&self, path: &str) -> Result<Vec<u8>, ApiError> {
         match self.api(&format!("/repos/{LIST}/contents/{path}"), RAW) {
             Ok(body) => Ok(body),
@@ -197,10 +266,10 @@ impl GitHub {
         }
     }
 
-    /// What `read` gave within the last day, or gives now.
-    fn kept(&self, key: &str, read: impl FnOnce() -> Result<Vec<u8>, ApiError>) -> Result<Arc<[u8]>, ApiError> {
+    /// What `read` gave within `kept_for`, or gives now.
+    fn kept(&self, key: &str, kept_for: Duration, read: impl FnOnce() -> Result<Vec<u8>, ApiError>) -> Result<Arc<[u8]>, ApiError> {
         if let Some(kept) = self.kept.lock().unwrap_or_else(PoisonError::into_inner).get(key)
-            && kept.at.elapsed() < A_DAY
+            && kept.at.elapsed() < kept_for
         {
             return Ok(kept.body.clone());
         }
@@ -218,10 +287,20 @@ impl GitHub {
             .header("X-GitHub-Api-Version", "2022-11-28")
             .call()
             .map_err(|e| Refused::Failed(unreachable(&e)))?;
+        let quota = quota(res.headers());
+        if let Some(said) = quota {
+            let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+            // Answers come in any order, and of another hour once the server's way out changes: while one's hour lasts,
+            // the fewest left till the later end.
+            *left = Some(match *left {
+                Some(l) if l.until > Instant::now() => Left { calls: l.calls.min(said.calls), until: l.until.max(said.until) },
+                _ => said,
+            });
+        }
         if matches!(res.status().as_u16(), 403 | 429)
-            && let Some(minutes) = limited(res.headers())
+            && let Some(Left { calls: 0, until, .. }) = quota
         {
-            return Err(Refused::Limited(minutes));
+            return Err(limited(until.saturating_duration_since(Instant::now())));
         }
         ok(&res).map_err(Refused::Failed)?;
         res.body_mut().read_to_vec().map_err(|e| Refused::Failed(unreachable(&e)))
@@ -243,16 +322,19 @@ fn ok(res: &ureq::http::Response<ureq::Body>) -> Result<(), ApiError> {
     }
 }
 
-/// When GitHub turned a call away for having had all it allows this hour, in how many minutes it allows more: by
-/// its own clock, which the server's may be off from.
-fn limited(headers: &ureq::http::HeaderMap) -> Option<i64> {
+/// Turned away for `wait`, in whole minutes.
+fn limited(wait: Duration) -> Refused {
+    Refused::Limited(wait.as_secs().div_ceil(60).max(1))
+}
+
+/// How many more calls the API allows this hour, and when it allows more: by its own clock, which the server's may be
+/// off from.
+fn quota(headers: &ureq::http::HeaderMap) -> Option<Left> {
     let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
-    if header("x-ratelimit-remaining")? != "0" {
-        return None;
-    }
+    let calls = header("x-ratelimit-remaining")?.parse().ok()?;
     let reset: i64 = header("x-ratelimit-reset")?.parse().ok()?;
     let now = jiff::fmt::rfc2822::DateTimeParser::new().parse_timestamp(header("date")?).ok()?;
-    Some((reset - now.as_second() + 59).div_euclid(60).max(1))
+    Some(Left { calls, until: Instant::now() + Duration::from_secs((reset - now.as_second()).max(0).unsigned_abs()) })
 }
 
 fn no_release() -> ApiError {
@@ -264,7 +346,8 @@ fn failed(status: u16) -> ApiError {
 }
 
 fn unreachable(e: &dyn std::fmt::Display) -> ApiError {
-    ApiError::upstream(tr!("无法连接 GitHub：{{e}}", e = e.to_string()))
+    tracing::warn!(error = %e, "GitHub unreachable");
+    ApiError::upstream(tr!("无法连接 GitHub，请检查网络后重试"))
 }
 
 fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
@@ -272,7 +355,7 @@ fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
 }
 
 /// A time GitHub writes, `2026-12-10T08:00:00Z`, in milliseconds.
-mod rfc3339 {
+pub(crate) mod rfc3339 {
     use serde::{Deserialize, Deserializer};
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {

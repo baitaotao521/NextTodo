@@ -240,15 +240,42 @@ fn check_key(api_key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A chat: the instructions, and what the user gives, with pictures after their words.
+/// A chat: the instructions, what was said before, and what the user gives now, with pictures after their words.
 #[derive(Clone)]
 pub struct Prompt {
     pub system: String,
+    pub earlier: Vec<Said>,
     pub user: String,
     pub pictures: Vec<Picture>,
 }
 
-/// A picture the user gives: the words saying which it is, then the picture as a `data:` URL.
+/// What one side said earlier in a chat.
+#[derive(Clone, Debug, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, rename = "AiSaid")]
+pub struct Said {
+    pub role: Role,
+    pub content: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, rename = "AiRole")]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        }
+    }
+}
+
+/// A picture the user gives: the words saying which it is, if any, then the picture as a `data:` URL.
 #[derive(Clone)]
 pub struct Picture {
     pub caption: String,
@@ -360,29 +387,40 @@ pub fn body(c: &Config, p: &Provider, prompt: &Prompt, json: bool) -> Value {
     if c.format == Format::Responses {
         let mut parts = vec![json!({ "type": "input_text", "text": prompt.user })];
         for p in &prompt.pictures {
-            parts.push(json!({ "type": "input_text", "text": p.caption }));
+            if !p.caption.is_empty() {
+                parts.push(json!({ "type": "input_text", "text": p.caption }));
+            }
             parts.push(json!({ "type": "input_image", "image_url": p.url }));
         }
-        return json!({
-            "model": c.model,
-            "instructions": prompt.system,
-            "input": [{ "role": "user", "content": parts }],
-            "stream": true,
-        });
+        // As text alone, which strict APIs take from either side.
+        let mut input: Vec<Value> = prompt.earlier.iter().map(|s| json!({ "role": s.role.as_str(), "content": s.content })).collect();
+        input.push(json!({ "role": "user", "content": parts }));
+        let mut b = json!({ "model": c.model, "input": input, "stream": true });
+        if !prompt.system.is_empty() {
+            b["instructions"] = prompt.system.as_str().into();
+        }
+        return b;
     }
     let user = if prompt.pictures.is_empty() {
         prompt.user.as_str().into()
     } else {
         let mut parts = vec![json!({ "type": "text", "text": prompt.user })];
         for p in &prompt.pictures {
-            parts.push(json!({ "type": "text", "text": p.caption }));
+            if !p.caption.is_empty() {
+                parts.push(json!({ "type": "text", "text": p.caption }));
+            }
             parts.push(json!({ "type": "image_url", "image_url": { "url": p.url } }));
         }
         Value::Array(parts)
     };
+    // A plugin may give no instructions.
+    let mut messages: Vec<Value> =
+        (!prompt.system.is_empty()).then(|| json!({ "role": "system", "content": prompt.system })).into_iter().collect();
+    messages.extend(prompt.earlier.iter().map(|s| json!({ "role": s.role.as_str(), "content": s.content })));
+    messages.push(json!({ "role": "user", "content": user }));
     let mut b = json!({
         "model": c.model,
-        "messages": [{ "role": "system", "content": prompt.system }, { "role": "user", "content": user }],
+        "messages": messages,
         "stream": true,
         // For the tokens it took, in the last piece.
         "stream_options": { "include_usage": true },
@@ -625,7 +663,8 @@ mod tests {
 
     fn sent(provider: &str, thinking: Thinking) -> Value {
         let c = config(provider, thinking);
-        let mut b = body(&c, c.check().unwrap(), &Prompt { system: "s".into(), user: "u".into(), pictures: Vec::new() }, true);
+        let mut b =
+            body(&c, c.check().unwrap(), &Prompt { system: "s".into(), earlier: Vec::new(), user: "u".into(), pictures: Vec::new() }, true);
         b.as_object_mut().unwrap().retain(|k, _| !["model", "messages", "stream", "stream_options"].contains(&k.as_str()));
         b
     }
@@ -648,7 +687,7 @@ mod tests {
     fn pictures_go_after_the_words_each_with_its_caption() {
         let c = config("openai", Thinking::Off);
         let picture = |n: u8| Picture { caption: format!("附件 {n}"), url: format!("data:image/png;base64,{n}") };
-        let prompt = Prompt { system: "s".into(), user: "u".into(), pictures: vec![picture(1), picture(2)] };
+        let prompt = Prompt { system: "s".into(), earlier: Vec::new(), user: "u".into(), pictures: vec![picture(1), picture(2)] };
         assert_eq!(
             body(&c, c.check().unwrap(), &prompt, true)["messages"][1]["content"],
             json!([
@@ -664,10 +703,38 @@ mod tests {
     }
 
     #[test]
+    fn what_was_said_before_goes_ahead_of_the_last_and_no_instructions_go_unsent() {
+        let earlier = vec![Said { role: Role::User, content: "你好".into() }, Said { role: Role::Assistant, content: "你好！".into() }];
+        let prompt = Prompt { system: String::new(), earlier, user: "接着说".into(), pictures: Vec::new() };
+        let c = config("openai", Thinking::Off);
+        assert_eq!(
+            body(&c, c.check().unwrap(), &prompt, false)["messages"],
+            json!([
+                { "role": "user", "content": "你好" },
+                { "role": "assistant", "content": "你好！" },
+                { "role": "user", "content": "接着说" },
+            ])
+        );
+        let c = Config { format: Format::Responses, ..config("custom", Thinking::High) };
+        assert_eq!(
+            body(&c, c.check().unwrap(), &prompt, false),
+            json!({
+                "model": "m",
+                "input": [
+                    { "role": "user", "content": "你好" },
+                    { "role": "assistant", "content": "你好！" },
+                    { "role": "user", "content": [{ "type": "input_text", "text": "接着说" }] },
+                ],
+                "stream": true,
+            })
+        );
+    }
+
+    #[test]
     fn the_responses_format_takes_the_instructions_and_the_input_on_their_own() {
         let c = Config { format: Format::Responses, ..config("custom", Thinking::High) };
         let picture = Picture { caption: "附件 1".into(), url: "data:image/png;base64,1".into() };
-        let prompt = Prompt { system: "s".into(), user: "u".into(), pictures: vec![picture] };
+        let prompt = Prompt { system: "s".into(), earlier: Vec::new(), user: "u".into(), pictures: vec![picture] };
         assert_eq!(
             body(&c, c.check().unwrap(), &prompt, true),
             json!({

@@ -1,7 +1,10 @@
 import {
-  Bar, Block, CardView, DayGroup, DayHead, DueRow, DueTone, Mark, MonthDay, MonthPage, MonthView, RowTone, TaskRow, TimelineView,
-  TimeRow, Tone, WeekDay, WeekView,
+  AcrossBar, BadgeView, Bar, Block, CardView, DayGroup, DayHead, DueRow, DueTone, Mark, MonthDay, MonthPage, MonthView, MonthWeek, RowTone,
+  TaskRow, TimelineView, TimeRow, Tone, WeekDay, WeekView,
 } from './View';
+
+/** Above a day's number in the “月历” card. */
+const DAY_TOP = 2;
 
 /** How far the content keeps from the card's sides, and from its top. */
 const EDGE = 14;
@@ -114,10 +117,10 @@ struct Card {
               ListItem() {
                 Stack() {
                   Column() {
-                    this.task(v, v.light, row.light, row, i)
+                    this.task(v, v.light, row.light, row, i, false)
                   }.opacity($r('app.float.in_light'))
                   Column() {
-                    this.task(v, v.dark, row.dark, row, i)
+                    this.task(v, v.dark, row.dark, row, i, true)
                   }.opacity($r('app.float.in_dark'))
                 }
               }
@@ -249,7 +252,7 @@ struct Card {
   /** A task the “接下来” card lists, the `i`th; one ticked off shown done while it is being completed. The
    * circle completes it; the rest of the row opens it. */
   @Builder
-  task(v: CardView, t: Tone, r: RowTone, row: TaskRow, i: number) {
+  task(v: CardView, t: Tone, r: RowTone, row: TaskRow, i: number, dark: boolean) {
     Column() {
       if (i > 0) {
         Divider().strokeWidth(1).color(t.divider).margin({ left: EDGE + CIRCLE, right: EDGE })
@@ -269,16 +272,21 @@ struct Card {
         })
         Column() {
           Row() {
-            Text(row.title)
-              .fontSize(15 * v.scale)
-              .fontColor(row.ticked ? t.done : t.text)
-              .decoration({ type: row.ticked ? TextDecorationType.LineThrough : TextDecorationType.None })
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            if (row.step !== undefined && !v.narrow) {
-              Text(row.step).fontSize(12 * v.scale).fontColor(t.secondary).maxLines(1).margin({ left: 6 })
+            // The title's, the badges at most half of it, as the app's: what comes after keeps its width.
+            Row() {
+              Text(row.title)
+                .fontSize(15 * v.scale)
+                .fontColor(row.ticked ? t.done : row.doneToday ? t.secondary : t.text)
+                .decoration({ type: row.ticked ? TextDecorationType.LineThrough : TextDecorationType.None })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              if (row.step !== undefined && !v.narrow) {
+                Text(row.step).fontSize(12 * v.scale).fontColor(t.secondary).maxLines(1).margin({ left: 6 })
+              }
+              this.badges(v, row.badges, dark)
             }
+            .layoutWeight(1)
             if (v.oneLine && row.meta !== '') {
               Text(row.meta).fontSize(12 * v.scale).fontColor(r.meta).maxLines(1).margin({ left: 8 })
             }
@@ -345,10 +353,10 @@ struct Card {
           ListItem() {
             Stack() {
               Column() {
-                this.due(v, v.light, row.light, row.circle?.light, row, i, oneLine)
+                this.due(v, v.light, row.light, row.circle?.light, row, i, oneLine, false)
               }.opacity($r('app.float.in_light'))
               Column() {
-                this.due(v, v.dark, row.dark, row.circle?.dark, row, i, oneLine)
+                this.due(v, v.dark, row.dark, row.circle?.dark, row, i, oneLine, true)
               }.opacity($r('app.float.in_dark'))
             }
           }
@@ -370,17 +378,42 @@ struct Card {
     Text(title)
       .fontSize(12 * v.scale)
       .fontWeight(FontWeight.Bold)
-      .fontColor(overdue ? t.overdue : t.secondary)
+      .fontColor(overdue ? t.overdue : t.primary)
       .maxLines(1)
       .width('100%')
       .padding({ left: EDGE, right: EDGE, top: 10 * v.scale, bottom: 2 })
       .onClick(() => this.open(v.opens))
   }
 
+  /** The badges plugins put after a task's title (docs/design/plugins/runtime.md), as the app's: each its text in its colour
+   * on a faint ground of it; after a title taking the rest of its row, at its end, at most half of that, the rest cut
+   * off. */
+  @Builder
+  badges(v: CardView, badges: BadgeView[], dark: boolean) {
+    if (badges.length > 0) {
+      Row() {
+        ForEach(badges, (b: BadgeView) => {
+          Text(b.text)
+            .fontSize(12 * v.scale)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(dark ? b.dark.text : b.light.text)
+            .backgroundColor(dark ? b.dark.ground : b.light.ground)
+            .borderRadius(5)
+            .padding({ left: 6 * v.scale, right: 6 * v.scale, top: 1, bottom: 1 })
+            .margin({ left: 6 })
+            .maxLines(1)
+            .flexShrink(0)
+        }, (b: BadgeView, i: number) => `${i}`)
+      }
+      .constraintSize({ maxWidth: '50%' })
+      .clip(true)
+    }
+  }
+
   /** A task due on its day, the `i`th of it, and when; with a circle `m` on the “一周” card, which completes
    * it, as the “接下来” card's. The rest of it, the line above it too, opens the task. */
   @Builder
-  due(v: CardView, t: Tone, r: DueTone, m: Mark | undefined, row: DueRow, i: number, oneLine: boolean) {
+  due(v: CardView, t: Tone, r: DueTone, m: Mark | undefined, row: DueRow, i: number, oneLine: boolean, dark: boolean) {
     Column() {
       if (i > 0) {
         Divider().strokeWidth(1).color(t.divider).margin({ left: EDGE, right: EDGE })
@@ -406,13 +439,17 @@ struct Card {
         }
         Column() {
           Row() {
-            Text(row.title)
-              .fontSize(15 * v.scale)
-              .fontColor(row.circle?.ticked ? t.done : r.text)
-              .decoration({ type: row.circle?.ticked ? TextDecorationType.LineThrough : TextDecorationType.None })
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
+            Row() {
+              Text(row.title)
+                .fontSize(15 * v.scale)
+                .fontColor(row.circle?.ticked ? t.done : r.text)
+                .decoration({ type: row.circle?.ticked ? TextDecorationType.LineThrough : TextDecorationType.None })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              this.badges(v, row.badges, dark)
+            }
+            .layoutWeight(1)
             if (row.later !== undefined && !v.narrow) {
               Text(row.later).fontSize(12 * v.scale).fontColor(r.secondary).maxLines(1).margin({ left: 6 })
             }
@@ -696,26 +733,59 @@ struct Card {
       .width('100%')
       .height(14 * v.scale)
       .onClick(() => this.open(this.calendarOf(m, page)))
-      ForEach(page.weeks, (week: MonthDay[]) => {
-        Row() {
-          ForEach(week, (d: MonthDay) => {
-            this.monthDay(v, m, d, t, dark)
-          }, (d: MonthDay) => d.date)
+      ForEach(page.weeks, (week: MonthWeek) => {
+        Stack({ alignContent: Alignment.TopStart }) {
+          Row() {
+            ForEach(week.days, (d: MonthDay) => {
+              this.monthDay(v, m, page, d, t, dark)
+            }, (d: MonthDay) => d.date)
+          }
+          .width('100%')
+          .height('100%')
+          ForEach(week.across, (s: AcrossBar) => {
+            this.acrossBar(v, page, s, dark)
+          }, (s: AcrossBar) => `${s.lane} ${s.a}`)
         }
         .width('100%')
         .layoutWeight(1)
         .border({ width: { top: 1 }, color: t.divider })
-      }, (week: MonthDay[]) => week[0].date)
+      }, (week: MonthWeek) => week.days[0].date)
     }
     .width('100%')
     .height('100%')
     .padding({ bottom: 4 })
   }
 
-  /** A day: its number, today's in a disc; what is written with it and 休 or 班; its titles, how many more, or
-   * dots. All of it opens the calendar on that day. */
+  /** A task across days, over the days of its week: from the first of them there to the last, as wide as they are, its
+   * title from the left; rounded and a margin in where it starts or ends, square and to the edge where it goes on
+   * from the week before or into the next. A tap goes through to the day under it, as in the app. */
   @Builder
-  monthDay(v: CardView, m: MonthView, d: MonthDay, t: Tone, dark: boolean) {
+  acrossBar(v: CardView, page: MonthPage, s: AcrossBar, dark: boolean) {
+    Row() {
+      Text(s.bar.text)
+        .fontSize(10 * v.scale)
+        .fontWeight(FontWeight.Medium)
+        .fontColor((dark ? s.bar.dark : s.bar.light).text)
+        .decoration({ type: s.bar.done ? TextDecorationType.LineThrough : TextDecorationType.None })
+        .backgroundColor((dark ? s.bar.dark : s.bar.light).ground)
+        .borderRadius({ topLeft: s.starts ? 4 : 0, bottomLeft: s.starts ? 4 : 0, topRight: s.ends ? 4 : 0, bottomRight: s.ends ? 4 : 0 })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Clip })
+        .width('100%')
+        .height(page.lane)
+        .padding({ left: 3, right: 3 })
+        .hitTestBehavior(HitTestMode.None)
+    }
+    .position({ x: `${s.a / 7 * 100}%`, y: DAY_TOP + page.number + s.lane * page.lane })
+    .width(`${(s.b - s.a + 1) / 7 * 100}%`)
+    .padding({ left: s.starts ? 1 : 0, right: s.ends ? 1 : 0 })
+    .hitTestBehavior(HitTestMode.None)
+  }
+
+  /** A day: its number, today's in a disc; what is written with it and 休 or 班; under the lanes it keeps for the
+   * tasks across days, its titles, how many more, or dots. All of it opens the calendar on that day. */
+  @Builder
+  monthDay(v: CardView, m: MonthView, page: MonthPage, d: MonthDay, t: Tone, dark: boolean) {
     Column() {
       Row() {
         Text(d.number)
@@ -744,7 +814,9 @@ struct Card {
         }
       }
       .width('100%')
+      .height(page.number)
       .padding({ left: 2, right: 2 })
+      .margin({ bottom: d.lanes * page.lane })
       ForEach(d.bars, (b: Bar, k: number) => {
         Text(b.text)
           .fontSize(10 * v.scale)
@@ -756,7 +828,8 @@ struct Card {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Clip })
           .width('100%')
-          .padding({ left: 3, right: 3, top: 1, bottom: 1 })
+          .height(page.lane)
+          .padding({ left: 3, right: 3 })
       }, (b: Bar, k: number) => `${k}`)
       if (d.more !== undefined) {
         Text(d.more).fontSize(9 * v.scale).fontColor(t.secondary).maxLines(1).padding({ left: 3, top: 1 })
@@ -773,7 +846,7 @@ struct Card {
     .layoutWeight(1)
     .height('100%')
     .alignItems(HorizontalAlign.Start)
-    .padding({ left: 1, right: 1, top: 2 })
+    .padding({ left: 1, right: 1, top: DAY_TOP })
     .clip(true)
     .backgroundColor(d.date === m.today ? t.todayColumn : Color.Transparent)
     .onClick(() => this.open(`nexttodo://calendar/month/${d.date}`))

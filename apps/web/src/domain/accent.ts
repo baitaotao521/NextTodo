@@ -107,12 +107,14 @@ export function colors(hue: Hue, dark: boolean): Record<string, string> {
 export function backdrop(a: Accent, dark: boolean): { surface: Hex; image: string } {
   const hue = a === "emerald" ? EMERALD_HUE : hueOf(a);
   const at = (turn: number, tone: number) => hex(palette(hue === null ? null : (hue + turn) % 360, dark ? 40 : 28).tone(tone));
-  const [c1, c2, c3, c4] = (dark ? [32, 24, 22, 18] : [90, 84, 86, 91]).map((tone, i) => at([0, 100, 170, 265][i], tone));
-  return {
-    surface: hex(palette(hue, CHROMAS[2]).tone(dark ? 4 : 95)),
-    image: `radial-gradient(at 12% 6%, ${c1} 0, transparent 50%), radial-gradient(at 92% 22%, ${c2} 0, transparent 46%), radial-gradient(at 30% 98%, ${c3} 0, transparent 55%), radial-gradient(at 95% 85%, ${c4} 0, transparent 40%)`,
-  };
+  const colors = (dark ? [32, 24, 22, 18] : [90, 84, 86, 91]).map((tone, i) => at([0, 100, 170, 265][i], tone));
+  return { surface: hex(palette(hue, CHROMAS[2]).tone(dark ? 4 : 95)), image: corners(colors) };
 }
+
+/** A gradient of a colour at each corner of the page, top left, top right, bottom left and bottom right, glass's or
+ * a plugin's theme's. */
+export const corners = ([c1, c2, c3, c4]: string[]) =>
+  `radial-gradient(at 12% 6%, ${c1} 0, transparent 50%), radial-gradient(at 92% 22%, ${c2} 0, transparent 46%), radial-gradient(at 30% 98%, ${c3} 0, transparent 55%), radial-gradient(at 95% 85%, ${c4} 0, transparent 40%)`;
 
 /** The preset `a` is, or for a colour of the user's own, the one of the nearest hue, emerald among them;
  * gray for one with next to no chroma. */

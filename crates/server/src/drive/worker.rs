@@ -626,7 +626,9 @@ impl Worker {
                     i18n::answering_blocking(r.language, || {
                         let actor = r.maker.actor();
                         match &mut r.work {
-                            Work::Mutation { mutation, answer } => send(answer, Ok(mutate::earlier(c, &actor, mutation.id)?.expect(HERE))),
+                            Work::Mutation { mutation, answer, .. } => {
+                                send(answer, Ok(mutate::earlier(c, &actor, mutation.id)?.expect(HERE)))
+                            }
                             Work::Tool { id, answer, .. } => send(answer, Ok(write::earlier(c, &actor, *id)?.expect(HERE))),
                             Work::Step { answer, .. } => send(answer, Ok(true)),
                             Work::Note { answer, .. } | Work::AiSettings { answer, .. } | Work::Purge { answer, .. } => {
@@ -854,6 +856,10 @@ fn try_out(tx: &mut Transaction, r: &Request, files: &Files, now: i64) -> Result
     if mutate::earlier(&point, &actor, id)?.is_some() {
         return Ok(Tried::Before);
     }
+    let actor = match &r.work {
+        Work::Mutation { mutation, agent, .. } => mutate::maker(&point, &actor, mutation, agent.as_deref())?,
+        _ => actor,
+    };
     let (ops, done) = match &r.work {
         Work::Mutation { mutation, .. } => {
             (mutation.ops.clone(), mutate::run(&point, &actor, &mutation.ops, now, &mutate::local(mutation, now))?)
@@ -868,13 +874,18 @@ fn try_out(tx: &mut Transaction, r: &Request, files: &Files, now: i64) -> Result
         },
         Work::Note { .. } | Work::AiSettings { .. } | Work::Purge { .. } => unreachable!("made above"),
     };
-    let plugin = match &r.work {
-        Work::Mutation { mutation, .. } => mutation.plugin.clone(),
-        _ => None,
-    };
-    mutate::record(&point, &actor, id, &ops, plugin.as_ref(), &done, now)?;
+    mutate::record(&point, &actor, id, &ops, &done, now)?;
     point.commit()?;
-    Ok(Tried::Made(Item::Mutation(Made { id, at: now, via: r.maker.via.clone(), plugin, ops, effects: done.effects(), older: Vec::new() })))
+    let plugin = actor.plugin.cloned();
+    Ok(Tried::Made(Item::Mutation(Made {
+        id,
+        at: now,
+        via: actor.via.map(str::to_owned),
+        plugin,
+        ops: done.ops(&ops),
+        effects: done.effects(),
+        older: Vec::new(),
+    })))
 }
 
 /// The files no attachment has used since before `before`, and those uploaded then and never

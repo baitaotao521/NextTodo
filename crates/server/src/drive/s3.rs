@@ -65,6 +65,9 @@ impl S3 {
         if host.is_empty() || host.contains('/') {
             return Err(tr!("接口地址仅写到域名或端口为止"));
         }
+        // The bucket's own address, which Tencent Cloud's console shows first: the service's follows it.
+        let service = host.strip_prefix(&format!("{bucket}.")).filter(|s| !s.is_empty() && !s.starts_with(':'));
+        let host = if path_style { host } else { service.unwrap_or(host) };
         let name = host.split_once(':').map_or(host, |(name, _port)| name);
         let qiniu = qiniu_up(name).map(|up| Qiniu { up: format!("{scheme}://{up}"), bucket: bucket.to_owned() });
         let oss = name.ends_with(".aliyuncs.com");
@@ -339,6 +342,20 @@ mod tests {
         assert_eq!(
             upload_token(&k, policy),
             "MY_ACCESS_KEY:wQ4ofysef1R7IKnrziqtomqyDvI=:eyJzY29wZSI6Im15LWJ1Y2tldDpzdW5mbG93ZXIuanBnIiwiZGVhZGxpbmUiOjE0NTE0OTEyMDAsInJldHVybkJvZHkiOiJ7XCJuYW1lXCI6JChmbmFtZSksXCJzaXplXCI6JChmc2l6ZSksXCJ3XCI6JChpbWFnZUluZm8ud2lkdGgpLFwiaFwiOiQoaW1hZ2VJbmZvLmhlaWdodCksXCJoYXNoXCI6JChldGFnKX0ifQ=="
+        );
+    }
+
+    #[test]
+    fn takes_an_endpoint_with_the_bucket_in_it_as_the_buckets_own() {
+        let at = |endpoint: &str, bucket: &str| S3::new(endpoint, "ap-guangzhou", bucket, "a", "s", false, "").unwrap();
+        let cos = "notes-1250000000.cos.ap-guangzhou.myqcloud.com";
+        assert_eq!(at("https://cos.ap-guangzhou.myqcloud.com", "notes-1250000000").host, cos);
+        assert_eq!(at("https://notes-1250000000.cos.ap-guangzhou.myqcloud.com/", "notes-1250000000").host, cos);
+        // Qiniu's still, with its own uploads.
+        let qiniu = at("https://notes.s3.cn-east-1.qiniucs.com", "notes");
+        assert_eq!(
+            (qiniu.host.as_str(), qiniu.qiniu.map(|q| q.up)),
+            ("notes.s3.cn-east-1.qiniucs.com", Some("https://up-z0.qiniup.com".into()))
         );
     }
 

@@ -1,18 +1,18 @@
 //! How changes read, one line each: in the change log, and as what a tool did.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use nexttodo_core::board::{Now, Snapshot};
 use nexttodo_core::i18n::upper_first;
 use nexttodo_core::model::{
-    AttachmentId, Change, Completion, Date, Due, Effect, Folder, FolderId, Holder, JobState, Link, Person, Task, TaskId,
+    AttachmentId, Change, Completion, Date, Due, Effect, Folder, FolderId, Holder, JobState, Link, Person, Show, Task, TaskId,
 };
 use nexttodo_core::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ts_rs::TS;
 
-use super::text::{SHORT, due_after, excerpt, job_item, moment, reminders, repeat, sort_by, start};
+use super::text::{SHORT, due_after, excerpt, job_item, moment, reminders, repeat, sort_by, span, start};
 
 /// Folder paths, task numbers and people as they were at one point in the change log, for the user
 /// `me`.
@@ -127,6 +127,7 @@ impl Names {
             | Effect::Plugin(_)
             | Effect::PluginData(_)
             | Effect::PluginBadge(_)
+            | Effect::PluginMark(_)
             | Effect::ReminderHandle(_) => {}
         }
     }
@@ -197,6 +198,7 @@ enum Kind {
     FolderSortBy,
     FolderStyled,
     FolderDescribed,
+    FolderShown,
     FolderDeleted,
     TaskCreated,
     TaskDone,
@@ -240,6 +242,7 @@ impl Kind {
             Kind::FolderSortBy => tr!("改排序方式", context = "log"),
             Kind::FolderStyled => tr!("改文件夹的颜色和图标", context = "log"),
             Kind::FolderDescribed => tr!("修改文件夹的描述", context = "log"),
+            Kind::FolderShown => tr!("改文件夹出现的位置", context = "log"),
             Kind::FolderDeleted => tr!("删除文件夹", context = "log"),
             Kind::TaskCreated => tr!("添加", context = "log"),
             Kind::TaskDone => tr!("完成", context = "log"),
@@ -281,6 +284,7 @@ impl Kind {
             Kind::FolderSortBy => tr!("改排序方式 {{count}} 个文件夹", count = count),
             Kind::FolderStyled => tr!("改颜色和图标 {{count}} 个文件夹", count = count),
             Kind::FolderDescribed => tr!("修改 {{count}} 个文件夹的描述", count = count),
+            Kind::FolderShown => tr!("改 {{count}} 个文件夹出现的位置", count = count),
             Kind::FolderDeleted => tr!("删除 {{count}} 个文件夹", count = count),
             Kind::TaskCreated => tr!("添加 {{count}} 项", count = count),
             Kind::TaskDone => tr!("完成 {{count}} 项", count = count),
@@ -330,6 +334,7 @@ impl Kind {
             | Kind::FolderSortBy
             | Kind::FolderStyled
             | Kind::FolderDescribed
+            | Kind::FolderShown
             | Kind::TaskDone
             | Kind::TaskDropped
             | Kind::TaskReopened
@@ -360,6 +365,7 @@ impl Kind {
             Kind::FolderSortBy => "folder_sort_by",
             Kind::FolderStyled => "folder_styled",
             Kind::FolderDescribed => "folder_described",
+            Kind::FolderShown => "folder_shown",
             Kind::FolderDeleted => "folder_deleted",
             Kind::TaskCreated => "task_created",
             Kind::TaskDone => "task_done",
@@ -478,6 +484,12 @@ fn describe(e: &Effect, n: &Names) -> Vec<(Kind, String, Value)> {
             }
             if before.description != after.description {
                 found.push((Kind::FolderDescribed, old.clone(), json!({ "folder": old })));
+            }
+            // As its plugin chose; not as one removed leaves it, an ordinary folder.
+            if let (Some(b), Some(a)) = (&before.plugin, &after.plugin)
+                && b.show != a.show
+            {
+                found.push((Kind::FolderShown, old.clone(), json!({ "folder": old, "show": a.show })));
             }
             if before.color != after.color || before.icon != after.icon {
                 let mut data = json!({ "folder": old });
@@ -621,6 +633,7 @@ fn describe(e: &Effect, n: &Names) -> Vec<(Kind, String, Value)> {
         | Effect::Plugin(_)
         | Effect::PluginData(_)
         | Effect::PluginBadge(_)
+        | Effect::PluginMark(_)
         | Effect::ReminderHandle(_) => Vec::new(),
         Effect::AiJob(Change::Created(j)) => vec![(Kind::JobCreated, job_item(j), json!({ "job": j.id }))],
         Effect::AiJob(Change::Updated { after: j, .. }) => vec![match j.state {
@@ -648,6 +661,7 @@ fn number(e: &Effect, n: &Names) -> Option<i64> {
         | Effect::Plugin(_)
         | Effect::PluginData(_)
         | Effect::PluginBadge(_)
+        | Effect::PluginMark(_)
         | Effect::ReminderHandle(_) => None,
         Effect::Completion(Link::Added(r) | Link::Removed(r)) => n.tasks.get(&r.task_id).map(|(number, _)| *number),
         Effect::Task(Change::Created(t) | Change::Updated { after: t, .. } | Change::Deleted(t)) => Some(t.number),
@@ -693,8 +707,15 @@ fn step<T>(
 /// What a batch changed: one line per kind of change, listing at most `limit` items per line, and
 /// each change as data, in order, with the names as `step` has them.
 pub fn changes(effects: &[Effect], names: &mut Names, limit: usize) -> (Vec<String>, Vec<Value>) {
+    let mut seen = 0;
     let described = step(effects, names, |e, n, edit| {
+        seen += 1;
         let found = match edit {
+            Some((b, a)) if b.deleted != a.deleted => vec![(
+                Kind::TaskEdited,
+                tr!("{{task}} 的完成记录", task = n.mention(a.task_id)),
+                json!({ "number": number(e, n), "fields": ["completion"], "due": a.due, "again": a.again, "done": a.done, "deleted": a.deleted }),
+            )],
             Some((b, a)) => vec![(
                 Kind::TaskEdited,
                 tr!("{{task}} 的完成日期", task = n.mention(a.task_id)),
@@ -704,13 +725,18 @@ pub fn changes(effects: &[Effect], names: &mut Names, limit: usize) -> (Vec<Stri
             )],
             None => describe(e, n),
         };
-        (number(e, n), found)
+        let found = found.into_iter().enumerate();
+        (number(e, n), found.map(|(i, (kind, item, d))| (subject(e, edit, &d, (seen, i)), kind, item, d)).collect::<Vec<_>>())
     });
-    let mut groups: BTreeMap<Kind, Vec<(Option<i64>, String)>> = BTreeMap::new();
+    // Each thing once in a line, however often it changed: a completion record and the task it is of, too.
+    let mut groups: BTreeMap<Kind, Vec<(Subject, Option<i64>, String)>> = BTreeMap::new();
     let mut data = Vec::with_capacity(described.len());
     for (number, found) in described {
-        for (kind, item, mut d) in found {
-            groups.entry(kind).or_default().push((number, item));
+        for (subject, kind, item, mut d) in found {
+            let group = groups.entry(kind).or_default();
+            if !group.iter().any(|(s, ..)| *s == subject) {
+                group.push((subject, number, item));
+            }
             d["kind"] = kind.code().into();
             data.push(d);
         }
@@ -718,8 +744,8 @@ pub fn changes(effects: &[Effect], names: &mut Names, limit: usize) -> (Vec<Stri
     let lines = groups
         .into_iter()
         .map(|(kind, mut items)| {
-            items.sort_by_key(|(number, _)| *number);
-            let items: Vec<String> = items.into_iter().map(|(_, item)| item).collect();
+            items.sort_by_key(|(_, number, _)| *number);
+            let items: Vec<String> = items.into_iter().map(|(.., item)| item).collect();
             match items.as_slice() {
                 [only] => upper_first(&format!("{} {only}", kind.one())),
                 _ => {
@@ -757,8 +783,31 @@ enum Subject {
     Task(TaskId),
     Folder(FolderId),
     Attachment(AttachmentId),
-    Member(Value, Value),
+    Member(FolderId, Value),
     Said(usize, usize),
+}
+
+/// The task a change is to, a change to one of its completion records included.
+fn task_of(e: &Effect, edit: Option<(&Completion, &Completion)>) -> Option<TaskId> {
+    match (e, edit) {
+        (_, Some((_, a))) => Some(a.task_id),
+        (Effect::Task(Change::Created(t) | Change::Updated { after: t, .. } | Change::Deleted(t)), None) => Some(t.id),
+        _ => None,
+    }
+}
+
+/// What the `said`th thing said of change `e`, its data `data`, is about.
+fn subject(e: &Effect, edit: Option<(&Completion, &Completion)>, data: &Value, said: (usize, usize)) -> Subject {
+    match (e, task_of(e, edit)) {
+        (_, Some(id)) => Subject::Task(id),
+        (Effect::Folder(Change::Created(f) | Change::Updated { after: f, .. } | Change::Deleted(f)), _) => Subject::Folder(f.id),
+        (Effect::Attachment(Change::Created(a) | Change::Updated { after: a, .. } | Change::Deleted(a)), _) => Subject::Attachment(a.id),
+        // By the folder itself: two left at once may read as one deleted folder.
+        (Effect::Share(Change::Created(sh) | Change::Updated { after: sh, .. } | Change::Deleted(sh)), _) => {
+            Subject::Member(sh.folder_id, data["user"].clone())
+        }
+        _ => Subject::Said(said.0, said.1),
+    }
 }
 
 /// A thing a batch changed, once however often: what it is, its name, and each kind of change to it with
@@ -775,21 +824,9 @@ pub fn head(effects: &[Effect], names: &mut Names) -> LogHead {
     let mut seen = 0;
     let found = step(effects, names, |e, n, edit| {
         seen += 1;
-        let task = match (e, edit) {
-            (_, Some((_, a))) => Some(a.task_id),
-            (Effect::Task(Change::Created(t) | Change::Updated { after: t, .. } | Change::Deleted(t)), None) => Some(t.id),
-            _ => None,
-        };
-        let subject = |i: usize, data: &Value| match (e, task) {
-            (_, Some(id)) => Subject::Task(id),
-            (Effect::Folder(Change::Created(f) | Change::Updated { after: f, .. } | Change::Deleted(f)), _) => Subject::Folder(f.id),
-            (Effect::Attachment(Change::Created(a) | Change::Updated { after: a, .. } | Change::Deleted(a)), _) => {
-                Subject::Attachment(a.id)
-            }
-            (Effect::Share(_), _) => Subject::Member(data["folder"].clone(), data["user"].clone()),
-            _ => Subject::Said(seen, i),
-        };
+        let task = task_of(e, edit);
         let found = match edit {
+            Some((b, a)) if b.deleted != a.deleted => vec![(Kind::TaskEdited, n.mention(a.task_id), json!({ "fields": ["completions"] }))],
             Some((_, a)) => vec![(Kind::TaskEdited, n.mention(a.task_id), json!({ "fields": ["completion_date"] }))],
             None => describe(e, n),
         };
@@ -814,7 +851,7 @@ pub fn head(effects: &[Effect], names: &mut Names) -> LogHead {
             _ => kind.one(),
         };
         let found = found.into_iter().enumerate();
-        found.map(|(i, (kind, item, data))| (subject(i, &data), name(item), kind, said(kind, &data))).collect::<Vec<_>>()
+        found.map(|(i, (kind, item, data))| (subject(e, edit, &data, (seen, i)), name(item), kind, said(kind, &data))).collect::<Vec<_>>()
     });
     // Each thing once, however often it changed.
     let mut things: Vec<Thing> = Vec::new();
@@ -936,6 +973,7 @@ pub enum ChangedField {
     Color,
     Icon,
     SortBy,
+    Show,
     Holder,
 }
 
@@ -946,7 +984,7 @@ impl ChangedField {
             ChangedField::Description => tr!("描述", context = "log"),
             ChangedField::Folder => tr!("所在文件夹", context = "log"),
             ChangedField::Number => tr!("编号", context = "log"),
-            ChangedField::Start => tr!("开始", context = "log"),
+            ChangedField::Start => tr!("可做时间", context = "log"),
             ChangedField::Due => tr!("截止", context = "log"),
             ChangedField::Reminders => tr!("提醒", context = "log"),
             ChangedField::Repeat => tr!("重复", context = "log"),
@@ -961,6 +999,7 @@ impl ChangedField {
             ChangedField::Color => tr!("颜色", context = "log"),
             ChangedField::Icon => tr!("图标", context = "log"),
             ChangedField::SortBy => tr!("排序方式", context = "log"),
+            ChangedField::Show => tr!("出现在", context = "log"),
             ChangedField::Holder => tr!("所属", context = "log"),
         }
     }
@@ -969,6 +1008,25 @@ impl ChangedField {
 /// Each thing a batch changed, in order, with the names as `step` has them.
 pub fn items(effects: &[Effect], names: &mut Names) -> Vec<LogItem> {
     step(effects, names, |e, n, edit| match edit {
+        Some((b, a)) if b.deleted != a.deleted => vec![LogItem {
+            text: if a.deleted {
+                tr!(
+                    "删除 {{task}} 的完成记录（截止 {{due}}，{{done}} 完成）",
+                    task = n.mention(a.task_id),
+                    due = a.due.as_str(),
+                    done = a.done.as_str()
+                )
+            } else {
+                tr!(
+                    "恢复 {{task}} 的完成记录（截止 {{due}}，{{done}} 完成）",
+                    task = n.mention(a.task_id),
+                    due = a.due.as_str(),
+                    done = a.done.as_str()
+                )
+            },
+            change: if a.deleted { LogChange::Deleted } else { LogChange::Created },
+            fields: Vec::new(),
+        }],
         Some((b, a)) => vec![LogItem {
             text: tr!("修改 {{task}} 的完成记录（截止 {{due}}）", task = n.mention(a.task_id), due = a.due.as_str()),
             change: LogChange::Updated,
@@ -1010,6 +1068,7 @@ fn detail(e: &Effect, n: &Names) -> Vec<LogItem> {
         | Effect::Plugin(_)
         | Effect::PluginData(_)
         | Effect::PluginBadge(_)
+        | Effect::PluginMark(_)
         | Effect::ReminderHandle(_) => {
             return found
                 .into_iter()
@@ -1091,7 +1150,7 @@ fn task_values(t: &Task, n: &Names) -> Vec<(ChangedField, Option<String>)> {
         (ChangedField::Start, start(t)),
         (
             ChangedField::Due,
-            match (due.map(|d| moment(&d.date, d.at.as_ref().map(|at| &at.time))), &t.due_after) {
+            match (due.map(span), &t.due_after) {
                 (Some(m), Some(a)) => Some(tr!("{{v1}}（{{v2}}）", v1 = m, v2 = due_after(a))),
                 (m, a) => m.or_else(|| a.as_ref().map(due_after)),
             },
@@ -1113,5 +1172,21 @@ fn folder_values(f: &Folder, n: &Names) -> Vec<(ChangedField, Option<String>)> {
         (ChangedField::Icon, f.icon.map(|i| i.as_str().to_owned())),
         (ChangedField::SortBy, f.sort_by.map(|by| sort_by(Some(by)))),
         (ChangedField::Description, (!f.description.as_str().is_empty()).then(|| f.description.as_str().to_owned())),
+        (ChangedField::Show, f.plugin.as_ref().map(|p| places(p.show.as_ref()))),
     ]
+}
+
+/// Where what is in a plugin's folder shows, as its `show` has it (docs/design/plugins/folders.md).
+fn places(show: Option<&BTreeSet<Show>>) -> String {
+    let Some(show) = show else { return tr!("各处", context = "log") };
+    if show.is_empty() {
+        return tr!("无", context = "log");
+    }
+    let name = |p: &Show| match p {
+        Show::Tree => tr!("文件夹树"),
+        Show::Next => tr!("接下来", context = "log"),
+        Show::Calendar => tr!("日历"),
+        Show::Reminders => tr!("提醒", context = "log"),
+    };
+    show.iter().map(name).collect::<Vec<_>>().join(&tr!("、"))
 }

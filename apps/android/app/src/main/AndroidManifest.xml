@@ -33,6 +33,15 @@
                 <data android:host="page" />
             </intent-filter>
 
+            <!-- A plugin's sign-in on another site comes back from the browser as nexttodo://oauth?…
+                 (docs/design/plugins/runtime.md#登录别的网站). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nexttodo" android:host="oauth" />
+            </intent-filter>
+
         </activity>
 
         <!-- The home screen's way in, one for each app icon, one enabled at a time; long pressed, the
@@ -300,10 +309,23 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- Finding the paired computer when its address has changed: docs/local/lan.md#地址变了. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <!-- The camera app, for 拍照 in attachments: unseen, Capacitor falls back to the photo picker. -->
+    <!-- Plugins' nt.device.vibrate, through WebView's navigator.vibrate: docs/design/plugins/runtime.md#这台设备. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Plugins' nt.device.location, through WebView's navigator.geolocation: docs/design/plugins/runtime.md#这台设备. Capacitor
+         asks for both. Before Android 12 it lets the page have none with the coarse one alone; from then on, the fine
+         one asked for again would offer the user precise location each time the app starts. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <!-- The number on the icon on Huawei's and Honor's launchers: docs/ui.md#应用图标上的数字. -->
+    <uses-permission android:name="com.huawei.android.launcher.permission.CHANGE_BADGE" />
+    <uses-permission android:name="com.hihonor.android.launcher.permission.CHANGE_BADGE" />
     <queries>
+        <!-- The camera app, for 拍照 in attachments: unseen, Capacitor falls back to the photo picker. -->
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <!-- Huawei's and Honor's launchers, which take the number on the icon. -->
+        <provider android:authorities="com.huawei.android.launcher.settings" />
+        <provider android:authorities="com.hihonor.android.launcher.settings" />
     </queries>
 </manifest>

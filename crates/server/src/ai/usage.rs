@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
+use nexttodo_core::model::PluginId;
 use nexttodo_core::tr;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, ToSql, params};
@@ -33,6 +34,8 @@ pub enum Kind {
     Tidy,
     /// Trying a config out.
     Test,
+    /// A plugin's, through `nt.ai`.
+    Plugin,
 }
 
 impl Kind {
@@ -41,6 +44,7 @@ impl Kind {
             Kind::Organize => "organize",
             Kind::Tidy => "tidy",
             Kind::Test => "test",
+            Kind::Plugin => "plugin",
         }
     }
 
@@ -50,6 +54,7 @@ impl Kind {
             Kind::Organize => tr!("AI 添加"),
             Kind::Tidy => tr!("AI 整理事项"),
             Kind::Test => tr!("测试"),
+            Kind::Plugin => tr!("插件"),
         }
     }
 }
@@ -63,15 +68,16 @@ impl ToSql for Kind {
 impl FromSql for Kind {
     fn column_result(v: ValueRef<'_>) -> FromSqlResult<Self> {
         let s = v.as_str()?;
-        [Kind::Organize, Kind::Tidy, Kind::Test].into_iter().find(|k| k.as_str() == s).ok_or(FromSqlError::InvalidType)
+        [Kind::Organize, Kind::Tidy, Kind::Test, Kind::Plugin].into_iter().find(|k| k.as_str() == s).ok_or(FromSqlError::InvalidType)
     }
 }
 
 /// A call to a model, as it ended: begun at `at`, it took `took`, and `spent` what the API says;
-/// `error` is why it failed, in words without the user's content.
+/// `error` is why it failed, in words without the user's content. A plugin's says which.
 pub(crate) struct Call {
     pub at: i64,
     pub kind: Kind,
+    pub plugin: Option<PluginId>,
     pub model: String,
     pub spent: Spent,
     pub took: Duration,
@@ -83,12 +89,13 @@ pub(crate) fn record(c: &Connection, user: &str, call: &Call, now: i64) -> rusql
     let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
     let u = call.spent.usage;
     c.execute(
-        "INSERT INTO ai_usage (user_id, at, kind, model, error, input_tokens, cached_tokens, output_tokens, reasoning_tokens, first_ms, total_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO ai_usage (user_id, at, kind, plugin, model, error, input_tokens, cached_tokens, output_tokens, reasoning_tokens, first_ms, total_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             user,
             call.at,
             call.kind,
+            call.plugin,
             call.model,
             call.error,
             u.map(|u| u.input),
@@ -120,6 +127,10 @@ pub struct CallView {
     pub id: i64,
     pub at: i64,
     pub kind: Kind,
+    /// The plugin's id, for a plugin's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plugin: Option<PluginId>,
     pub model: String,
     pub error: Option<String>,
     pub input_tokens: Option<i64>,
@@ -150,8 +161,10 @@ pub struct UsageView {
 pub struct UsageArgs {
     #[schemars(description = "列出最近天数，默认 30，最多 90", range(min = 1, max = 90))]
     pub days: Option<u32>,
-    #[schemars(description = "仅列出该类调用：organize 是 AI 添加，tidy 是 AI 整理事项，test 是测试配置")]
+    #[schemars(description = "仅列出该类调用：organize 是 AI 添加，tidy 是 AI 整理事项，test 是测试配置，plugin 是插件调用的")]
     pub kind: Option<Kind>,
+    #[schemars(description = "仅列出该插件的调用，插件 ID")]
+    pub plugin: Option<PluginId>,
     #[schemars(description = "仅列出该模型的调用")]
     pub model: Option<String>,
     #[schemars(description = "上一页最后一条的 id：只列它之前的，用来往后翻")]
@@ -165,19 +178,19 @@ impl UsageArgs {
     }
 }
 
-/// `user`'s calls of the last `days` days, of the kind and model asked for, a page at a time.
+/// `user`'s calls of the last `days` days, of the kind, plugin and model asked for, a page at a time.
 pub fn usage(c: &Connection, user: &str, now: i64, a: &UsageArgs) -> Result<UsageView, ApiError> {
     let days = i64::from(a.days());
     if !(1..=KEPT_DAYS).contains(&days) {
         return Err(ApiError::invalid(tr!("天数须在 1 到 {{KEPT_DAYS}} 之间", KEPT_DAYS = KEPT_DAYS), Some("days".into())));
     }
     let since = now - days * DAY_MS;
-    let which = "user_id = ?1 AND at >= ?2 AND (?3 IS NULL OR kind = ?3) AND (?4 IS NULL OR model = ?4)";
+    let which = "user_id = ?1 AND at >= ?2 AND (?3 IS NULL OR kind = ?3) AND (?4 IS NULL OR model = ?4) AND (?5 IS NULL OR plugin = ?5)";
     let total = c.query_row(
         &format!(
             "SELECT count(*), count(error), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0) FROM ai_usage WHERE {which}"
         ),
-        params![user, since, a.kind, a.model],
+        params![user, since, a.kind, a.model, a.plugin],
         |r| Ok(Total { calls: r.get(0)?, failed: r.get(1)?, input_tokens: r.get(2)?, output_tokens: r.get(3)? }),
     )?;
     let models = c
@@ -186,13 +199,13 @@ pub fn usage(c: &Connection, user: &str, now: i64, a: &UsageArgs) -> Result<Usag
         .collect::<Result<_, _>>()?;
     let mut calls = c
         .prepare(&format!(
-            "SELECT id, at, kind, model, error, input_tokens, cached_tokens, output_tokens, reasoning_tokens, first_ms, total_ms
+            "SELECT id, at, kind, plugin, model, error, input_tokens, cached_tokens, output_tokens, reasoning_tokens, first_ms, total_ms
              FROM ai_usage WHERE {which}
-               AND (?5 IS NULL OR (at, id) < (SELECT at, id FROM ai_usage WHERE id = ?5 AND user_id = ?1))
-             ORDER BY at DESC, id DESC LIMIT ?6"
+               AND (?6 IS NULL OR (at, id) < (SELECT at, id FROM ai_usage WHERE id = ?6 AND user_id = ?1))
+             ORDER BY at DESC, id DESC LIMIT ?7"
         ))?
-        .query_map(params![user, since, a.kind, a.model, a.before, PAGE + 1], |r| {
-            let (output, first, total): (Option<i64>, Option<i64>, i64) = (r.get(7)?, r.get(9)?, r.get(10)?);
+        .query_map(params![user, since, a.kind, a.model, a.plugin, a.before, PAGE + 1], |r| {
+            let (output, first, total): (Option<i64>, Option<i64>, i64) = (r.get(8)?, r.get(10)?, r.get(11)?);
             let tps = match (output, first) {
                 (Some(output), Some(first)) if total > first => Some((output as f64 * 10_000.0 / (total - first) as f64).round() / 10.0),
                 _ => None,
@@ -201,12 +214,13 @@ pub fn usage(c: &Connection, user: &str, now: i64, a: &UsageArgs) -> Result<Usag
                 id: r.get(0)?,
                 at: r.get(1)?,
                 kind: r.get(2)?,
-                model: r.get(3)?,
-                error: r.get(4)?,
-                input_tokens: r.get(5)?,
-                cached_tokens: r.get(6)?,
+                plugin: r.get(3)?,
+                model: r.get(4)?,
+                error: r.get(5)?,
+                input_tokens: r.get(6)?,
+                cached_tokens: r.get(7)?,
                 output_tokens: output,
-                reasoning_tokens: r.get(8)?,
+                reasoning_tokens: r.get(9)?,
                 first_ms: first,
                 total_ms: total,
                 tps,
@@ -244,6 +258,7 @@ mod tests {
             let call = |first| Call {
                 at: 0,
                 kind: Kind::Organize,
+                plugin: None,
                 model: "m".into(),
                 spent: Spent { usage: tokens, first },
                 took: Duration::from_millis(2500),
@@ -252,7 +267,7 @@ mod tests {
             record(c, &user, &call(Some(Duration::from_millis(500))), 0).unwrap();
             // Not streamed.
             record(c, &user, &call(None), 0).unwrap();
-            let all = UsageArgs { days: None, kind: None, model: None, before: None };
+            let all = UsageArgs { days: None, kind: None, plugin: None, model: None, before: None };
             let tps: Vec<_> = usage(c, &user, 0, &all).unwrap().calls.iter().map(|c| c.tps).collect();
             assert_eq!(tps, [None, Some(100.0)]);
         });

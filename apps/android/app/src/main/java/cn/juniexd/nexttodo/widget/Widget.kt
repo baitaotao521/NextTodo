@@ -98,7 +98,16 @@ data class Filter(val folders: String?, val tags: String?, val within: Int? = nu
  * that come first (docs/design/dates.md#后续的截止); `lastDone` the last day a repeating one was done, and
  * `occurrence` the time shown; `step`, which step it is along its dependencies, such as `2/5`. `dueTags`
  * are the tags of the task whose deadline it writes, its own or that after it. */
-data class Item(val id: String, val title: String, val folder: String, val due: Due?, val dueBy: Due?, val lastDone: LocalDate?, val occurrence: Occurrence?, val step: String?, val dueTags: List<String>)
+data class Item(val id: String, val title: String, val folder: String, val due: Due?, val dueBy: Due?, val lastDone: LocalDate?, val occurrence: Occurrence?, val step: String?, val dueTags: List<String>, val badges: List<Badge> = emptyList())
+
+/** What a plugin puts right after a task's title, or on a day of the month (docs/design/plugins/runtime.md): its text, in
+ * its `color`, `primary`, `error`, `warn` or `neutral`. */
+data class Badge(val text: String, val color: String) {
+    companion object {
+        /** Those after the title of task `t`, as the tools give them. */
+        fun of(t: JSONObject): List<Badge> = t.optJSONArray("badges")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { b -> Badge(b.getString("text"), b.getString("color")) } } }.orEmpty()
+    }
+}
 
 /** Which tasks' due dates are written as the days left: `all`, or those with one of `tags` (docs/ui.md#事项行). */
 data class Countdown(val all: Boolean, val tags: Set<String>) {
@@ -167,6 +176,10 @@ object Widget {
     /** The palettes the app last handed over, as JSON. */
     private const val PALETTES = "palettes"
 
+    /** The plugins whose badges and marks the widgets draw, as the app last handed them over, a JSON array: those on
+     * the device that have some. */
+    private const val PLUGINS = "plugins"
+
     /** Whether every task's due date is written as the days left, as the app last said. */
     private const val COUNTDOWN = "countdown"
 
@@ -184,6 +197,13 @@ object Widget {
 
     /** How the widgets look (docs/android/widgets.md#小组件的设置). */
     fun look(context: Context) = Look.read(prefs(context))
+
+    fun plugins(context: Context): String? = prefs(context).getString(PLUGINS, null)
+
+    /** Keeps `plugins` for session `token`, not once it has ended (`ended`): the next would fetch with them. */
+    suspend fun setPlugins(context: Context, plugins: String, token: String) = writing.withLock {
+        if (Server.token(context) == token) prefs(context).edit().putString(PLUGINS, plugins).apply()
+    }
 
     suspend fun setLook(context: Context, look: Look) = restyle(context) {
         look.write(it.edit()).apply()
@@ -344,14 +364,14 @@ object Widget {
             val lastDone = t.optJSONObject("completions")?.let { LocalDate.parse(it.getString("last")) }
             val step = t.optJSONArray("step")?.let { "${it.getInt(0)}/${it.getInt(1)}" }
             val tags = (if (due == null) by else t)?.optJSONArray("tags")?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty()
-            Item(t.getString("id"), t.getString("title"), t.getString("folder"), due, by?.let { Due.from(it) }, lastDone, Occurrence.of(t), step, tags)
+            Item(t.getString("id"), t.getString("title"), t.getString("folder"), due, by?.let { Due.from(it) }, lastDone, Occurrence.of(t), step, tags, Badge.of(t))
         }.filter { !Done.hides(done, it.id, it.occurrence) }
     }
 
     /** A task ticked off and being completed, at its time `occurrence` should it repeat, in the session
      * `token`, with where it was in the list of each “接下来” widget it was in, by its id, and in each
-     * of the others' lists of its day (`Agenda.place`). */
-    private data class Ticked(val occurrence: Occurrence?, val rows: Map<Int, IndexedValue<Item>>, val entries: Map<Int, IndexedValue<Entry>>, val token: String)
+     * of the others' lists (`Agenda.place`). */
+    private data class Ticked(val occurrence: Occurrence?, val rows: Map<Int, IndexedValue<Item>>, val entries: Map<Int, Placed>, val token: String)
 
     /** The tasks being completed: each stays where it was, shown done, until it goes, whatever lists
      * come meanwhile; in its own session only. Kept in memory, as the completing is: should the app be
@@ -382,7 +402,7 @@ object Widget {
     }
 
     /** The tasks being completed in this session, as the “一周” widget `id` lists them. */
-    fun ticked(context: Context, id: Int): List<IndexedValue<Entry>> = Server.token(context).let { token -> ticked.value.values.filter { it.token == token }.mapNotNull { it.entries[id] } }
+    fun ticked(context: Context, id: Int): List<Placed> = Server.token(context).let { token -> ticked.value.values.filter { it.token == token }.mapNotNull { it.entries[id] } }
 
     /** What the widget `id` shows now. */
     fun shown(context: Context, id: Int): Shown {
@@ -431,11 +451,12 @@ object Widget {
         val token = Server.token(context) ?: return
         // Set as each comes: one failing after leaves it.
         val startBy = { data: JSONObject -> data.optString("next_start").ifEmpty { null } }
+        val plugins = plugins(context)
         try {
             var fetched = false
             for (picked in ids(context).map { Filter.read(of(context, it)) }.distinct()) {
                 val (data, seq) = try {
-                    Server.next(context, token, MOST, picked)
+                    Server.next(context, token, MOST, picked, plugins)
                 } catch (e: HttpError) {
                     if (e.status == 404 && picked.folders != null) continue
                     throw e
@@ -443,12 +464,12 @@ object Widget {
                 fetched = true
                 startAt(context, startBy(data), seq, token)
                 val tasks = data.getJSONArray("tasks")
-                // Another filter chosen meanwhile, it is a list of the one before.
+                // Another filter chosen meanwhile, or other plugins handed over, it is a list of the one before.
                 update(context) {
-                    Server.token(context) == token && Filter.read(it) == picked && keep(it, tasks.toString(), data.getInt("total") - tasks.length(), seq)
+                    Server.token(context) == token && Filter.read(it) == picked && plugins(context) == plugins && keep(it, tasks.toString(), data.getInt("total") - tasks.length(), seq)
                 }
             }
-            if (!fetched && showsReady(context)) Server.next(context, token, 1, Filter.ALL).let { (data, seq) -> startAt(context, startBy(data), seq, token) }
+            if (!fetched && showsReady(context)) Server.next(context, token, 1, Filter.ALL, null).let { (data, seq) -> startAt(context, startBy(data), seq, token) }
         } catch (e: HttpError) {
             if (e.status == 401) return ended(context, token)
             throw e
@@ -473,11 +494,12 @@ object Widget {
     }
 
     /** The server says the session `token` has ended: unless the app has signed in again since, sign
-     * out, and the widgets ask to sign in again. Signed out and emptied at once, so that what the app hands
+     * out, the reminders taken away, and the widgets ask to sign in again. Signed out and emptied at once, so that what the app hands
      * over, signed in again meanwhile, stays; and drawn again, though the refresh that found it out is
      * replaced meanwhile (`started`). */
     suspend fun ended(context: Context, token: String) = withContext(NonCancellable) {
         if (!writing.withLock { Server.ended(context, token).also { if (it) empty(context) } }) return@withContext
+        Reminders.clear(context)
         drawAll(context)
     }
 
@@ -492,7 +514,7 @@ object Widget {
     private fun empty(context: Context) {
         write(context) { keep(it, "[]", 0, null) }
         Agenda.emptied(context)
-        prefs(context).edit().remove(START_SEQ).apply()
+        prefs(context).edit().remove(START_SEQ).remove(PLUGINS).apply()
         refreshAt(context, null)
     }
 

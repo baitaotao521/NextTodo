@@ -1,18 +1,18 @@
 // 改期: tasks due on another day, picked from a few or on a month (docs/ui.md#事项菜单).
 
-import { CalendarDays, CalendarRange, type LucideIcon, Sunrise } from "lucide-react";
+import { CalendarRange, type LucideIcon, Sunrise } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Due } from "../api/types/Due";
 import type { Op } from "../api/types/Op";
 import type { Task } from "../api/types/Task";
 import type { Board } from "../domain/board";
 import { day, follow, inOrder, isoDate, isoTime, minutesOf, monthDay, weekdayName } from "../domain/dates";
-import { nextStart, plus, shifted, usual } from "../domain/repeat";
+import { fromMoved, nextStart, plus, shifted, usual } from "../domain/repeat";
 import { weekday } from "../domain/when";
-import { dueDefaults } from "../remind-settings";
+import { dueDefaults, fromDefaults } from "../remind-settings";
 import { useWeekStart } from "../session";
 import { Modal } from "../ui/feedback";
-import { Today } from "../ui/icons";
+import { CalendarDays, Today } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
 import { Calendar } from "./due";
 import { tr } from "../i18n";
@@ -30,8 +30,8 @@ export function pastUntil(t: Task, date: string) {
   return !!until && until < date;
 }
 
-/** `t` due on `date`, at `time`, with none for `null` or as it is for none given; its start as far, a
- * repeating one's this time only (docs/ui/drag.md). One with no due date yet gets the reminders a new
+/** `t` due on `date`, at `time`, with none for `null` or as it is for none given; its span moved whole, when it
+ * can be done from as far, a repeating one's this time only (docs/ui/drag.md). One with no due date yet gets the reminders a new
  * one does. None when it is due then already. */
 export function rescheduled(board: Board, t: Task, date: string, time?: string | null): Op | null {
   const due = t.due;
@@ -46,8 +46,12 @@ export function rescheduled(board: Board, t: Task, date: string, time?: string |
     repeat = date === usual(due) ? rest : { ...rest, moved_from: usual(due) };
   }
   const others = (t.start_reminders?.length ?? 0) + (t.remind_at?.length ?? 0);
-  const reminders = inOrder(follow(was?.reminders ?? [], was ? !!was.time : null, !!at, dueDefaults(board), others), at);
-  const moved: Due = { date, ...(at && { time: at }), ...(reminders.length && { reminders }), ...(repeat && { repeat }) };
+  // Those by the start of its span follow it as those by the due date follow that.
+  const span = due && fromMoved(due, date, at);
+  const byFrom = span ? inOrder(follow(due.from?.reminders ?? [], !!due.from?.time, !!span.time, fromDefaults(board), others + (was?.reminders?.length ?? 0)), span.time) : [];
+  const reminders = inOrder(follow(was?.reminders ?? [], was ? !!was.time : null, !!at, dueDefaults(board), others + byFrom.length), at);
+  const from = span && { ...span, ...(byFrom.length && { reminders: byFrom }) };
+  const moved: Due = { date, ...(at && { time: at }), ...(reminders.length && { reminders }), ...(repeat && { repeat }), ...(from && { from }) };
   // By the days, and by the minutes where both had a time and keep one. Repeating by its due date, it
   // goes along only where the later times still start where they would (docs/design/repeat.md#重复).
   let start = {};

@@ -95,6 +95,7 @@ fn copy_own(c: &mut Connection, user: &str) -> Result<String, ApiError> {
         "UPDATE out.tasks SET created_by = ?1, updated_by = ?1",
         "INSERT INTO out.plugin_data SELECT * FROM main.plugin_data WHERE owner_id = ?1",
         "INSERT INTO out.plugin_badges SELECT * FROM main.plugin_badges WHERE owner_id = ?1 AND task_id IN (SELECT id FROM out.tasks)",
+        "INSERT INTO out.plugin_marks SELECT * FROM main.plugin_marks WHERE owner_id = ?1",
         "INSERT INTO out.dependencies SELECT * FROM main.dependencies
          WHERE owner_id = ?1 AND before_id IN (SELECT id FROM out.tasks) AND after_id IN (SELECT id FROM out.tasks)",
         "INSERT INTO out.completions SELECT * FROM main.completions WHERE task_id IN (SELECT id FROM out.tasks WHERE owner_id = ?1)",
@@ -150,7 +151,7 @@ pub async fn import(State(st): State<AppState>, auth: Auth, Json(req): Json<Impo
     let (made, upload) = st
         .db
         .call(move |c| {
-            let actor = Actor { user: &asked.user_id, token_id: &asked.token_id, via: asked.via() };
+            let actor = Actor { user: &asked.user_id, token_id: &asked.token_id, via: asked.via(), plugin: None };
             // The reply was lost, say: nothing to read again.
             let made = mutate::earlier(c, &actor, id)?.map(|applied| imported(&applied, &[]));
             Ok((made, store::load_file(c, database)?.filter(|f| f.owner == asked.user_id)))
@@ -173,7 +174,7 @@ pub async fn import(State(st): State<AppState>, auth: Auth, Json(req): Json<Impo
     let made = st
         .db
         .call(move |c| {
-            let actor = Actor { user: &auth.user_id, token_id: &auth.token_id, via: auth.via() };
+            let actor = Actor { user: &auth.user_id, token_id: &auth.token_id, via: auth.via(), plugin: None };
             let backed = import.plugins.clone();
             let (applied, to) = mutate::import(c, &actor, id, import, now)?;
             hub.notify(&to);
@@ -235,7 +236,19 @@ fn read(path: &Path) -> Result<(Snapshot, HashMap<Option<FolderId>, NoteText>), 
 /// ones so that what came first still does, and each attachment with the file its file was uploaded
 /// as, as `files` has it.
 fn remap(data: Snapshot, notes: HashMap<Option<FolderId>, NoteText>, files: &HashMap<FileId, FileId>) -> Result<Import, ApiError> {
-    let Snapshot { folders, mut tasks, dependencies, completions, attachments, ai_jobs, plugins, plugin_data, plugin_badges, .. } = data;
+    let Snapshot {
+        folders,
+        mut tasks,
+        dependencies,
+        completions,
+        attachments,
+        ai_jobs,
+        plugins,
+        plugin_data,
+        plugin_badges,
+        plugin_marks,
+        ..
+    } = data;
     let folder_ids = renew(folders.iter().map(|f| f.id), FolderId);
     let task_ids = renew(tasks.iter().map(|t| t.id), TaskId);
     let job_ids = renew(ai_jobs.iter().map(|j| j.id), AiJobId);
@@ -263,7 +276,7 @@ fn remap(data: Snapshot, notes: HashMap<Option<FolderId>, NoteText>, files: &Has
     if !acyclic(&dependencies.iter().map(|d| (d.before, d.after)).collect::<Vec<_>>()) {
         return Err(not_ours());
     }
-    // A plugin keeps them as they are (docs/design/plugins.md#插件的数据): its data's keys, its objects' keys
+    // A plugin keeps them as they are (docs/design/plugins/data.md): its data's keys, its objects' keys
     // and its strings that are one of them are the new one.
     let renewed: HashMap<String, String> = (folder_ids.iter().map(|(o, n)| (o.to_string(), n.to_string())))
         .chain(task_ids.iter().map(|(o, n)| (o.to_string(), n.to_string())))
@@ -281,6 +294,7 @@ fn remap(data: Snapshot, notes: HashMap<Option<FolderId>, NoteText>, files: &Has
             ..d
         })
         .collect();
+    let plugin_marks = plugin_marks.into_iter().filter(|m| imported(&m.plugin)).collect();
     let plugin_badges = plugin_badges
         .into_iter()
         .filter(|b| imported(&b.plugin))
@@ -357,11 +371,16 @@ fn remap(data: Snapshot, notes: HashMap<Option<FolderId>, NoteText>, files: &Has
                 if let Some(k) = p.package.as_mut() {
                     k.file = files[&k.file];
                 }
+                // Into the folders as they are made anew; one gone from the backup, nowhere.
+                if let Some(scope) = p.scope.as_mut() {
+                    *scope = scope.iter().filter_map(|f| folder_ids.get(f).copied()).collect();
+                }
                 p
             })
             .collect(),
         plugin_data,
         plugin_badges,
+        plugin_marks,
     })
 }
 

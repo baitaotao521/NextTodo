@@ -3,4 +3,8 @@
 /**
  * What GitHub says of a plugin's repository, as its page shows it.
  */
-export type PluginRepository = { stars: number, homepage?: string, license?: string, };
+export type PluginRepository = { 
+/**
+ * Its name as GitHub writes it, its capitals kept.
+ */
+name: string, stars: number, homepage?: string, license?: string, };

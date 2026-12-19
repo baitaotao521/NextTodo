@@ -3,15 +3,16 @@
 // written into the system calendar. See docs/android.md, docs/ios.md and docs/harmonyos.md.
 
 import type { PermissionState, PluginListenerHandle } from "@capacitor/core";
-import { App, convertFileSrc, registerPlugin, webFetch } from "./capacitor";
+import { App, convertFileSrc, webFetch } from "./capacitor";
 import { navigate } from "wouter/use-browser-location";
-import { api, app, connectedLocally, keepComputer, moveServer, pairedComputer, serverUrl, syncToken } from "./api/http";
+import { api, app, connectedLocally, inCard, keepComputer, moveServer, pairedComputer, serverUrl, syncToken } from "./api/http";
 import type { Attachment } from "./api/types/Attachment";
 import type { Language } from "./api/types/Language";
 import { sizeLimit, tooLarge } from "./attach";
 import type { FolderId } from "./api/types/FolderId";
 import type { Mutation } from "./api/types/Mutation";
 import type { Tag } from "./api/types/Tag";
+import type { Plugin } from "./api/types/Plugin";
 import type { Task } from "./api/types/Task";
 import type { Telling } from "./api/types/Telling";
 import type { Region } from "./api/types/Region";
@@ -20,17 +21,22 @@ import type { User } from "./api/types/User";
 import type { WeekStart } from "./api/types/WeekStart";
 import type { Board } from "./domain/board";
 import { agenda, endedBetween, showsAll } from "./domain/calendar";
+import { moveTo, nextStart } from "./domain/repeat";
 import { day as parseDay, isoDate, monthGrid } from "./domain/dates";
 import { dayLabel, holidayIn, holidayName } from "./domain/holidays";
 import { deviceDigests, deviceReminders } from "./domain/reminders";
-import { onRemindSettings, remindAgain, telling } from "./remind-settings";
+import { badgeCounts, onRemindSettings, remindAgain, telling } from "./remind-settings";
+import { atNextChange, badgeFrom } from "./badge";
+import { signedIn } from "./plugins/auth";
 import type { Started } from "./local";
 import type { Store } from "./sync/store";
 import type { DeviceNotice } from "./plugins/here";
+import { marksOf, pluginsHere } from "./plugins/on-device";
+import { pausedNow } from "./plugins/safety";
 import type { NativeLook, WidgetLook } from "./domain/widget-look";
 import type { Preset } from "./domain/accent";
 import { roles } from "./domain/color";
-import { blockTones, folderColor, hexOfColor } from "./domain/folder-color";
+import { type FolderPalette, blockTones, folderColor, hexOfColor } from "./domain/folder-color";
 import { countdownTags, markedTags } from "./domain/tags";
 import { back } from "./ui/back";
 import { forUser } from "./ui/feedback";
@@ -38,7 +44,7 @@ import { type NextFilter, type WidgetFilter, chosenFilter, madeWithin, nextFilte
 import { onTaskColors, prefsOf, taskColorsOn, weekStartOf } from "./prefs";
 import { builtInHere, digestTime, markedRegion } from "./builtins";
 import { tr } from "./i18n";
-import { NativeError } from "./native";
+import { NextTodo } from "./native";
 
 /** A calendar on the device the app may write to; `synced` unless it is on this device alone. */
 export interface DeviceCalendar {
@@ -53,7 +59,8 @@ export type CalendarTarget = "own" | number;
 
 /** What reminders are allowed: `notify`, to show; `exact`, to come on time; and whether the reminder
  * card is on and allowed to draw over other apps (`overlay`). On Android, whether their channel is turned
- * down (`quiet`): no banner or no sound; and whether their notifications stay when cleared (`ongoing`). */
+ * down (`quiet`): no banner or no sound; whether their notifications stay when cleared (`ongoing`), and
+ * sound until seen (`insistent`). */
 export interface ReminderSettings {
   notify: boolean;
   exact: boolean;
@@ -61,6 +68,11 @@ export interface ReminderSettings {
   overlay: boolean;
   quiet?: boolean;
   ongoing?: boolean;
+  insistent?: boolean;
+  /** On Android, whether reminders are set as alarm clocks. */
+  alarmClock?: boolean;
+  /** On Android, whether the launcher takes a number on the icon. */
+  badge?: boolean;
 }
 
 /** The tile of an app icon: deep, as the app's own, or white (docs/ui.md#换图标). */
@@ -71,7 +83,7 @@ export type IconColour = "emerald" | Preset | "mono";
 
 /** The app's own plugin, in `apps/android`, `apps/ios` and `apps/harmony`; iOS and HarmonyOS have what they need
  * only (docs/ios.md#结构, docs/harmonyos.md#和网页端的桥). */
-interface NextTodoPlugin {
+export interface NextTodoPlugin {
   /** Hands the device the reminders and the daily digests, as JSON in the shapes `deviceReminders`
    * and `deviceDigests` give, of the local copy as of change `seq`: the device leaves out the times
    * done on it that the copy may not have yet (docs/android/reminders.md). And the plugins'
@@ -79,8 +91,20 @@ interface NextTodoPlugin {
    * The first time there are some, asks for notifications first. */
   /** `again`, minutes after which a reminder not handled comes again; none for never. `telling` and
    * `digestTime`, how they say what they are of and when the digest comes, none while off: Android
-   * fetches them anew with these (docs/android/reminders.md#弹出前先取最新的). */
-  setReminders(o: { reminders: string; digest: string; notices: string; made: number; seq: number; again?: number; telling: Telling; digestTime: string | null }): Promise<void>;
+   * fetches them anew with these (docs/android/reminders.md#弹出前先取最新的). `badge`, the tasks the
+   * number on the app's icon counts and when, as `badgeFrom` gives them, as JSON; none, no number
+   * (docs/ui.md#应用图标上的数字). */
+  setReminders(o: {
+    reminders: string;
+    digest: string;
+    notices: string;
+    made: number;
+    seq: number;
+    again?: number;
+    telling: Telling;
+    digestTime: string | null;
+    badge: string;
+  }): Promise<void>;
   /** Takes every reminder away, those put off and those shown too. */
   /** With the latest `made` given on the device: those scheduled till then are not new as they come back. */
   clearReminders(o: { made: number }): Promise<void>;
@@ -96,6 +120,10 @@ interface NextTodoPlugin {
   setCard(o: { on: boolean }): Promise<void>;
   /** Has reminders' notifications stay when notifications are cleared, or not (docs/android/reminders.md#通知). */
   setOngoing(o: { on: boolean }): Promise<void>;
+  /** Has reminders' notifications sound until seen, or once (docs/android/reminders.md#通知). */
+  setInsistent(o: { on: boolean }): Promise<void>;
+  /** Has reminders set as alarm clocks from now on, or as exact alarms (docs/android/reminders.md#提醒). */
+  setAlarmClock(o: { on: boolean }): Promise<void>;
   /** The system page that allows drawing over other apps, which the card needs. */
   openOverlaySettings(): Promise<void>;
   /** Signing in as `user`: the changes the widget and reminders made for anyone else go, before the
@@ -115,7 +143,7 @@ interface NextTodoPlugin {
   setWidgetFilter(o: { id: PlacedWidget["id"]; filter?: string; folders?: string[]; tags?: string[] }): Promise<void>;
   /** Hands the widgets their lists, `lists` as JSON (`WidgetLists`), as of the change `seq`. At
    * `nextStart`, as the `next` tool's `next_start` gives it, they fetch their lists themselves. */
-  updateWidgets(o: { lists: string; seq: number; nextStart?: string }): Promise<void>;
+  updateWidgets(o: { lists: string; seq: number; nextStart?: string; plugins: string[] }): Promise<void>;
   /** Empties the widgets: signed out. */
   clearWidgets(): Promise<void>;
   /** Hands the widgets what is written with each day (`widgetDays`), as JSON. */
@@ -189,6 +217,9 @@ interface NextTodoPlugin {
   /** Looks on the local network for the computer with id `computer` for at most `ms`
    * (docs/local/lan.md#地址变了): the `server` it is at, nothing when not found. */
   findComputer(o: { computer: string; ms: number }): Promise<{ server?: string }>;
+  /** Whether connecting to `url` fails for the certificate the server shows: one not trusted, out of
+   * date or for another name (docs/web.md#出错). */
+  certificateInvalid(o: { url: string }): Promise<{ invalid: boolean }>;
   /** The app icon on the home screen. */
   appIcon(): Promise<{ icon: AppIcon }>;
   /** Puts `icon` on the home screen; nothing when it is there already. */
@@ -208,32 +239,22 @@ interface NextTodoPlugin {
   /** Asks where to save the file written and copies it there; `saved` is what the file is called,
    * nothing when the user cancelled. */
   saveAttachment(o: { id: string; name: string; type: string }): Promise<{ saved?: string }>;
+  /** For a plugin (docs/design/plugins/runtime.md#这台设备), Android and HarmonyOS: offers `text` under `title` and the files
+   * written (`files`, as `writeAttachment` had them) to other apps in the system's sheet; some text or a file. */
+  share(o: { title?: string; text?: string; files: { id: string; name: string; type: string }[] }): Promise<void>;
+  /** For a plugin, Android: the text on the clipboard. */
+  paste(): Promise<{ text?: string }>;
+  /** Android: puts `text` on the clipboard. */
+  copy(o: { text: string }): Promise<void>;
+  /** For a plugin, iOS and HarmonyOS: vibrates for `ms` milliseconds. */
+  vibrate(o: { ms: number }): Promise<void>;
+  /** For a plugin, iOS and HarmonyOS: where the device is, roughly; null when the user doesn't allow it. */
+  location(): Promise<{ at: { latitude: number; longitude: number } | null }>;
   /** For the plugins' safe mode (plugins/safety.ts), Android and HarmonyOS: the app's page, by the id it goes by,
    * watched from now on for getting stuck; and of `pages`, those that got stuck or whose renderer went. */
   watch(options: { page: string }): Promise<void>;
   troubled(options: { pages: string[] }): Promise<{ pages: string[] }>;
 }
-
-const plugin = registerPlugin<NextTodoPlugin>("NextTodo");
-
-/** The app's native part (`NextTodoPlugin` in `apps/android`, `apps/ios` and `apps/harmony`), its failures as `NativeError`.
- * Only what returns a promise: Capacitor's plugin has methods of its own, as `toJSON`. */
-export const NextTodo = new Proxy(plugin, {
-  get(target, name) {
-    const method: unknown = Reflect.get(target, name);
-    if (typeof method !== "function") return method;
-    return (...args: unknown[]) => {
-      const result: unknown = method.apply(target, args);
-      if (!(result instanceof Promise)) return result;
-      return result.catch((e: { message: string; code?: string }) => {
-        throw new NativeError(e.message, e.code);
-      });
-    };
-  },
-});
-
-/** This page is Android's quick add card over another app, not the app (docs/android.md#快速添加小窗). */
-export const inCard = app === "android" && location.pathname === "/quick-add";
 
 /** How long the app looks for the computer it is paired with (docs/local/lan.md#地址变了). */
 const FINDING_MS = 3000;
@@ -291,7 +312,7 @@ export async function takeShared(): Promise<{ text: string; files: File[]; error
 /** How much of a file goes over the bridge at a time. */
 const PIECE = 512 * 1024;
 
-const base64 = (b: Blob) =>
+export const base64 = (b: Blob) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve((reader.result as string).split(",", 2)[1]);
@@ -353,16 +374,16 @@ const serverFilter = (board: Board, filter: WidgetFilter) => ({
 });
 
 /** The widgets' lists, one for each filter some list by (`chosenFilter`), with the paths and tags they
- * fetch by (`serverFilter`): the “接下来” widgets' tasks, and the others' agenda. */
-function widgetLists(board: Board, widgets: PlacedWidget[]) {
+ * fetch by (`serverFilter`): the “接下来” widgets' tasks, and the others' agenda; with what `plugins` keep. */
+function widgetLists(board: Board, widgets: PlacedWidget[], plugins: Plugin[]) {
   return [...new Set(widgets.map((w) => w.filter))].map((chosen) => {
     const by = widgets.filter((w) => w.filter === chosen);
     const filter = widgetFilter(board, chosen);
     return {
       ...(chosen !== undefined && { filter: chosen }),
       ...serverFilter(board, filter),
-      ...(by.some((w) => w.kind === "next") && { tasks: widgetTasks(board, filter) }),
-      ...(by.some((w) => w.kind !== "next") && { agenda: widgetAgenda(board, filter) }),
+      ...(by.some((w) => w.kind === "next") && { tasks: widgetTasks(board, filter, plugins) }),
+      ...(by.some((w) => w.kind !== "next") && { agenda: widgetAgenda(board, filter, plugins) }),
     };
   });
 }
@@ -404,8 +425,14 @@ async function placedWidgets(board: Board): Promise<PlacedWidget[]> {
   return widgets.map((w) => (w.inherits ? { id: w.id, kind: w.kind, filter: chosenFilter(next) } : w));
 }
 
-/** What the widget lists: the ready tasks “接下来” lists, as the `next` tool gives them. */
-const widgetTasks = (board: Board, filter: WidgetFilter) =>
+/** What `plugins` put right after task `t`'s title, in their order, as the tools give it (docs/design/plugins/runtime.md). */
+function titleBadges(board: Board, plugins: Plugin[], t: Task) {
+  const badges = plugins.flatMap((p) => board.badges(t.id).filter((b) => b.plugin === p.id && b.place === "title").map(({ plugin, text, color }) => ({ plugin, text, color })));
+  return badges.length > 0 && { badges };
+}
+
+/** What the widget lists: the ready tasks “接下来” lists, as the `next` tool gives them for `plugins`. */
+const widgetTasks = (board: Board, filter: WidgetFilter, plugins: Plugin[]) =>
   readyIn(board, filter)
     .filter(madeWithin(board, filter.within, new Date()))
     .map((t) => ({
@@ -418,13 +445,16 @@ const widgetTasks = (board: Board, filter: WidgetFilter) =>
       step: board.step(t),
       ...(t.tags && { tags: t.tags }),
       ...dueBy(board, t),
+      ...titleBadges(board, plugins, t),
     }));
 
-/** The deadline of a task after `t` that it is to make, as the `next` tool gives it
- * (docs/design/dates.md#后续的截止). */
+/** The deadline of a task after `t` that it is to make, as the `next` tool gives it (docs/design/dates.md#后续的截止):
+ * the start of its span, `from`, should it have one. */
 function dueBy(board: Board, t: Task) {
   const by = board.dueBy().get(t.id);
-  return by && { due_by: { date: by.due.date, ...(by.due.time && { time: by.due.time }), number: by.number, title: by.title, ...(by.tags && { tags: by.tags }) } };
+  if (!by) return undefined;
+  const at = by.due.from ?? by.due;
+  return { due_by: { date: at.date, ...(at.time && { time: at.time }), ...(by.due.from && { from: true }), number: by.number, title: by.title, ...(by.tags && { tags: by.tags }) } };
 }
 
 /** The days the widgets' data has: from the first of last month's six weeks to the last of the month
@@ -437,23 +467,25 @@ function agendaSpan(today: string, start: WeekStart) {
 }
 
 /** What the agenda widgets list: what is due in the folders “接下来” lists, and what was due and has
- * ended, as the `agenda` tool gives it with `done`; with whether each can be done now, and the times a
+ * ended, as the `agenda` tool gives it with `done` and `plugins`; with whether each can be done now, and the times a
  * repeating one was done, for “一周” to tick them off. */
-export function widgetAgenda(board: Board, filter: NextFilter) {
+export function widgetAgenda(board: Board, filter: NextFilter, plugins: Plugin[]) {
   const { from, to, days } = agendaSpan(board.now.today, weekStartOf(prefsOf(board)));
   const shows = showsAll(board, (t) => board.onCalendar(t) && passes(board, filter, t));
   const { overdue, days: due } = agenda(board, from, days, shows);
   const ended = endedBetween(board, from, to, shows);
-  const entry = (t: Task, more: { later?: true; done_on?: string } = {}) => ({
+  const entry = (t: Task, more: { later?: true; later_due?: string; later_start?: string; later_from?: { date: string; time?: string }; done_on?: string } = {}) => ({
     id: t.id,
     title: t.title,
     folder: board.folderPath(t.folder_id),
     due: t.due,
+    ...(t.start && { start: t.start }),
     completions: t.completions,
     status: board.status(t),
     ...(t.tags && { tags: t.tags }),
     ...(!board.mine(t) && { mine: false }),
     ...(!board.editable(t.folder_id) && { editable: false }),
+    ...titleBadges(board, plugins, t),
     ...more,
   });
   const dueOn = new Map(due);
@@ -462,11 +494,23 @@ export function widgetAgenda(board: Board, filter: NextFilter) {
     days: [...new Set([...dueOn.keys(), ...ended.keys()])]
       .sort()
       .map((date) => {
-        const tasks = (dueOn.get(date) ?? []).map((d) => entry(d.task, d.later ? { later: true } : {}));
+        // A later time, due `on`: when it can be done from and its span's start, moved on with its due as completing
+        // would move them, as the tool has it.
+        const later = ({ due, start, start_time }: Task, on: string) => {
+          const from = due && moveTo(due, on).from;
+          return {
+            later: true as const,
+            later_due: on,
+            ...(due && start && { later_start: nextStart(due, start, start_time, on) }),
+            ...(from && { later_from: { date: from.date, ...(from.time && { time: from.time }) } }),
+          };
+        };
+        const tasks = (dueOn.get(date) ?? []).map((d) => entry(d.task, d.later ? later(d.task, d.due) : {}));
         const done = (ended.get(date) ?? []).map((d) => entry(d.task, d.record ? { done_on: d.record.done } : {}));
         return { date, tasks, ...(done.length > 0 && { done }) };
       })
       .filter((d) => d.tasks.length > 0 || d.done),
+    plugin_marks: [...marksOf(board, plugins, from, to).values()].sort((a, b) => (a.day < b.day ? -1 : 1)).map(({ day, plugin, text, color }) => ({ date: day, plugin, text, color })),
   };
 }
 
@@ -480,15 +524,15 @@ const labelledFrom = (today: string, start: WeekStart) => agendaSpan(today, star
 /** The colours the widgets and the reminder card take (docs/android/widgets.md): `look`, light and
  * dark; unless tasks are to be in the theme's, by its path each folder's whose tasks have a colour, for
  * their circles and dots (`roles`) and their blocks in the calendar; and by its name each tag's marked on
- * the month that has a colour. */
-function nativeColors(board: Board, look: NativeLook) {
+ * the month that has a colour; the presets as `palette` has them. */
+function nativeColors(board: Board, look: NativeLook, palette: FolderPalette) {
   const prefs = prefsOf(board);
-  const folders = !taskColorsOn() ? [] : board.folderTree().flatMap((f) => {
-    const hex = folderColor(board, f);
+  const folders = !taskColorsOn() ? [] : board.everyFolder().flatMap((f) => {
+    const hex = folderColor(board, f, palette);
     return hex ? [[board.folderPath(f), { mark: roles(hex), block: blockTones(hex) }]] : [];
   });
   const tags = (prefs.tag_styles ?? []).flatMap((s) => {
-    const hex = s.mark && s.color && hexOfColor(s.color);
+    const hex = s.mark && s.color && hexOfColor(s.color, palette);
     if (!hex) return [];
     const { light, dark } = roles(hex);
     return [[s.name, { light, dark }]];
@@ -516,10 +560,16 @@ function widgetDays(from: string, { region, lunar, week_start }: Calendars) {
 }
 
 /** What the system calendar shows when it is written to: the open tasks with a deadline in `folders`
- * (the root is all of them), and where each is. */
+ * (the root is all of them; those out of the folder tree are none, as `CalendarFolders` shows them), the user's and those in plugins' view-only folders but those a plugin leaves off
+ * calendars (docs/design/plugins/folders.md), and where each is. */
 const calendarEvents = (board: Board, folders: (FolderId | null)[]) =>
   board.snapshot.tasks.flatMap((t) =>
-    t.done_at === null && !t.paused && t.due && board.mine(t) && folders.some((f) => board.inSubtree(t.folder_id, f))
+    t.done_at === null &&
+    !t.paused &&
+    t.due &&
+    (board.mine(t) || board.viewed(t.folder_id)) &&
+    board.shows(t.folder_id, "calendar") &&
+    folders.some((f) => board.inTree(f) && board.inSubtree(t.folder_id, f))
       ? [{ task: t.id, title: t.title, due: t.due, description: t.folder_id ? tr("{{v1}}\n来自 NextTodo", { v1: board.place(t.folder_id) }) : tr("来自 NextTodo") }]
       : [],
   );
@@ -534,12 +584,16 @@ let updateNow: (() => void) | undefined;
 /** Has the session's update run, the widgets' filters having changed. */
 let updateWidgets: (() => void) | undefined;
 
-/** The look here, light and dark, the widgets take their colours from: given as the app starts. */
+/** The look here, light and dark, and the presets' colours, the widgets take their colours from: given as the app
+ * starts. */
 let look: () => NativeLook;
+let palette: () => FolderPalette;
 
-/** The widgets take their colours from `read`, anew each time the look `changes`, as it is being picked too. */
-export function paintWith(read: () => NativeLook, changes: (l: () => void) => void) {
+/** The widgets take their colours from `read` and `presets`, anew each time the look `changes`, as it is being picked
+ * too. */
+export function paintWith(read: () => NativeLook, presets: () => FolderPalette, changes: (l: () => void) => void) {
   look = read;
+  palette = presets;
   changes(() => updateWidgets?.());
 }
 
@@ -595,6 +649,10 @@ export function watch(store: Store, user: string, notices: Notices, failed: (e: 
   let painted: string | undefined;
   // And which due dates they were last told to write as the days left, as JSON.
   let counted: string | undefined;
+  // On HarmonyOS, when to hand the number over again, which it doesn't keep the times of; none once stopped,
+  // lest a handover under way then hand over the old session's again later.
+  let recount: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
   const update = async () => {
     // With the change the copy is as of, read together before any wait: the widgets keep lists they
     // fetched since, should the copy be behind the server.
@@ -604,7 +662,11 @@ export function watch(store: Store, user: string, notices: Notices, failed: (e: 
     const nextStart = start ? [start.date, start.time].filter(Boolean).join(" ") : undefined;
     if (widgetsHere) {
       const widgets = await placedWidgets(board);
-      await NextTodo.updateWidgets({ lists: JSON.stringify(widgetLists(board, widgets)), seq, nextStart });
+      // The widgets fetch with the plugins whose badges and marks they draw: only those that have some, for a server
+      // from before, which turns `plugins` down, to be asked as before where there are none.
+      const plugins = pluginsHere(board, pausedNow());
+      const drawn = plugins.filter((p) => board.snapshot.plugin_badges.some((b) => b.plugin === p.id && b.place === "title") || board.snapshot.plugin_marks.some((m) => m.plugin === p.id));
+      await NextTodo.updateWidgets({ lists: JSON.stringify(widgetLists(board, widgets, plugins)), seq, nextStart, plugins: drawn.map((p) => p.id) });
       const prefs = prefsOf(board);
       const calendars: Calendars = { region: markedRegion(board), lunar: builtInHere(board, "lunar"), week_start: weekStartOf(prefs) };
       const from = labelledFrom(board.now.today, calendars.week_start);
@@ -615,7 +677,7 @@ export function watch(store: Store, user: string, notices: Notices, failed: (e: 
         await NextTodo.updateDays({ days: JSON.stringify({ ...widgetDays(from, calendars), marks }) });
         labelled = days;
       }
-      const colors = !inCard && JSON.stringify(nativeColors(board, look()));
+      const colors = !inCard && JSON.stringify(nativeColors(board, look(), palette()));
       if (colors && colors !== painted) {
         await NextTodo.updateColors({ colors });
         painted = colors;
@@ -630,8 +692,16 @@ export function watch(store: Store, user: string, notices: Notices, failed: (e: 
     const says = telling(false);
     const again = remindAgain() ?? undefined;
     const time = digestTime(board);
+    const counts = badgeCounts();
+    const now = Date.now();
+    const badge = counts ? badgeFrom(board, counts, now) : [];
+    // Before the handover, which may wait for the system asking for notifications, or fail.
+    if (app === "harmony" && !stopped) {
+      clearTimeout(recount);
+      recount = atNextChange(badge, now, changed);
+    }
     await NextTodo.setReminders({
-      reminders: JSON.stringify(deviceReminders(board, says)),
+      reminders: JSON.stringify(deviceReminders(board, says, { takenOver: app !== "harmony" })),
       digest: JSON.stringify(deviceDigests(board, time, says === "hidden")),
       // Of the plugins as they are now, with the latest `made`: one scheduled meanwhile, by a plugin turned on
       // since the copy above was read, is in the list as its `made` is in the bound.
@@ -641,6 +711,7 @@ export function watch(store: Store, user: string, notices: Notices, failed: (e: 
       again,
       telling: says,
       digestTime: time,
+      badge: JSON.stringify(badge),
     });
   };
   const calendar = () => NextTodo.updateCalendar({ events: JSON.stringify(calendarEvents(store.getView().board, calendarFolders(user))) });
@@ -663,7 +734,11 @@ export function watch(store: Store, user: string, notices: Notices, failed: (e: 
   };
   const waiting = () => timer !== undefined && now();
   const shown = () => {
-    if (document.visibilityState !== "visible") return;
+    // Leaving, what waits to settle is handed over at once: the system may soon freeze the app.
+    if (document.visibilityState !== "visible") {
+      waiting();
+      return;
+    }
     takeOver().catch(failed);
     changed();
   };
@@ -690,6 +765,8 @@ export function watch(store: Store, user: string, notices: Notices, failed: (e: 
     unnoticed();
     document.removeEventListener("visibilitychange", shown);
     clearTimeout(timer);
+    stopped = true;
+    clearTimeout(recount);
     // Saved with the user's own: the native side forgets them should the next session be another
     // account's (docs/design/accounts.md#离线数据).
     await takeOver().catch(failed);
@@ -706,8 +783,11 @@ export const clear = async (made: number, failed: (e: unknown) => void = () => {
   if (app === "ios") return await inTurn(() => NextTodo.clearReminders({ made }));
   const calendar = inTurn(() => NextTodo.clearCalendar()).catch(failed);
   await inTurn(async () => {
-    if (widgetsHere) await NextTodo.clearWidgets();
-    await NextTodo.clearReminders({ made });
+    try {
+      if (widgetsHere) await NextTodo.clearWidgets();
+    } finally {
+      await NextTodo.clearReminders({ made });
+    }
   });
   await calendar;
 };
@@ -721,10 +801,12 @@ export const forget = () => NextTodo.forgetChanges();
  * with the add box focused to add to it, at an hour of the time grid too,
  * `nexttodo://calendar/time/2026-11-26?add&at=09:00`; or
  * the quick add card, `nexttodo://page/<path>`, another page; or in the HarmonyOS app, another app's
- * share, `nexttodo://shared`, into what is next's add box. */
+ * share, `nexttodo://shared`, into what is next's add box; or a plugin's sign-in on another site coming
+ * back, `nexttodo://oauth?…` (docs/design/plugins/runtime.md#登录别的网站). */
 function open(url: string) {
-  const [, kind, id] = /^nexttodo:\/\/(task|home|calendar|page|shared)\/?(.*)$/.exec(url) ?? [];
-  if (kind === "task") navigate(`/?open=${id}`);
+  const [, kind, id] = /^nexttodo:\/\/(task|home|calendar|page|shared|oauth)\/?(.*)$/.exec(url) ?? [];
+  if (kind === "oauth") signedIn(new URL(url).searchParams);
+  else if (kind === "task") navigate(`/?open=${id}`);
   else if (kind === "home") navigate("/");
   else if (kind === "shared") navigate("/?add&shared");
   else if (kind === "calendar") {

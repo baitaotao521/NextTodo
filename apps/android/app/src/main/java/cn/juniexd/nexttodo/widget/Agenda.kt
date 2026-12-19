@@ -26,7 +26,7 @@ import org.json.JSONObject
  * due now; `ready` to do, not waiting for others or its start; `occurrence` the time due now, should it
  * repeat, for completing it. `ended`, it was due then and is done or given up, or that time of it done.
  * Not `mine` in a shared folder, someone else's (docs/design/sharing.md); not `editable` there, only to view.
- * Its `tags`; of those ended, `dropped`, given up rather than done. */
+ * Its `tags`; of those ended, `dropped`, given up rather than done; the `badges` plugins put after its title. */
 data class Entry(
     val id: String,
     val title: String,
@@ -40,10 +40,14 @@ data class Entry(
     val editable: Boolean = true,
     val tags: List<String> = emptyList(),
     val dropped: Boolean = false,
+    val badges: List<Badge> = emptyList(),
 ) {
     /** Whether both are the time due now of a task, the same one. */
     fun same(other: Entry) = !later && !other.later && id == other.id && occurrence == other.occurrence
 }
+
+/** An entry being completed, and where it was in a “一周” widget's lists: with what is overdue (`null`), or on each day. */
+data class Placed(val entry: Entry, val at: Map<LocalDate?, Int>)
 
 /** What is due on `date`; on none, what is overdue. */
 data class Day(val date: LocalDate?, val entries: List<Entry>)
@@ -69,6 +73,8 @@ data class Week(
     /** The tag written with each day: of the tags marked on the month, in the order the settings list them,
      * the first a task due then has (docs/design/tags.md#颜色和日历标记). */
     val marked: Map<LocalDate, String>,
+    /** A plugin's mark on each day it marks, written there unless a tag is (docs/design/plugins/runtime.md). */
+    val pluginMarks: Map<LocalDate, Badge>,
     /** The day the calendars' weeks start on, as the app's settings have it. */
     val weekStart: DayOfWeek,
     val look: Look,
@@ -216,7 +222,7 @@ object Agenda {
     }
 
     /** What the widgets draw of the preferences, but for what they say of the time, as `Widget`'s. */
-    private fun drawn(prefs: SharedPreferences) = Triple(kept(prefs), ended(prefs), prefs.contains(SEQ))
+    private fun drawn(prefs: SharedPreferences) = Triple(kept(prefs), ended(prefs), prefs.contains(SEQ)) to pluginMarks(prefs)
 
     /** Shows `data`, the app's of what `chosen` lets through, in the shape of the `agenda` tool's, as of
      * the change `seq` its copy has, in each widget listing that, as `Widget.show` does its list. Whether
@@ -285,15 +291,16 @@ object Agenda {
         redraw(context)
         val token = Server.token(context) ?: return
         val (from, days) = span(LocalDate.now(), weekStart(prefs(context)))
+        val plugins = Widget.plugins(context)
         for (picked in ids(context).map { Filter.read(Widget.of(context, it)) }.distinct()) {
             val (data, seq) = try {
-                Server.agenda(context, token, from, days, picked)
+                Server.agenda(context, token, from, days, picked, plugins)
             } catch (e: HttpError) {
                 if (e.status == 401) return Widget.ended(context, token)
                 if (e.status == 404 && picked.folders != null) continue
                 throw e
             }
-            update(context) { Server.token(context) == token && Filter.read(it) == picked && keep(it, data.toString(), seq).second }
+            update(context) { Server.token(context) == token && Filter.read(it) == picked && Widget.plugins(context) == plugins && keep(it, data.toString(), seq).second }
         }
     }
 
@@ -307,7 +314,7 @@ object Agenda {
         val prefs = Widget.of(context, id)
         val (overdue, coming) = dated(kept(prefs), today)
         // The clock turned back, what is kept may go on past the days from today.
-        val days = coming.filter { (date, _) -> date.isBefore(today.plusDays(DAYS.toLong())) }
+        val days = coming.filter { (date, _) -> !date.isBefore(today) && date.isBefore(today.plusDays(DAYS.toLong())) }
         val all = listOf(Day(null, overdue)) + days.map { (date, entries) -> Day(date, entries) }
         // The first `MOST` tasks, and the days they are on.
         var left = MOST
@@ -320,46 +327,45 @@ object Agenda {
         val prefs = Widget.of(context, id)
         val ticked = Widget.ticked(context, id)
         val ended = ended(prefs)
-        return week(context, kept(prefs, ticked.map { it.value }), ended, marked(prefs, ended, marks(prefs(context))), ticked, Filter.read(prefs).folder)
+        return week(context, kept(prefs, ticked.map { it.entry }), ended, marked(prefs, ended, marks(prefs(context))), pluginMarks(prefs), ticked, Filter.read(prefs).folder)
     }
 
-    /** What a “一周” widget shows now of what is `stored` and has `ended`, the tags `marked`, with the tasks `ticked` off and
-     * its `title`: from today, or from the start of this week as its look says; the days before today have
-     * what was due then and is open still, which the overdue has. */
-    fun week(context: Context, stored: Kept, ended: Map<LocalDate, List<Entry>>, marked: Map<LocalDate, String>, ticked: List<IndexedValue<Entry>>, title: String?): Week {
+    /** What a “一周” widget shows now of what is `stored` and has `ended`, the tags `marked` and the plugins' marks, with the tasks `ticked` off and
+     * its `title`: from today, or from the start of this week as its look says. */
+    fun week(context: Context, stored: Kept, ended: Map<LocalDate, List<Entry>>, marked: Map<LocalDate, String>, pluginMarks: Map<LocalDate, Badge>, ticked: List<Placed>, title: String?): Week {
         val now = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)
         val today = now.toLocalDate()
         val look = Widget.look(context)
         val start = weekStart(prefs(context))
         val first = if (look.week == "week") today.minusDays(intoWeek(today, start)) else today
-        val (before, coming) = dated(stored, today)
-        // One being completed stays where it was, whatever lists come meanwhile, as in the “接下来” widget.
-        val listed = stored.first + stored.second.flatMap { it.second }
-        val (late, soon) = ticked.filter { (_, t) -> listed.none(t::same) }.sortedBy { it.index }.partition { it.value.due.date.isBefore(today) }
+        val (before, days) = dated(stored, today)
         val overdue = before.toMutableList()
-        for ((i, t) in late) overdue.add(minOf(i, overdue.size), t)
-        val due = coming.associate { (date, entries) -> date to entries.toMutableList() }.toMutableMap()
-        for ((i, t) in soon) due.getOrPut(t.due.date) { mutableListOf() }.let { it.add(minOf(i, it.size), t) }
-        return Week(Server.token(context) != null, (0L..6L).map(first::plusDays), due + overdue.groupBy { it.due.date }, ended, overdue, ticked.map { it.value }, labels(prefs(context)), marked, start, look, Widget.palettes(context), Widget.countdown(context), now, Language.widgetsSpeaking(context), title)
+        val due = days.associate { (date, entries) -> date to entries.toMutableList() }.toMutableMap()
+        // One being completed stays where it was in each list, whatever lists come meanwhile, as in the “接下来” widget.
+        val listed = stored.first + stored.second.flatMap { it.second }
+        val gone = ticked.filter { p -> listed.none(p.entry::same) }.flatMap { p -> p.at.map { (date, i) -> Triple(date, i, p.entry) } }
+        for ((date, i, t) in gone.sortedBy { it.second }) (if (date == null) overdue else due.getOrPut(date) { mutableListOf() }).let { it.add(minOf(i, it.size), t) }
+        return Week(Server.token(context) != null, (0L..6L).map(first::plusDays), due, ended, overdue, ticked.map { it.entry }, labels(prefs(context)), marked, pluginMarks, start, look, Widget.palettes(context), Widget.countdown(context), now, Language.widgetsSpeaking(context), title)
     }
 
-    /** Where `task`'s time `occurrence`, the one due now, is in the “一周” widget `id`'s lists: with what is
-     * overdue, or due on its day. */
-    fun place(context: Context, id: Int, task: String, occurrence: Occurrence?): IndexedValue<Entry>? {
+    /** Where `task`'s time `occurrence`, the one due now, is in the “一周” widget `id`'s lists. */
+    fun place(context: Context, id: Int, task: String, occurrence: Occurrence?): Placed? {
         val week = week(context, id)
-        return (listOf(week.overdue) + week.due.values).firstNotNullOfOrNull { list ->
-            list.withIndex().find { it.value.id == task && !it.value.later && it.value.occurrence == occurrence }
-        }
+        val lists = mapOf<LocalDate?, List<Entry>>(null to week.overdue) + week.due
+        val at = lists.mapValues { (_, list) -> list.indexOfFirst { it.id == task && !it.later && it.occurrence == occurrence } }.filterValues { it >= 0 }
+        return at.entries.firstOrNull()?.let { (date, i) -> Placed(lists.getValue(date)[i], at) }
     }
 
     /** What is `kept`, as of `today`: what is overdue, with what was due on the days before and is open
-     * still, but for the later times of repeating ones; and what is due each day from today. What the
-     * list has as overdue but is not, the clock having been turned back, goes first on its day. */
+     * still, but for the later times of repeating ones, once, a span over several of them too; and what each day
+     * lists, the days before what is open still on them but for the later times, a span due later too. What the list
+     * has as overdue but is not, the clock having been turned back, goes first on its day. */
     private fun dated(kept: Kept, today: LocalDate): Kept {
         val (overdue, ahead) = kept.first.partition { it.due.date.isBefore(today) }
-        val (past, coming) = kept.second.partition { (date, _) -> date.isBefore(today) }
-        val days = (ahead.groupBy { it.due.date }.toList() + coming).groupBy({ it.first }, { it.second }).mapValues { it.value.flatten() }.toSortedMap()
-        return overdue + past.flatMap { (_, entries) -> entries.filter { !it.later } } to days.toList()
+        val days = kept.second.map { (date, entries) -> date to if (date.isBefore(today)) entries.filterNot { it.later } else entries }
+        val all = (ahead.groupBy { it.due.date }.toList() + days).groupBy({ it.first }, { it.second }).mapValues { it.value.flatten() }.toSortedMap()
+        val past = days.filter { (date, _) -> date.isBefore(today) }.flatMap { (_, entries) -> entries.filter { it.due.date.isBefore(today) } }
+        return overdue + past.distinct() to all.toList()
     }
 
     /** What is kept: the tasks overdue, and those due each day; but for those done here, unless
@@ -379,29 +385,38 @@ object Agenda {
 
     /** The tag written with each day, of `marks`, as the app's month has it: the first that a task due then has,
      * as kept, done here or not, a later time of a repeating one on a day gone by too; or one that has `ended`
-     * then, but for one given up. */
+     * then, but for one given up. On the day each time is due, not the others its span covers. */
     private fun marked(prefs: SharedPreferences, ended: Map<LocalDate, List<Entry>>, marks: List<String>): Map<LocalDate, String> {
         val data = JSONObject(prefs.getString(DATA, EMPTY)!!)
-        // A later time is listed as the task is now, due the time before: on the day it is listed with.
-        val due = entries(objects(data.getJSONArray("overdue"))).map { it.due.date to it } +
-            objects(data.getJSONArray("days")).flatMap { d -> entries(objects(d.getJSONArray("tasks"))).map { LocalDate.parse(d.getString("date")) to it } }
-        val gone = ended.flatMap { (day, entries) -> entries.filter { !it.dropped }.map { day to it } }
-        return (due + gone).groupBy({ it.first }, { it.second }).mapNotNull { (day, entries) -> marks.firstOrNull { tag -> entries.any { tag in it.tags } }?.let { day to it } }.toMap()
+        val due = entries(objects(data.getJSONArray("overdue"))) + objects(data.getJSONArray("days")).flatMap { d -> entries(objects(d.getJSONArray("tasks"))) }
+        val gone = ended.values.flatten().filter { !it.dropped }
+        return (due + gone).groupBy { it.due.date }.mapNotNull { (day, entries) -> marks.firstOrNull { tag -> entries.any { tag in it.tags } }?.let { day to it } }.toMap()
     }
+
+    /** The plugins' marks, as kept: the first plugin's on each day (`plugin_marks`), none as kept before there were any. */
+    private fun pluginMarks(prefs: SharedPreferences): Map<LocalDate, Badge> =
+        JSONObject(prefs.getString(DATA, EMPTY)!!).optJSONArray("plugin_marks")?.let(::objects).orEmpty()
+            .associate { LocalDate.parse(it.getString("date")) to Badge(it.getString("text"), it.getString("color")) }
 
     private fun objects(list: JSONArray) = (0 until list.length()).map(list::getJSONObject)
 
-    /** Those `endedOn` a day are due on it, at their time due now: a repeating one's time done there
-     * is listed as the task is now, which may have no time due any more. */
+    /** Those `endedOn` a day: a repeating one's time done there is due on it, at its time due now, as the task is
+     * now, which may have no time due any more, and has no span. A later time is due on its own day, its span moved
+     * with it. */
     private fun entries(list: List<JSONObject>, endedOn: LocalDate? = null) = list.map { t ->
         // Kept before there was a status, one is not to be ticked off until the app or the server writes the data again: it may
         // be waiting, and its time due now is not known.
         val ready = endedOn == null && t.optString("status") == "ready"
-        val due = endedOn?.let { Due(it, t.optJSONObject("due")?.let(Due::from)?.time) } ?: Due.from(t.getJSONObject("due"))
+        val current = t.optJSONObject("due")?.let(Due::from)
+        val due = when {
+            endedOn != null && t.has("done_on") -> Due(endedOn, current?.time)
+            t.has("later_due") -> Due(LocalDate.parse(t.getString("later_due")), current?.time, t.optJSONObject("later_from")?.let(Due::from))
+            else -> Due.from(t.getJSONObject("due"))
+        }
         val tags = t.optJSONArray("tags")?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty()
         // A repeating one's time done is listed as the task is now, which may be given up since.
         val dropped = endedOn != null && t.optString("status") == "dropped" && !t.has("done_on")
-        Entry(t.getString("id"), t.getString("title"), t.getString("folder"), due, t.optBoolean("later"), ready, Occurrence.of(t), endedOn != null, t.optBoolean("mine", true), t.optBoolean("editable", true), tags, dropped)
+        Entry(t.getString("id"), t.getString("title"), t.getString("folder"), due, t.optBoolean("later"), ready, Occurrence.of(t), endedOn != null, t.optBoolean("mine", true), t.optBoolean("editable", true), tags, dropped, Badge.of(t))
     }
 
     /** What the widget `id` shows, each time its data, what is written with the days, the sign-in, the

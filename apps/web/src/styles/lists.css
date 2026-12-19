@@ -1,19 +1,20 @@
 .group-title { margin: 22px 32px 8px; font-size: 13px; font-weight: 600; color: var(--on-surface-variant); display: flex; justify-content: space-between; }
 .group-title.overdue { color: var(--error); }
 .group-title.today { color: var(--warn); }
+.group-title.day { color: var(--primary); }
 /* “接下来”'s groups fold away by their titles (docs/design.md#接下来): taller than the text to take a tap. */
 /* A long folder's path, as “接下来” by folder has, breaks anywhere, leaving the count and the arrow. */
 .fold-title { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 0; margin: -6px 0; overflow-wrap: anywhere; }
 .fold-title .chev { display: inline-flex; flex-shrink: 0; margin-left: auto; transition: transform .2s, color .15s; }
 .fold-title[aria-expanded="false"] .chev { transform: rotate(-90deg); }
-.fold-count { flex-shrink: 0; white-space: nowrap; font-weight: 400; }
+.fold-count { flex-shrink: 0; white-space: nowrap; font-weight: var(--text-weight); }
 @media (hover: hover) { .fold-title:hover .chev { color: var(--on-surface-variant); } }
 .group { margin: 0 16px; background: var(--group-bg); border-radius: 14px; overflow: hidden; position: relative; }
 /* Two cards one after the other, with no title between them, apart all the same. */
 .group + .group { margin-top: 22px; }
 .row { position: relative; display: block; width: 100%; }
-.row + .row::before, .rail-list + .row::before, .rail-note + .rail-list > .row:first-child::before, .row + .fold > div > .row:first-child::before, .fold + .row::before, .unfolded > .row:first-child::before, .unfolded > .reorderable + .row::before, .unfolded > .reorderable > .row:first-child::before, .unfolded > .rail-list > .row:first-of-type::before { content: ""; position: absolute; z-index: 3; top: 0; right: 0; left: var(--sep-left, 52px); height: .5px; background: var(--outline-variant); }
-.row-inner { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 16px; background: var(--group-bg); transition: transform .25s var(--ease), background-color .15s; }
+.row + .row::before, .rail-list + .row::before, .rail-note + .rail-list > .row:first-child::before, .row + .fold > div > .row:first-child::before, .fold + .row::before, .unfolded > .row:first-child::before, .unfolded > .reorderable + .row::before, .unfolded > .reorderable > .row:first-child::before, .unfolded > .rail-list > .row:first-of-type::before { content: ""; position: absolute; z-index: 3; top: 0; right: 0; left: var(--sep-across, var(--sep-left, 52px)); height: .5px; background: var(--outline-variant); }
+.row-inner { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: var(--row-pad-y, 10px) 16px; background: var(--group-bg); transition: transform .25s var(--ease), background-color .15s; }
 .row:active > .row-inner, .row.pressed > .row-inner { background: color-mix(in srgb, var(--group-bg), var(--on-surface) 6%); }
 .row.selected > .row-inner { background: var(--secondary-container); }
 /* Batch operations: the box on the right, the row tinted once chosen; what cannot be chosen fades. */
@@ -34,23 +35,26 @@
 .row:not(.swiping) .swipe-bg { visibility: hidden; }
 /* Sideways is the row's own, to swipe it (docs/ui.md#交互细节); up and down scroll. */
 .row.task { touch-action: pan-y pinch-zoom; }
-.row.swiping .swipe-bg { color: var(--on-primary); }
+/* In the surface's colour, which a plugin's theme had each of these readable on. */
+.row.swiping .swipe-bg { color: var(--surface); }
 .row.swiping .swipe-bg .done { background: var(--primary); }
 .row.swiping .swipe-bg .delete { background: var(--error); }
 .row.swiping .swipe-bg .reschedule { background: var(--warn); }
 .row.swiping .swipe-bg :is(.move, .more) { background: var(--outline); }
 .row.swiping .row-inner { transition: none; }
-:root[data-scheme="dark"] .row.swiping .swipe-bg { color: var(--surface); }
 
-.check { position: relative; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--outline); display: grid; place-items: center; color: transparent; flex: none; background: var(--group-bg); transition: background .2s, border-color .2s, color .15s; }
+.check { position: relative; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--outline); display: grid; place-items: center; place-content: center; color: transparent; flex: none; background: var(--group-bg); transition: background .2s, border-color .2s, color .15s; }
 .check::before { content: ""; position: absolute; inset: -10px; }
 .check.ready { border-color: var(--primary); }
 .check.waiting { border: 2px dashed var(--rail); }
 .check.paused { border-color: var(--rail); color: var(--on-surface-variant); }
 .check.done { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .check.dropped { background: var(--outline); border-color: var(--outline); color: var(--surface); }
-.check.pop { animation: pop .35s var(--ease); }
+.check.pop { animation: pop calc(.35s * var(--pace)) var(--ease); }
+/* Ticked again while its reopening still pops, it pops anew: only another name restarts an animation. */
+.check.done.pop { animation-name: pop-done; }
 @keyframes pop { 40% { transform: scale(1.22); } }
+@keyframes pop-done { 40% { transform: scale(1.22); } }
 @media (hover: hover) { .check.ready:not(:disabled):hover { color: var(--primary); } }
 .check:disabled { cursor: default; }
 .check.lg { width: 30px; height: 30px; }
@@ -62,13 +66,15 @@
 .task-found { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; font-size: 13px; color: var(--on-surface-variant); }
 .task-found .ref-chip { vertical-align: 0; }
 .task-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.task-title { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Whole, however long the title before it. */
+.task-title { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color calc(.3s * var(--pace)); }
+/* Whole, however long the title before them, while they fit in half the row; the rest cut off. */
+.title-badges { flex: none; max-width: 50%; overflow: hidden; white-space: nowrap; }
 .task-step { flex: none; font-size: 13px; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
-.task:is(.waiting, .paused) .task-title { color: var(--on-surface-variant); }
+.task:is(.waiting, .paused, .done-today) .task-title { color: var(--on-surface-variant); }
 /* Others', in the calendar's lists (docs/ui/sharing.md): fainter, but for who is to do them. */
 .task.theirs > .row-inner > :not(.people) { opacity: .55; }
-.task.done .task-title, .task.dropped .task-title { color: var(--outline); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--outline), transparent 40%); }
+.task.done .task-title, .task.dropped .task-title { --strike: color-mix(in srgb, var(--outline), transparent 40%); color: var(--outline); text-decoration: line-through; text-decoration-color: var(--strike); }
+.task-note { display: block; margin-top: 2px; font-size: 13px; color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-meta { display: flex; gap: 10px; margin-top: 2px; font-size: 13px; color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; }
 .task-meta > span { display: inline-flex; align-items: center; gap: 3px; }
 /* The tags, last, give way first (docs/design/tags.md#显示): they shrink before the folder's path does. */
@@ -97,7 +103,7 @@
 .tag-marked { display: inline-flex; margin-right: 6px; vertical-align: -2px; color: var(--primary); }
 /* A group's name among the filter's tags, ticking all of it. */
 .tag-rows .tag-group-row > .row-inner { min-height: 36px; font-size: 13px; color: var(--on-surface-variant); }
-.tag-rows .add-row:disabled > .row-inner { color: var(--on-surface-variant); font-weight: 400; cursor: default; }
+.tag-rows .add-row:disabled > .row-inner { color: var(--on-surface-variant); font-weight: var(--text-weight); cursor: default; }
 /* A task's tags in its details, a long name cut short. */
 .tag-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 10px; border-radius: 8px; background: var(--surface-highest); color: var(--on-surface); font-size: 14px; }
 .tag-chip .tag-dot { width: 8px; height: 8px; }
@@ -116,17 +122,20 @@
 .m-warn { color: var(--warn); font-weight: 500; }
 .task.unlocked > .row-inner { animation: unlock 1.6s ease-out; }
 .task.unlocked .check { animation: ring 1s ease-out; }
-@keyframes unlock { 0%, 30% { background: var(--primary-container); } }
+@keyframes unlock { 0%, 30% { background-color: var(--primary-container); } }
 @keyframes ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary), transparent 30%); } 100% { box-shadow: 0 0 0 12px transparent; } }
 
 /* rail list: the dependency gutter */
 .rail-list { position: relative; }
-.rail-list .row-inner { height: calc(64px * var(--text-scale)); min-height: 0; padding-left: var(--gutter); }
-.rail-list .check { position: absolute; z-index: 2; top: calc(32px * var(--text-scale) - 12px); }
+/* As tall as the rail takes each row: 64, 84 with a line of description (domain/rail.ts). */
+.rail-list .row { --row-h: 64px; }
+.rail-list .row.noted { --row-h: 84px; }
+.rail-list .row-inner { height: calc(var(--row-h) * var(--text-scale)); min-height: 0; padding-left: var(--gutter); }
+.rail-list .check { position: absolute; z-index: 2; top: calc(var(--row-h) / 2 * var(--text-scale) - 12px); }
 .rail { position: absolute; z-index: 1; top: 0; left: 0; pointer-events: none; overflow: visible; transition: opacity .2s; }
-/* A completed task folds away, the rows below moving up; the rail waits for them to settle. */
-.task.leaving { overflow: hidden; animation: fold .3s var(--ease-move) forwards; }
-@keyframes fold { from { height: var(--h); } to { height: 0; opacity: 0; } }
+/* A completed task fades, then folds away, the rows below moving up; the rail waits for them to settle. */
+.task.leaving { overflow: hidden; animation: fold .4s var(--ease-move) forwards; }
+@keyframes fold { from { height: var(--h); } 40% { height: var(--h); opacity: 0; } to { height: 0; opacity: 0; } }
 .rail-list:has(.leaving) .rail { opacity: 0; }
 .rail path { fill: none; stroke: var(--rail); stroke-width: 2; stroke-linecap: round; }
 .rail path.live { stroke: color-mix(in srgb, var(--primary), transparent 35%); }
@@ -204,7 +213,7 @@
 .color-fields { display: flex; gap: 10px; }
 .color-fields label { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; font-size: 13px; color: var(--on-surface-variant); }
 .color-fields label:first-child { flex: 1.8; }
-.color-fields input { width: 100%; min-width: 0; height: 36px; border-radius: 10px; border: 1px solid var(--outline-variant); background: var(--group-bg); padding: 0 8px; font: 400 15px var(--font); color: var(--on-surface); outline: none; font-variant-numeric: tabular-nums; }
+.color-fields input { width: 100%; min-width: 0; height: 36px; border-radius: 10px; border: 1px solid var(--outline-variant); background: var(--group-bg); padding: 0 8px; font: var(--text-weight) 15px var(--font); color: var(--on-surface); outline: none; font-variant-numeric: tabular-nums; }
 .color-fields input:focus { border-color: var(--primary); }
 .folder-glyph { display: inline-flex; flex: none; color: var(--fc-accent, currentColor); }
 /* In a list, where a task's tick is, so that the names start alike. */
@@ -233,6 +242,8 @@
 .note-above b { margin-right: 6px; font-weight: 600; }
 /* Unless it is to be read in full: why updates failed, say, or a device's name. */
 .folder-main > .full { white-space: normal; overflow-wrap: anywhere; }
+/* What a plugin is for, in the lists: two lines at most, the rest on its own page. */
+.folder-main > .two-lines { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .log-more { margin: 4px 8px; }
 /* The calls to the AI models: what each took on the right; opened, all of it under the row. */
 .usage-filter { margin: 0 16px 12px; }
@@ -292,18 +303,21 @@
 @keyframes unfold { from { grid-template-rows: 0fr; opacity: 0; } }
 @keyframes fold-away { to { grid-template-rows: 0fr; opacity: 0; } }
 .empty { margin: 8px 16px; color: var(--on-surface-variant); font-size: 15px; line-height: 1.6; }
+/* A plugin's theme's pictures (ui/theme-art.tsx): over the words, and above the phone's large titles. */
+.empty-art { display: block; max-width: min(160px, 100%); max-height: 160px; margin-bottom: 8px; }
+.header-art { display: block; width: 100%; max-height: 120px; object-fit: contain; }
 
 /* segmented control */
 /* On or off: on in the primary color, the dot on the right. */
-.switch { flex: none; position: relative; width: 44px; height: 26px; border-radius: 13px; background: var(--outline-variant); transition: background .2s; }
+.switch { flex: none; position: relative; width: 44px; height: 26px; border-radius: 13px; background: var(--outline-variant); transition: background calc(.2s * var(--pace)); }
 .switch[data-state="checked"] { background: var(--primary); }
-.switch span { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .2s var(--ease); }
+.switch span { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform calc(.2s * var(--pace)) var(--ease); }
 .switch span[data-state="checked"] { transform: translateX(18px); }
 :where([data-keys]) .switch:focus-visible { box-shadow: 0 0 0 2px var(--group-bg), 0 0 0 4px var(--primary); outline: none; }
 label.row { cursor: pointer; }
 .seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; border-radius: 10px; background: var(--surface-container); }
 /* The thumb under the one picked, of `--n`, slides to it from the one before. */
-.seg::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n)); border-radius: 8px; background: var(--seg-on); box-shadow: var(--shadow-1); transform: translateX(calc(var(--i) * 100%)); transition: transform .25s var(--ease); }
+.seg::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n)); border-radius: 8px; background: var(--seg-on); box-shadow: var(--shadow-1); transform: translateX(calc(var(--i) * 100%)); transition: transform calc(.25s * var(--pace)) var(--ease); }
 .seg button { position: relative; min-height: 30px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--on-surface-variant); display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; transition: color .2s; }
 .seg button[data-state="checked"] { color: var(--on-surface); }
 .seg.sm button { min-height: 26px; font-size: 13px; }
@@ -321,11 +335,10 @@ label.row { cursor: pointer; }
 .desc-fold { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 14px; color: var(--primary); }
 .folder-desc > .desc-fold { margin-top: 2px; }
 .folder-desc .md { padding: 0; font-size: 15px; line-height: 1.6; }
-.folder-desc.writing { border: 1.5px solid var(--primary); border-radius: 10px; overflow: clip; }
+.folder-desc.writing { position: relative; border: 1.5px solid var(--primary); border-radius: 10px; overflow: clip; }
 /* Where the page doesn't scroll, on a computer and with a graph or a plugin's view on a phone, a long one
-   scrolls within a part of its own, the list buttons in sight at its bottom as it is written. */
-:is(.desk, .scroll.fill) .folder-desc { max-height: 40vh; overflow-y: auto; }
-:is(.desk, .scroll.fill) .folder-desc.writing:focus-within .md-tools { position: sticky; bottom: 0; }
+   scrolls within a part of its own. */
+:is(.desk, .scroll.fill) .folder-desc { max-height: 40vh; overflow-y: auto; scroll-padding-bottom: 45px; }
 .folder-desc .md-edit { min-height: 96px; padding: 10px 12px; font-size: 15px; line-height: 1.6; }
 
 /* quick add: a field with its own fill and the buttons beside it, at the bottom as the field grows; in line
@@ -389,15 +402,15 @@ label.row { cursor: pointer; }
 .qa-row-in .qa-btns { padding-top: 5px; min-width: 0; }
 /* AI organizing's text expanded: a page of its own on phones, a large window on computers */
 .editor { position: absolute; z-index: 31; inset: 0; display: flex; flex-direction: column; background: var(--surface-low); padding: var(--safe-top) 0 calc(12px + var(--safe-bottom)); }
-.editor.enter { animation: sheet-in .38s var(--ease); }
-.editor.leave { animation: sheet-out .26s var(--ease-exit) forwards; }
+.editor.enter { animation: sheet-in calc(.38s * var(--pace)) var(--ease); }
+.editor.leave { animation: sheet-out calc(.2s * var(--pace)) var(--ease-exit) forwards; }
 .editor > textarea { flex: 1; min-height: 0; border: 0; background: none; outline: none; resize: none; font-size: 16px; line-height: 1.6; padding: 4px 16px 12px; }
 .editor .staged-list { padding-inline: 16px; }
 .editor-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 0; }
 .editor-foot > :first-child { margin-right: auto; }
 /* The new task page: the details' rows on a scroller of their own, the button to add at the foot; the
    circle to tick as yet faded. */
-.new-task .detail { flex: 1; min-height: 0; overflow-y: auto; }
+.new-task .detail { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-bottom: calc(8px + 45px); }
 .desk .editor.new-task { height: min(720px, 86vh - var(--safe-top) - var(--safe-bottom)); }
 .new-check { opacity: .4; }
 .new-task .editor-foot > :first-child { margin-right: 0; }
@@ -408,7 +421,7 @@ label.row { cursor: pointer; }
 .job.running .job-ic svg { animation: spin 1s linear infinite; }
 .job.failed .job-ic, .job.failed .job-status { color: var(--error); }
 .job.ready .job-status { color: var(--primary); }
-.suggestion-place { flex-shrink: 0; max-width: 45%; margin-left: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.suggestion-place { flex-shrink: 0; max-width: 45%; margin-left: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--text-weight); }
 .suggestion-reason { margin: -2px 32px 8px; font-size: 13px; line-height: 1.5; color: var(--on-surface-variant); }
 .suggestion-part .row-inner { align-items: flex-start; cursor: pointer; }
 .suggestion-part .box { margin-top: 2px; }
@@ -441,6 +454,7 @@ label.row { cursor: pointer; }
 .kept-filters .chip > span { overflow: hidden; text-overflow: ellipsis; }
 /* Its words start where the text above does. */
 .empty .text-btn { margin-top: 4px; padding-left: 0; }
+.empty.spin { display: flex; align-items: center; gap: 6px; }
 .fab { position: absolute; z-index: 4; right: 16px; bottom: calc(var(--tabbar-h) + 16px); height: 56px; border-radius: 16px; padding: 0 20px 0 16px; display: inline-flex; align-items: center; gap: 8px;
   background: var(--primary-container); color: var(--on-primary-container); font-size: 15px; font-weight: 600; box-shadow: inset 0 0 0 100vmax var(--hover), var(--shadow-3); }
 .fab.on { background: var(--primary); color: var(--on-primary); }
@@ -456,20 +470,23 @@ label.row { cursor: pointer; }
 .graph-wrap { position: relative; flex: 1; overflow: hidden;
   --xy-background-pattern-color: color-mix(in srgb, var(--outline-variant), transparent 30%); }
 .graph-defs { position: absolute; width: 0; height: 0; }
-#arrow path, #arrow-hl path { fill: none; stroke: var(--outline); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#arrow path, #arrow-hl path { fill: none; stroke: var(--graph-edge); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #arrow-hl path { stroke: var(--primary); }
 .react-flow__handle { visibility: hidden; }
 /* React Flow turns off pointer events on nodes it has no handlers for; the tasks handle their own. */
 .react-flow__node .node { pointer-events: auto; }
 .react-flow__edge { cursor: pointer; transition: opacity .2s; }
 .react-flow.viewing .react-flow__edge { cursor: default; }
-.react-flow__edge-path { fill: none; stroke: var(--outline); stroke-opacity: .55; stroke-width: 1.6; }
-.react-flow__edge.hl .react-flow__edge-path { stroke: var(--primary); stroke-opacity: 1; stroke-width: 2.2; }
+/* Faded, but where a plugin's theme gives its colour, which was checked as it is. */
+.react-flow__edge-path { fill: none; stroke: var(--graph-edge); stroke-opacity: var(--graph-edge-opacity, .55); stroke-width: var(--edge-w, 1.6); }
+/* React Flow's wide line to click by, unseen: WebKit takes no clicks on it without a stroke of its own. */
+.react-flow__edge-interaction { stroke: transparent; }
+.react-flow__edge.hl .react-flow__edge-path { stroke: var(--primary); stroke-opacity: 1; stroke-width: calc(var(--edge-w, 1.6) + .6); }
 .react-flow__edge.dim { opacity: .2; }
-.node { border-radius: 14px; padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: left;
-  background: var(--group-bg); border: 1px solid var(--outline-variant); color: var(--on-surface); transition: opacity .2s, box-shadow .2s; }
-.node.ready { background: var(--primary-container); color: var(--on-primary-container); border-color: transparent; }
-.node.done, .node.dropped { background: var(--surface-container); border-color: transparent; color: var(--outline); }
+.node { border-radius: var(--node-r, 14px); padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: left;
+  background: var(--graph-waiting); border: 1px solid var(--outline-variant); color: var(--on-surface); transition: opacity .2s, box-shadow .2s; }
+.node.ready { background: var(--graph-ready); color: var(--on-primary-container); border-color: transparent; }
+.node.done, .node.dropped { background: var(--graph-done); border-color: transparent; color: var(--outline); }
 .node.done .n-title, .node.dropped .n-title { text-decoration: line-through; }
 .node.ghost { background: color-mix(in srgb, var(--surface), transparent 20%); border: 1.5px dashed var(--outline); color: var(--on-surface-variant); }
 .node.sel { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--primary); }
@@ -482,11 +499,14 @@ label.row { cursor: pointer; }
 .n-meta, .n-folder { font-size: 12px; display: flex; align-items: center; gap: 3px; opacity: .85; white-space: nowrap; overflow: hidden; }
 .n-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .n-line .people { margin-left: auto; }
-.node { --ring: var(--group-bg); }
-.node.ready { --ring: var(--primary-container); }
-.node.done, .node.dropped { --ring: var(--surface-container); }
+.node { --ring: var(--graph-waiting); }
+.node.ready { --ring: var(--graph-ready); }
+.node.done, .node.dropped { --ring: var(--graph-done); }
 .node.ready .n-meta { opacity: .75; }
-.connect-banner { position: absolute; z-index: 5; top: 8px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 20px;
+/* Dates overdue and due today at their own colour, which a plugin's theme had readable on the nodes. */
+.node .n-meta:is(.overdue, .today) { opacity: 1; }
+/* It says what to tap, and lets the tap through to the node under it. */
+.connect-banner { position: absolute; z-index: 5; top: 8px; pointer-events: none; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 20px;
   background: var(--inverse-surface); color: var(--inverse-on-surface); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: var(--shadow-3); }
 
 /* A plugin's place (docs/ui/plugins.md): its frame takes the room given it. */
@@ -494,8 +514,10 @@ label.row { cursor: pointer; }
 .plugin-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: transparent; }
 /* What a plugin's dropdown (nt.ui.choose) hangs from: its element's place on the page, unseen. */
 .choose-at { position: fixed; opacity: 0; pointer-events: none; }
-/* A panel's room above and below on what it shows, none while that is nothing. */
-.plugin-panel { padding: 0 16px; }
+/* A panel's room on the sides, and above and below on what it shows, none while that is nothing. Its frame reaches
+   across the room on the sides, and its page keeps it all (look.ts), for what is drawn out into it: cards' edges and
+   shadows, cards edge to edge. */
+.plugin-panel { --panel-x: 16px; --panel-y: 12px; padding: 0 var(--panel-x); }
 /* A plugin's screenshots on its page, in a row scrolled sideways, and its README, read rather than written. */
 .plugin-shots { position: relative; margin: 0 16px 12px; }
 .plugin-shots > div { display: flex; gap: 8px; overflow-x: auto; }
@@ -513,10 +535,17 @@ label.row { cursor: pointer; }
 .plugin-readme .folded .md { max-height: calc(14px + 6.6em); overflow: hidden; }
 .plugin-readme .cut .md { mask-image: linear-gradient(#000 calc(100% - 24px), transparent); }
 .plugin-readme > .desc-fold { margin: 0 16px 12px; }
-.panel-scroll .plugin-panel { padding: 0 12px; }
-.plugin-panel > .plugin-frame, .plugin-panel > .plugin-failed { margin: 12px 0; }
-.plugin-panel > .plugin-frame { display: block; max-height: 50vh; }
-.plugin-panel > .plugin-frame[data-empty] { margin: 0; }
+.plugin-panel > .plugin-failed { margin: var(--panel-y) 0; }
+.plugin-panel > .plugin-frame { display: block; width: calc(100% + 2 * var(--panel-x)); max-height: 50vh; margin: 0 calc(-1 * var(--panel-x)); }
 .plugin-icon { display: inline-block; flex: none; width: var(--size); height: var(--size); background: currentColor; mask: var(--icon) center / contain no-repeat; }
 .plugin-failed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; flex: 1; padding: 24px 16px; color: var(--on-surface-variant); }
 .plugin-failed-actions { display: flex; gap: 8px; }
+
+/* The recap view of “已完成” (docs/ui/recap.md). */
+.recap > .seg { margin: 10px 16px 0; }
+.recap > .seg button { padding: 0 2px; white-space: nowrap; }
+.recap-sum { margin: 0 32px; font-size: 13px; color: var(--on-surface-variant); }
+.recap-title > span { white-space: nowrap; }
+.recap-days { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+/* A count by its icon in a line of small print (plugins' downloads and stars), not broken across lines. */
+.count { display: inline-flex; align-items: center; gap: 2px; vertical-align: bottom; white-space: nowrap; }

@@ -3,6 +3,7 @@
 
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Release } from "./changelog";
+import { newer } from "./updates";
 
 beforeEach(() => {
   localStorage.clear();
@@ -34,20 +35,36 @@ test("a device opening the app for the first time is told of none, signed in to 
   expect(unseen()).toBeNull();
 });
 
-test("the changes of several releases are listed by kind, new features first, the latest release first in each", async () => {
+test("the changelogs in both languages tell of the same releases on the same days, each change under the same kind and area", async () => {
+  const { HEADINGS, parse } = await open({});
+  const places = (changelog: string, { kinds, areas }: (typeof HEADINGS)["zh"]) =>
+    parse(changelog).map(({ version, date, changes }) => ({
+      version,
+      date,
+      // None only for releases from before areas.
+      changes: changes.map((c) => ({ kind: kinds.indexOf(c.kind), area: !c.area && newer("1.0.822", version) ? "" : areas.indexOf(c.area) })),
+    }));
+  const zh = places((await import("../../../CHANGELOG.md?raw")).default, HEADINGS.zh);
+  const en = places((await import("../../../CHANGELOG.en.md?raw")).default, HEADINGS.en);
+  expect(en).toEqual(zh);
+  expect([...zh, ...en].flatMap((r) => r.changes).filter(({ kind, area }) => kind < 0 || area === -1)).toEqual([]);
+});
+
+test("the changes of several releases are listed by kind, then by area in its order, those of no area last, the latest release first in each", async () => {
   const { byKind } = await open({});
-  const release = (version: string, changes: [string, string][]): Release => ({
+  const release = (version: string, changes: [string, string, string][]): Release => ({
     version,
     date: "",
-    changes: changes.map(([kind, text]) => ({ kind, text, version })),
+    changes: changes.map(([kind, area, text]) => ({ kind, area, text, version })),
   });
   const listed = byKind([
-    release("0.1.3", [["修复", "c"]]),
-    release("0.1.2", [["新功能", "a"], ["改进", "b"], ["修复", "d"]]),
+    release("1.0.3", [["修复", "提醒", "c"], ["新功能", "插件", "e"]]),
+    release("1.0.2", [["新功能", "事项", "a"], ["改进", "日历", "b"], ["修复", "提醒", "d"]]),
+    release("0.1.9", [["新功能", "", "f"]]),
   ]);
-  expect(listed.map(({ kind, changes }) => [kind, changes.map((c) => `${c.text} ${c.version}`)])).toEqual([
-    ["新功能", ["a 0.1.2"]],
-    ["改进", ["b 0.1.2"]],
-    ["修复", ["c 0.1.3", "d 0.1.2"]],
+  expect(listed.map(({ kind, count, areas }) => [kind, count, areas.map(({ name, changes }) => [name, changes.map((c) => `${c.text} ${c.version}`)])])).toEqual([
+    ["新功能", 3, [["事项", ["a 1.0.2"]], ["插件", ["e 1.0.3"]], ["", ["f 0.1.9"]]]],
+    ["改进", 1, [["日历", ["b 1.0.2"]]]],
+    ["修复", 2, [["提醒", ["c 1.0.3", "d 1.0.2"]]]],
   ]);
 });

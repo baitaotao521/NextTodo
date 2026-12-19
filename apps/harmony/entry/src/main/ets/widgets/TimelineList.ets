@@ -1,8 +1,8 @@
 import { resourceManager } from '@kit.LocalizationKit';
 import { Colors } from './Colors';
-import { isoDay, overdue } from './Due';
+import { day, isoDay, overdue } from './Due';
 import { scaleOf, signedIn, titleOf, toneOf } from './Frame';
-import { AppKept, Card, Entry } from './Kept';
+import { AppKept, Card, Entry, timeDue } from './Kept';
 import { Ticked } from './NextList';
 import { Block, BlockTone, CardView, TimeRow } from './View';
 import { dueOn, heads, lists, weekDates } from './WeekList';
@@ -21,7 +21,39 @@ function stateOf(e: Entry, now: Date): number {
   return e.later === true ? LATER : overdue(e.due, now) ? OVERDUE : e.status === 'ready' ? READY : WAITING;
 }
 
-const hourOf = (e: Entry): number => parseInt((e.due.time ?? '00').slice(0, 2), 10);
+const minutesOf = (time: string): number => parseInt(time.slice(0, 2), 10) * 60 + parseInt(time.slice(3, 5), 10);
+
+/** Of `e`, listed on `date`, the hours of that day it is drawn in, as Android's `hoursOf`
+ * (docs/android/widgets.md#时间轴): the one it is due in; of a span within a day, those it overlaps, cut at midnight
+ * where it goes on from the day before or into the next; none on the day a span ends at its midnight. None at all
+ * for one drawn in the row of whole days: of dates, or a span of a day or more. */
+function hoursOf(e: Entry, date: string): number[] | undefined {
+  const due = timeDue(e);
+  const time = due.time;
+  if (time === undefined) {
+    return undefined;
+  }
+  const from = due.from;
+  if (from === undefined) {
+    return [Math.floor(minutesOf(time) / 60)];
+  }
+  if (from.time === undefined) {
+    return undefined;
+  }
+  if (date === due.date && time === '00:00') {
+    return [];
+  }
+  const days = Math.round((day(due.date).getTime() - day(from.date).getTime()) / 86_400_000);
+  if (days * 1440 + minutesOf(time) - minutesOf(from.time) >= 1440) {
+    return undefined;
+  }
+  const hours: number[] = [];
+  const last = date === due.date ? Math.floor((minutesOf(time) - 1) / 60) : 23;
+  for (let h = date === from.date ? Math.floor(minutesOf(from.time) / 60) : 0; h <= last; h++) {
+    hours.push(h);
+  }
+  return hours;
+}
 
 /** The block of `entries` in a cell, `lines` at most: one's title, or how many. */
 function blockOf(entries: Entry[], kept: AppKept, say: resourceManager.ResourceManager, now: Date, lines: number): Block {
@@ -59,12 +91,12 @@ export function timelineView(id: string, card: Card, kept: AppKept, say: resourc
   const today = isoDay(now);
   const l = lists(id, kept, now, ticking);
   const dates = weekDates(kept, now);
-  const due = dates.map((date) => dueOn(l, date, today));
-  const allDay = due.map((entries) => entries.filter((e) => e.due.time === undefined));
-  const timed = due.map((entries) => entries.filter((e) => e.due.time !== undefined));
+  const due = dates.map((date) => dueOn(l, date));
+  const allDay = due.map((entries, i) => entries.filter((e) => hoursOf(e, dates[i]) === undefined));
+  const timed = due.map((entries, i) => entries.filter((e) => hoursOf(e, dates[i]) !== undefined));
   // A card's list opens at its top, and can't be scrolled to now as the app's: from the morning, or earlier
   // for what is due then, to the evening, or later; with the hour now.
-  const hours = [...timed.flat().map(hourOf), now.getHours()];
+  const hours = [...timed.flatMap((entries, i) => entries.flatMap((e) => hoursOf(e, dates[i]) ?? [])), now.getHours()];
   const rows: TimeRow[] = [];
   if (allDay.some((entries) => entries.length > 0)) {
     rows.push({
@@ -78,7 +110,7 @@ export function timelineView(id: string, card: Card, kept: AppKept, say: resourc
       label: `${hour}:00`,
       hour: `${hour}`.padStart(2, '0') + ':00',
       now: hour === now.getHours(),
-      cells: timed.map((entries) => entries.filter((e) => hourOf(e) === hour))
+      cells: timed.map((entries, i) => entries.filter((e) => (hoursOf(e, dates[i]) ?? []).includes(hour)))
         .map((entries) => entries.length > 0 ? blockOf(entries, kept, say, now, 2) : null),
     });
   }

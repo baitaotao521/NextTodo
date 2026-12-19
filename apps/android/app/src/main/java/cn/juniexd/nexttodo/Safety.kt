@@ -2,7 +2,7 @@ package cn.juniexd.nexttodo
 
 import android.content.Context
 
-/** For the plugins' safe mode (docs/design/plugins.md#出错和安全模式): the app's pages that got stuck or whose
+/** For the plugins' safe mode (docs/design/plugins/fallback.md#出错和安全模式): the app's pages that got stuck or whose
  * renderer went, by the ids they go by. The page notes the plugins it runs while in front, and a note its
  * page didn't take away pauses them at the next start; but the page can't tell a stuck or crashed page from
  * one killed while fine, swiped away from the recent apps, where it runs on, visible and unaware. So the app

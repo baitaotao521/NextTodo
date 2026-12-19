@@ -7,8 +7,8 @@ import { type RefObject, useEffect, useRef } from "react";
 import type { Task } from "../api/types/Task";
 import type { Board } from "../domain/board";
 import { minutesOf, timeAt } from "../domain/dates";
-import { shifted } from "../domain/repeat";
-import { type Drawn, resized, spanOf } from "../domain/timegrid";
+import { plus, shifted } from "../domain/repeat";
+import { type Block, type Drawn, resized, spanOf } from "../domain/timegrid";
 import { edgeStep, hearDrags, scrollerOf, SLOP } from "./drag";
 
 /** How near the calendar's side, and how long there, turns the page. */
@@ -25,19 +25,32 @@ export const across = (from: number, to: number) => ({ top: `calc(${from} * var(
 /** Whether `t` may be dragged in the calendar. */
 export const movable = (board: Board, t: Task) => t.done_at === null && !t.dropped && !!t.due && board.editable(t.folder_id);
 
-/** What a block on the time grid of `t` as it is now goes by, due at a time: a start that day at a time,
- * also one no earlier than the due time, which the block is not drawn from. None starting another day:
- * its block is not drawn from its start. */
-const drawn = (t: Task): Drawn | undefined =>
-  t.due?.time && (!t.start || t.start === t.due.date) ? { time: t.due.time, ...(t.start && t.start_time && { start: t.start_time }) } : undefined;
+/** What a block on the time grid of `t` as it is now goes by, due at a time, the `part` of its span it is:
+ * from the start of its span within a day. None for a span of a day or more, which is not in the half hours. */
+const drawn = (t: Task, part: Block["part"]): Drawn | undefined => {
+  const d = t.due;
+  const f = d?.from;
+  if (!d?.time) return undefined;
+  const opens = t.start === d.date && t.start_time ? { opens: t.start_time } : {};
+  if (!f) return { time: d.time, ...opens };
+  if (!f.time) return undefined;
+  if (f.date === d.date) return { time: d.time, start: f.time, ...opens };
+  return part && { time: d.time, ...(part === "head" && { start: f.time }), part, ...opens };
+};
 
-/** Whether `t`'s block on the time grid may be made longer or shorter. */
-export const sizable = (board: Board, t: Task) => movable(board, t) && !!drawn(t);
+/** Whether the block of `t` on the time grid, the `part` of its span it is, may be made longer or shorter. */
+export const sizable = (board: Board, t: Task, part: Block["part"]) => movable(board, t) && !!drawn(t, part);
 
-/** Whether `now` changed elsewhere since it was `was` in a way that what was dragged would undo: its start
- * or due time moved, or done once more. */
+/** Whether `now` changed elsewhere since it was `was` in a way that what was dragged would undo: its due
+ * date or time, its span's start or when it can be done from moved, or done once more. */
 const moved = (now: Task, was: Task) =>
-  now.due?.date !== was.due?.date || now.due?.time !== was.due?.time || now.start !== was.start || now.start_time !== was.start_time || now.completions?.count !== was.completions?.count;
+  now.due?.date !== was.due?.date ||
+  now.due?.time !== was.due?.time ||
+  now.due?.from?.date !== was.due?.from?.date ||
+  now.due?.from?.time !== was.due?.from?.time ||
+  now.start !== was.start ||
+  now.start_time !== was.start_time ||
+  now.completions?.count !== was.completions?.count;
 
 export interface CalendarDrag {
   /** The task an element's `data-task` names, if it may be dragged. */
@@ -46,8 +59,8 @@ export interface CalendarDrag {
   turn(by: number): void;
   /** Let go on `date`: at `time`, with none for `null`, as it was for none given. */
   drop(t: Task, date: string, time?: string | null): void;
-  /** Dragged at an edge: to start at `start` and be due at `due`, on its day. */
-  resize(t: Task, start: string, due: string): void;
+  /** Dragged at an edge: its span to start at `start` (as it does for none) and be due at `due`, on their days. */
+  resize(t: Task, start: string | undefined, due: string): void;
 }
 
 /** Drags in `page` what has a `data-task` to what has a `data-day`: a day of the time grid (`.tg-col`)
@@ -84,6 +97,8 @@ export function useCalendarDrag(page: RefObject<HTMLElement | null>, drag: Calen
       following: number;
       /** For a bar across days, the day it was taken by: moved as many days as the pointer is. */
       by?: string;
+      /** A bar in the time grid's row of whole days, which moves along that row alone, its times kept. */
+      whole: boolean;
     } | null = null;
 
     // Whether the details lying over the middle cover a point (docs/ui.md#布局): no day there, nor a side,
@@ -101,7 +116,7 @@ export function useCalendarDrag(page: RefObject<HTMLElement | null>, drag: Calen
       const s = l!;
       s.ghost.style.transform = `translate(${s.x - s.grab.x}px, ${s.y - s.grab.y}px)`;
       const on = dayAt(s.x, s.y);
-      const column = on?.classList.contains("tg-col") ? on : null;
+      const column = !s.whole && on?.classList.contains("tg-col") ? on : null;
       if (on !== s.on) {
         if (s.on) delete s.on.dataset.drop;
         if (on && !column) on.dataset.drop = "";
@@ -165,10 +180,17 @@ export function useCalendarDrag(page: RefObject<HTMLElement | null>, drag: Calen
           const slots = Math.max(1, Math.round(box.height / half));
           const from = Math.round((box.top - grid.top) / half);
           const at = (slot: number) => minutesOf(due) + (slot - from) * 30;
-          placed = { slots, last: Math.min(SLOTS - slots, from + Math.floor((DAY - 1 - minutesOf(due)) / 30)), at };
+          // Due by 23:59 that day, but for a span, which may come to end the next.
+          const last = task.due?.from ? SLOTS - slots : Math.min(SLOTS - slots, from + Math.floor((DAY - 1 - minutesOf(due)) / 30));
+          placed = { slots, last, at };
         }
-        const by = row.classList.contains("tg-span") ? dayAt(x, y)?.dataset.day : undefined;
-        l = { task, row, ghost, grab: { x: x - box.left, y: y - box.top }, held: held ? { x, y } : null, ...placed, x, y, on: null, frame: null, side: 0, following: 0, by };
+        // The day it was taken by, for a span moved as many days as the pointer is: under it on a bar, else the day
+        // it is drawn or listed on (`data-on`, the calendar's list of the day, not a place to drop on); none for
+        // one overdue, moved to the day it is dropped on.
+        const listed = row.closest<HTMLElement>("[data-day], [data-on]");
+        const by = row.classList.contains("tg-span") ? dayAt(x, y)?.dataset.day : (listed?.dataset.day ?? listed?.dataset.on);
+        const whole = !!row.closest(".tg-allday .tg-span");
+        l = { task, row, ghost, grab: { x: x - box.left, y: y - box.top }, held: held ? { x, y } : null, ...placed, x, y, on: null, frame: null, side: 0, following: 0, by, whole };
         aim();
         l.following = requestAnimationFrame(follow);
       },
@@ -193,8 +215,11 @@ export function useCalendarDrag(page: RefObject<HTMLElement | null>, drag: Calen
         // Done, given up or moved meanwhile, elsewhere: the time lifted is gone.
         const now = latest.current.can(s.task.id);
         if (!drop || !s.on || !now || moved(now, s.task)) return;
-        const day = s.by && now.due ? shifted(now.due.date, s.by, s.on.dataset.day!) : s.on.dataset.day!;
-        const at = s.slot !== undefined ? timeAt(s.at(s.slot)) : "allday" in s.on.dataset ? null : undefined;
+        const on = s.by && now.due ? shifted(now.due.date, s.by, s.on.dataset.day!) : s.on.dataset.day!;
+        // A span moved in the half hours may come to end on another day, its piece kept within its day.
+        const minutes = s.slot !== undefined ? s.at(s.slot) : 0;
+        const day = plus(on, Math.floor(minutes / DAY));
+        const at = s.slot !== undefined ? timeAt(minutes - Math.floor(minutes / DAY) * DAY) : "allday" in s.on.dataset && !s.whole ? null : undefined;
         // Put back where it was, it stays as it is: one due some days after its prerequisites, too.
         if (day === now.due?.date && (at === undefined || (at ?? undefined) === now.due.time)) return;
         latest.current.drop(now, day, at);
@@ -234,7 +259,7 @@ export function useCalendarDrag(page: RefObject<HTMLElement | null>, drag: Calen
     const aimSize = (s: NonNullable<typeof sizing>) => {
       const column = s.frame.parentElement!.getBoundingClientRect();
       s.to = resized(s.drawn, s.edge, Math.round(((s.y - column.top) / column.height) * SLOTS));
-      Object.assign(s.frame.style, across(...spanOf(s.to ? { time: s.to.due, start: s.to.start } : s.drawn)));
+      Object.assign(s.frame.style, across(...spanOf(s.to ? { ...s.drawn, time: s.to.due, start: s.to.start ?? s.drawn.start } : s.drawn)));
     };
     const followSize = () => {
       const s = sizing!;
@@ -249,7 +274,7 @@ export function useCalendarDrag(page: RefObject<HTMLElement | null>, drag: Calen
       if (!edge || !e.isPrimary || e.button !== 0 || sizing || l) return;
       const block = edge.closest<HTMLElement>("[data-task]")!;
       const task = latest.current.can(block.dataset.task!);
-      const at = task && drawn(task);
+      const at = task && drawn(task, block.dataset.part as Block["part"]);
       // On a phone, once held: an edge is too thin to find under a finger, which scrolls the grid there.
       if (!at || (e.pointerType !== "mouse" && !("sizing" in block.dataset))) return;
       // Not a press that lifts the block too, nor one that scrolls or swipes.

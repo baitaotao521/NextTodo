@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { Task } from "../api/types/Task";
 import { Board } from "./board";
 import notes from "../../../../fixtures/notes.json";
-import { HIDDEN, digestText, digests, noteOf, reminders } from "./reminders";
+import { HIDDEN, deviceReminders, digestText, digests, noteOf, reminders } from "./reminders";
 
 /** The user whose data it is. */
 const ME = "019a4b2c-0000-7000-8000-0000000000ee";
@@ -63,7 +63,7 @@ test("reminders come at the times set, for the user's pending tasks, earliest fi
         { id: bob, username: "bob", display_name: "Bob" },
         { id: ME, username: "me", display_name: "我" },
       ],
-      prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [],
+      prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [],
     },
     { today: "2026-11-03" },
     ME,
@@ -83,13 +83,13 @@ test("reminders come at the times set, for the user's pending tasks, earliest fi
   expect(new Set(reminders(board, "hidden").map((r) => `${r.title}|${r.body}`))).toEqual(new Set([`${HIDDEN}|`]));
 });
 
-test("reminders by the start and at times of their own: one at each moment, saying the due date, else the start; a repeating task's at a time of its own is of none of its times", () => {
+test("reminders by when it can be done from and at times of their own: one at each moment, saying the due date, else when it can be done from; a repeating task's at a time of its own is of none of its times", () => {
   const weekly = { every: 1, unit: "week", from: "due" } as const;
   const board = new Board(
     {
       folders: [],
       tasks: [
-        // The due date's day before at 07:00 and the start's own day at 07:00 are one moment.
+        // The due date's day before at 07:00 and the 07:00 of the day it can be done from are one moment.
         task(1, { start: "2026-11-04", start_time: "08:00", start_reminders: [{ before: 30 }, { days: 0, time: "07:00" }], due: { date: "2026-11-05", time: "18:00", reminders: [{ days: 1, time: "07:00" }] } }),
         task(2, { remind_at: [{ date: "2026-11-06", time: "10:00" }] }),
         task(3, { due: { date: "2026-11-07", time: "12:00", reminders: [{ before: 0 }], repeat: weekly }, remind_at: [{ date: "2026-11-06", time: "09:00" }, { date: "2026-11-07", time: "12:00" }] }),
@@ -100,19 +100,19 @@ test("reminders by the start and at times of their own: one at each moment, sayi
       completions: [],
       attachments: [], ai_jobs: [],
       shares: [],
-      people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [],
+      people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [],
     },
     { today: "2026-11-03" },
     ME,
   );
   expect(reminders(board, "brief").map((r) => [r.task.number, r.at.getDate(), r.at.getHours(), r.at.getMinutes(), r.body, r.completable, r.occurrence !== undefined])).toEqual([
     [1, 4, 7, 0, "明天 18:00 截止", true, false],
-    [1, 4, 7, 30, "今天 08:00 开始", true, false],
+    [1, 4, 7, 30, "今天 08:00 起可做", true, false],
     [3, 6, 9, 0, "明天 12:00 截止", false, false],
     [2, 6, 10, 0, "", true, false],
     // With one by the due date: still of none of its times.
     [3, 7, 12, 0, "今天 12:00 截止", false, false],
-    [4, 7, 20, 0, "明天开始", true, false],
+    [4, 7, 20, 0, "明天起可做", true, false],
     [5, 9, 8, 0, "今天 12:00 截止", false, false],
     [5, 9, 12, 0, "今天 12:00 截止", true, true],
   ]);
@@ -120,7 +120,7 @@ test("reminders by the start and at times of their own: one at each moment, sayi
 
 test("a daily digest each day from yesterday to a week on lists the open tasks due by then, earliest first, unless there are none", () => {
   const board = (tasks: Task[]) =>
-    new Board({ folders: [], tasks, dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [] }, { today: "2026-11-03" }, ME);
+    new Board({ folders: [], tasks, dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [] }, { today: "2026-11-03" }, ME);
   const tasks = [
     task(1, { title: "交房租", due: { date: "2026-11-03", time: "18:00" } }),
     task(2, { title: "还花呗", due: { date: "2026-11-01" } }), // overdue
@@ -152,4 +152,26 @@ test("a daily digest each day from yesterday to a week on lists the open tasks d
 // The server says the same of the description for the device to show (crates/core/tests/notes.rs).
 test.each(notes)("a reminder shows the first line of the description with words on it, without its Markdown marks: $name", ({ description, note }) => {
   expect(noteOf(description)).toBe(note ?? undefined);
+});
+
+test("on HarmonyOS a task's reminder put off elsewhere goes once its next one has come, as the next takes over, though that one was seen", () => {
+  const at = (time: string) => new Date(`2026-11-03T${time}`).getTime();
+  const board = (handle: { at: number; until?: number }) =>
+    new Board(
+      {
+        folders: [],
+        tasks: [task(1, { remind_at: [{ date: "2026-11-03", time: "10:00" }, { date: "2026-11-03", time: "10:05" }] })],
+        dependencies: [], completions: [], attachments: [], ai_jobs: [], shares: [], people: [], prefs: {}, plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [],
+        reminder_handles: [{ task: task(1, {}).id, ...handle }],
+      },
+      { today: "2026-11-03" },
+      ME,
+    );
+  const listed = (b: Board, now: number, takenOver?: boolean) => deviceReminders(b, "brief", { now, takenOver }).map((r) => [new Date(r.at).getMinutes(), r.until && new Date(r.until).getHours()]);
+  const putOff = board({ at: at("10:00"), until: at("11:00") });
+  expect(listed(putOff, at("10:04"), false)).toEqual([[0, 11], [5, undefined]]);
+  expect(listed(putOff, at("10:06"), false)).toEqual([[5, undefined]]);
+  // Elsewhere each reminder is listed, the one taken over no longer put off.
+  expect(listed(putOff, at("10:06"))).toEqual([[0, undefined], [5, undefined]]);
+  expect(listed(board({ at: at("10:05") }), at("10:06"), false)).toEqual([]);
 });

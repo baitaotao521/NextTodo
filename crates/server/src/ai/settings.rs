@@ -536,7 +536,7 @@ pub async fn test(State(st): State<AppState>, auth: Auth, Json(mut input): Json<
     };
     let test = |at, model, answer: &Result<Reply, Failure>, took, error| {
         let spent = answer.as_ref().map_or_else(|f| f.spent, |r| r.spent);
-        usage::Call { at, kind: usage::Kind::Test, model, spent, took, error }
+        usage::Call { at, kind: usage::Kind::Test, plugin: None, model, spent, took, error }
     };
     let mut calls = vec![test(at, model.clone(), &answer, took, (!result.ok).then(|| result.message.clone()))];
     if let Some((seen, seen_took)) = &seen {

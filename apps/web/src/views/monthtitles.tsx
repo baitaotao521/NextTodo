@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useView } from "../session";
 import { cmp } from "../domain/board";
 import { day, monthDay } from "../domain/dates";
-import { type Block, fit, laneSpans, spansBetween, weekBlocks } from "../domain/timegrid";
+import { type Block, crossing, fit, laneSpans, spansBetween, weekBlocks } from "../domain/timegrid";
 import { useCalendarShows } from "../next-filter";
 import { useMarked } from "./tags";
 import { useWide } from "../ui/hooks";
@@ -78,17 +78,19 @@ export function MonthTitles({
     return () => watch.disconnect();
   }, [fill, weeks]);
   const room = fill ? (fits.weeks === weeks ? fits.lines : 1) : precise ? 4 : 3;
-  // Drawn across the days they start and are due on, a line left in each day for its own or how many more.
-  const spans = shows.spans ? spansBetween(board, days[0], days[days.length - 1], now, shows) : [];
-  const across = new Set(spans.map((s) => `${keyOf(s.block)} ${s.to}`));
+  // Drawn across the days they start and are due on, a line left in each day for its own or how many more: none
+  // where a day has room for that line only, which would say “+1” on each day instead.
+  const barred = room > 1;
+  const spans = barred ? spansBetween(board, days[0], days[days.length - 1], now, shows, true) : [];
   const { lanes, over } = laneSpans(spans, days, room - 1);
   return (
     <div ref={grid} className="cal-titles">
       {days.map((d, i) => {
         const due = blocks.get(d)!;
         // Those still to do first, ended ones after; those with a time first, as the agenda has them.
+        // Of a span across days, the bar alone; a time it was done is on the day that time was due.
         const list = due
-          .filter((b) => !across.has(`${keyOf(b)} ${d}`))
+          .filter((b) => !(barred && !b.record && b.task.due && crossing(b.task.due)))
           .sort((a, b) => Number(ended(a)) - Number(ended(b)) || cmp(a.time ?? "24:00", b.time ?? "24:00"));
         const bars = lanes.get(d)!;
         const hidden = over.get(d) ?? 0;

@@ -5,7 +5,7 @@ import type { Occurrence } from "../api/types/Occurrence";
 import type { Op } from "../api/types/Op";
 import type { Repeat } from "../api/types/Repeat";
 import type { Task } from "../api/types/Task";
-import { formatDue, nthWeekday } from "./dates";
+import { formatDue, minutesOf, nthWeekday, timeAt } from "./dates";
 import type { Region } from "../api/types/Region";
 import { holidayIn, regionName } from "./holidays";
 import { dayName, dayOf, lunarDate, monthName, monthOf, monthOn } from "./lunar";
@@ -36,12 +36,15 @@ export const WORKDAYS = [1, 2, 3, 4, 5];
 /** The due date after `due`, the task done `today` (both `YYYY-MM-DD`): a step on from the start,
  * or as many as it takes to reach today, so that the times missed are made up for at once and today's
  * is still to do. On some days of the week or month, a step is to the next
- * of them: later that week or month, or in the first one `every` on. Moved this time only, it steps
+ * of them: later that week or month, or in the first one `every` on; counted from the day done, from
+ * `due` if done before it. Moved this time only, it steps
  * on from the day it was moved from, past `due`. Null when that was the last
  * time: the next is after `until`, past the year 9999, which dates don't go beyond, or past the lunar
  * calendar's table for a repeat by it. As `Repeat::next` in Rust. */
 export function nextDue(r: Repeat, due: string, today: string): string | null {
-  const [y, m, d] = (r.from === "due" ? (r.moved_from ?? due) : today).split("-").map(Number);
+  // Done early, the first of the days from today on may be this very time again.
+  const from = r.from === "due" ? (r.moved_from ?? due) : (r.days || r.legal) && due > today ? due : today;
+  const [y, m, d] = from.split("-").map(Number);
   // The day `day` of the month `k` months on, or its last day if it has none.
   const inMonth = (k: number, day: number) => {
     const months = y * 12 + m - 1 + k;
@@ -121,14 +124,32 @@ export function nextStart(due: Due, start: string, startTime: string | undefined
 
 /** `due` the `next` time, no longer moved. As `Due::moved_on` in Rust. */
 export function movedOn(due: Due, next: string): Due {
-  if (!due.repeat?.moved_from) return { ...due, date: next };
+  const moved = moveTo(due, next);
+  if (!due.repeat?.moved_from) return moved;
   const { moved_from: _, ...repeat } = due.repeat;
-  return { ...due, date: next, repeat };
+  return { ...moved, repeat };
 }
 
-/** Whether a repeating task was done `today` and is next due after it: catching up on a time missed
- * leaves it due today still, today's time to do (docs/design/repeat.md#重复). */
-export const doneToday = (t: Task, today: string) => t.completions?.last === today && (t.due?.date ?? "") > today;
+/** `due` due on `date`, its span starting as long before it. As `Due::move_to` in Rust. */
+export const moveTo = (due: Due, date: string): Due =>
+  due.from ? { ...due, date, from: { ...due.from, date: shifted(due.from.date, due.date, date) } } : { ...due, date };
+
+/** When `due`'s span starts as the whole span is moved, due on `date` at `time` (none for a date alone): as
+ * many days, and minutes while both have a time; losing its time, gone on the day it is then due, else
+ * keeping its day; getting one, starting at it (docs/design/dates.md#时段, docs/ui/drag.md). */
+export function fromMoved(due: Due, date: string, time: string | undefined): { date: string; time?: string } | undefined {
+  const f = due.from;
+  if (!f) return undefined;
+  if (f.time && due.time && time) {
+    const at = (d: string, t: string) => utcDay(d) + minutesOf(t) * 60_000;
+    const ms = at(f.date, f.time) + at(date, time) - at(due.date, due.time);
+    const on = iso(new Date(ms));
+    return { date: on, time: timeAt((ms - utcDay(on)) / 60_000) };
+  }
+  const on = shifted(f.date, due.date, date);
+  if (time) return { date: on, time };
+  return on < date ? { date: on } : undefined;
+}
 
 /** Whether a task due `due`, done `today`, is done for good: it repeats, and this was the last time. */
 export const lastTime = (due: Due, today: string) => due.repeat !== undefined && nextDue(due.repeat, due.date, today) === null;
@@ -193,7 +214,7 @@ export function firstPicked(date: string, weekly: boolean, days: number[]): stri
 /** 每个法定工作日 by `region`'s days off, which it names when not mainland China's. */
 export const legalLabel = (region: Region) => (region === "CN" ? tr("每个法定工作日") : tr("每个法定工作日（{{region}}）", { region: regionName(region) }));
 
-/** `每天`, `每 2 周`, `每 3 个月`, `每个工作日`, `每个法定工作日`, `每个法定工作日（香港）`, `每 2 周的周二、四`, `每月 1、15 号`, `每年`; by the lunar
+/** `每天`, `每 2 周`, `每 3 个月`, `每个工作日`, `每个法定工作日`, `每个法定工作日（香港）`, `每 2 周的周二、四`, `每月 1、15 号`, `每月 15 号、最后一天`, `每年`; by the lunar
  * calendar `农历每月初一、十五`, `每年农历八月十五`, its month that of the task `due`. As the command
  * line has them too. */
 export function repeatLabel(r: Repeat, due: string): string {
@@ -213,8 +234,15 @@ export function repeatLabel(r: Repeat, due: string): string {
     return r.every > 1 ? tr("每 {{count}} 周的周{{names}}", { count: r.every, names }) : tr("每周{{names}}", { names });
   }
   if (r.days) {
-    const days = r.days.join(tr("、"));
-    return r.every > 1 ? tr("每 {{count}} 个月的 {{days}} 号", { count: r.every, days }) : tr("每月 {{days}} 号", { days });
+    // The 31st is the last day of every month.
+    const [days, last] = [r.days.filter((d) => d !== 31).join(tr("、")), r.days.includes(31)];
+    const count = r.every;
+    if (count > 1) {
+      if (!days) return tr("每 {{count}} 个月的最后一天", { count });
+      return last ? tr("每 {{count}} 个月的 {{days}} 号、最后一天", { count, days }) : tr("每 {{count}} 个月的 {{days}} 号", { count, days });
+    }
+    if (!days) return tr("每月最后一天");
+    return last ? tr("每月 {{days}} 号、最后一天", { days }) : tr("每月 {{days}} 号", { days });
   }
   if (r.unit === "month" && r.every % 12 === 0) return r.every === 12 ? tr("每年") : tr("每 {{count}} 年", { count: r.every / 12 });
   const count = r.every;

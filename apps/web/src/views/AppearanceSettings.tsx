@@ -5,15 +5,17 @@ import { RadioGroup } from "radix-ui";
 import type { Region } from "../api/types/Region";
 import type { Theme } from "../api/types/Theme";
 import type { WeekStart } from "../api/types/WeekStart";
-import { regionOf, useTaskColorsOn, useTimeGridOn } from "../prefs";
-import { useBuiltIn, usePrefs, useSetLook, useSetPrefs, useView, useWeekStart } from "../session";
+import { regionOf, useRowNotes, useTaskColorsOn, useTimeGridOn } from "../prefs";
+import { useBuiltIn, usePrefs, useSession, useSetLook, useSetPrefs, useView, useWeekStart } from "../session";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { app, desktopOs } from "../api/http";
 import { baseOf, changeIcon, currentIcon, follow, following, iconChanges } from "../app-icon";
 import { keepPicture } from "../backdrop";
 import { desktopShows } from "../desktop";
 import { type Hex } from "../domain/color";
-import { type Preset, backdrop, hueOf, isPreset, nearestPreset, primaryOf } from "../domain/accent";
+import type { Picks } from "../domain/theme-options";
+import { keep } from "../kept";
+import { type Accent, type Preset, backdrop, corners, hueOf, isPreset, nearestPreset, primaryOf } from "../domain/accent";
 import type { AppIcon, IconBase, IconColour } from "../mobile";
 import {
   type Backdrop,
@@ -24,14 +26,18 @@ import {
   startOwn,
   tuneAccent,
   useAccent,
+  useAccentShown,
   useDark,
   useGlass,
   usePluginLook,
   useScheme,
   useTheme,
+  veiled,
 } from "../theme";
 import { usePaused } from "../plugins/safety";
-import { themesHere } from "../plugins/theme";
+import { useDev } from "../plugins/dev";
+import { hexOfValue } from "../plugins/variables";
+import { type From, THEME_OPTIONS, type ThemeHere, optionsOf, readFrom, themesHere, useThemeOptions } from "../plugins/theme";
 import { said } from "./plugin-switches";
 import { type Zoom, type Zoomed, setZoom, useZoom } from "../zoom";
 import { ColorPicker } from "../ui/color-picker";
@@ -83,11 +89,15 @@ export function Appearance() {
   const scheme = useScheme();
   const theme = useTheme();
   const look = usePluginLook();
-  const pluginThemes = themesHere(useView().board, usePaused());
+  const [board, paused] = [useView().board, usePaused()];
+  const picks = useThemeOptions();
+  const pluginThemes = themesHere(board, paused, picks, useDev());
+  const current = look && pluginThemes.find((t) => pickedKey(t.look) === pickedKey(look));
   const grid = useTimeGridOn();
   const weekStart = useWeekStart();
   const prefs = usePrefs();
   const taskColors = useTaskColorsOn();
+  const [rowNotes, setRowNotes] = useRowNotes();
   // Each plugin's settings, while it is on here (docs/design/plugins.md#内置插件).
   const [countdown, holidays, calendar] = [useBuiltIn("countdown"), useBuiltIn("holidays"), useBuiltIn("calendar")];
   const setPrefs = useSetPrefs();
@@ -107,6 +117,9 @@ export function Appearance() {
   // HCT hues from the red of what is overdue to the amber of what is due today.
   const hue = own && hueOf(own);
   const [picking, setPicking] = useState(false);
+  // Its own accent in the tiles of the built-in themes while a plugin's theme has another.
+  const shown = own ? primaryOf(own, dark) : swatchOf(accent as "emerald" | Preset, dark);
+  const mine = look?.[dark ? "dark" : "light"].accent ? { "--accent": shown, "--primary": shown } : undefined;
   return (
     <>
       <div className="group settings">
@@ -125,66 +138,65 @@ export function Appearance() {
         value={look ? pickedKey(look) : theme}
         onValueChange={(v) => {
           const picked = pluginThemes.find((t) => pickedKey(t.look) === v)?.look;
-          setLook(picked ? { theme: picked.base, plugin_theme: { plugin: picked.plugin, theme: picked.theme } } : { theme: v as Theme, plugin_theme: null });
+          if (!picked) return setLook({ theme: v as Theme, plugin_theme: null });
+          // With the base installed, for where it can't be used: a dev server's is never kept.
+          const { base } = themesHere(board, paused, picks).find((t) => pickedKey(t.look) === v)?.look ?? picked;
+          setLook({ theme: base, plugin_theme: { plugin: picked.plugin, theme: picked.theme } });
         }}
       >
         {THEMES.map(([t, name]) => (
           <RadioGroup.Item key={t} value={t} className={`theme-tile ${t}`}>
-            <Shot style={t === "glass" ? { "--shot-bg": glassShot(accent, dark) } : undefined} />
+            <Shot style={{ ...(t === "glass" && { "--shot-bg": glassShot(accent, dark) }), ...mine }} />
             {name}
           </RadioGroup.Item>
         ))}
-        {pluginThemes.map(({ look: l, name }) => {
-          const values = l[dark ? "dark" : "light"];
-          const colors = values.surface && {
-            "--shot-bg": values.surface,
-            "--shot-ink": values.text,
-            "--shot-card": values.group,
-            "--shot-line": values["outline-variant"],
-          };
-          return (
-            <RadioGroup.Item key={pickedKey(l)} value={pickedKey(l)} className={`theme-tile ${l.base}`}>
-              <Shot style={colors || undefined} font={values.font} />
-              {said(name)}
-            </RadioGroup.Item>
-          );
-        })}
+        {pluginThemes.map((t) => (
+          <PluginTile key={pickedKey(t.look)} theme={t} accent={accent} dark={dark} />
+        ))}
       </RadioGroup.Root>
+      {current && current.options.length > 0 && <ThemeOptions theme={current} picks={picks} />}
       <h2 className="group-title">{tr("明暗")}</h2>
       <div style={{ margin: "0 16px" }}>
         <Seg<Scheme> label={tr("明暗")} items={SCHEMES} value={scheme} onChange={setScheme} />
       </div>
       <h2 className="group-title">{tr("主题色")}</h2>
-      <div className="color-choices accents">
-        {ACCENTS.map(([a, name]) => (
-          <Swatch
-            key={a}
-            label={name}
-            color={swatchOf(a, dark)}
-            chosen={a === accent}
-            onChoose={() => (setAccent(a), setPicking(false))}
-          />
-        ))}
-        <Swatch
-          label={tr("自定义")}
-          color={own ? primaryOf(own, dark) : undefined}
-          rainbow
-          chosen={own !== null}
-          onChoose={() => (own ? setPicking(!picking) : (setAccent(startOwn()), setPicking(true)))}
-        />
-      </div>
-      {own && (
-        <div hidden={!picking}>
-          <ColorPicker value={own} onChange={tune} hueOnly />
-          {hue !== null && hue >= 10 && hue <= 100 && <p className="group-note">{tr("与逾期的红色、今天到期的琥珀色相近，可能难以区分")}</p>}
-        </div>
+      {look?.[dark ? "dark" : "light"].accent ? (
+        <p className="group-note">{tr("主题色由当前主题决定")}</p>
+      ) : (
+        <>
+          <div className="color-choices accents">
+            {ACCENTS.map(([a, name]) => (
+              <Swatch
+                key={a}
+                label={name}
+                color={swatchOf(a, dark)}
+                chosen={a === accent}
+                onChoose={() => (setAccent(a), setPicking(false))}
+              />
+            ))}
+            <Swatch
+              label={tr("自定义")}
+              color={own ? primaryOf(own, dark) : undefined}
+              rainbow
+              chosen={own !== null}
+              onChoose={() => (own ? setPicking(!picking) : (setAccent(startOwn()), setPicking(true)))}
+            />
+          </div>
+          {own && (
+            <div hidden={!picking}>
+              <ColorPicker value={own} onChange={tune} hueOnly />
+              {hue !== null && hue >= 10 && hue <= 100 && <p className="group-note">{tr("与逾期的红色、今天到期的琥珀色相近，可能难以区分")}</p>}
+            </div>
+          )}
+        </>
       )}
       {theme === "glass" && <GlassLook />}
       <h2 className="group-title">{tr("事项")}</h2>
       <div className="group settings">
         <Switch label={tr("事项用文件夹的颜色")} sub={tr("勾选圆圈和日历中的事项用所在文件夹的颜色")} on={taskColors} onChange={(on) => setLook({ task_colors: on })} />
+        <Switch label={tr("显示描述")} sub={tr("在列表中的事项标题下显示描述的第一行")} on={rowNotes} onChange={setRowNotes} />
         {countdown && (
-          <Switch label={tr("所有事项显示倒数日")} sub={tr("关闭时仅开启倒数日的标签生效")} on={prefs.countdown_all === true} onChange={(on) => setPrefs({ countdown_all: on })} />
+          <Switch label={tr("所有事项显示倒数日")} sub={tr("关闭时，可在“设置 → 标签”中按标签开启")} on={prefs.countdown_all === true} onChange={(on) => setPrefs({ countdown_all: on })} />
         )}
       </div>
       {iconChanges && <AppIcons />}
@@ -231,26 +243,100 @@ function Shot({ style, font }: { style?: CSSProperties; font?: string }) {
 const swatchOf = (a: "emerald" | Preset, dark: boolean) => (a === "emerald" ? "var(--accent-emerald)" : primaryOf(a, dark));
 
 /** The glass theme's background, as its tile shows it. */
-const glassShot = (a: ReturnType<typeof useAccent>, dark: boolean) => {
+const glassShot = (a: Accent, dark: boolean) => {
   const { surface, image } = backdrop(a, dark);
   return `${image}, ${surface}`;
 };
 
+/** A plugin's theme's tile: its base's, in its colours, background, cards, checkboxes and font. */
+function PluginTile({ theme: { look: l, name, from }, accent, dark }: { theme: ThemeHere; accent: Accent; dark: boolean }) {
+  const values = l[dark ? "dark" : "light"];
+  const picture = usePicture(from, l.images?.[dark ? "dark" : "light"]);
+  const style = l.style;
+  const line = values["outline-variant"] ?? "var(--outline-variant)";
+  const gradient = values["background-1"] && `${corners([1, 2, 3, 4].map((n) => values[`background-${n}`]!))}, ${values.surface}`;
+  const shot = {
+    ...(values.surface && { "--shot-bg": values.surface, "--shot-ink": values.text, "--shot-card": values.group, "--shot-line": line }),
+    ...(l.base === "glass" && { "--shot-bg": glassShot(values.accent ? hexOfValue(values.accent) : accent, dark) }),
+    ...((gradient || picture) && { "--shot-bg": gradient || veiled(picture, dark, values.surface ?? "var(--surface)") }),
+    // At the tile's scale.
+    ...(style?.radius?.card !== undefined && { "--shot-r": `${Math.round(style.radius.card / 2)}px` }),
+    ...(style?.cards === "flush" && { "--shot-r": "0", "--shot-sep": `.5px solid ${line}`, "--shot-inset": "0" }),
+    ...(style?.edge && { "--shot-shadow": { none: "none", line: `0 0 0 .5px ${line}`, shadow: "0 3px 6px -3px rgba(0, 0, 0, .4)" }[style.edge] }),
+    ...(style?.controls && { "--shot-check-r": style.controls === "paper" ? "2px" : "50%" }),
+    ...(style?.checkbox?.shape && { "--shot-check-r": { circle: "50%", rounded: "30%", square: "1px" }[style.checkbox.shape] }),
+  } as CSSProperties;
+  return (
+    <RadioGroup.Item value={pickedKey(l)} className={`theme-tile ${l.base}`}>
+      <Shot style={shot} font={values.font} />
+      {said(name)}
+    </RadioGroup.Item>
+  );
+}
+
+/** The choices the plugin's theme in use leaves to the user, `picks` those picked on this device. */
+function ThemeOptions({ theme: { look, options }, picks }: { theme: ThemeHere; picks: Record<string, Picks> }) {
+  const key = optionsOf(look.plugin, look.theme);
+  const mine = picks[key] ?? {};
+  const pick = (option: string, choice: string) => keep(THEME_OPTIONS, JSON.stringify({ ...picks, [key]: { ...mine, [option]: choice } }));
+  return (
+    <>
+      <h2 className="group-title">{tr("主题选项")}</h2>
+      <div className="group settings">
+        {options.map((o) =>
+          o.choices ? (
+            <Select<string>
+              key={o.id}
+              look="row"
+              label={said(o.name)}
+              items={o.choices.map((c) => [c.id, said(c.name)])}
+              value={(o.choices.find((c) => c.id === mine[o.id]) ?? o.choices[0])?.id ?? ""}
+              onChange={(c) => pick(o.id, c)}
+            />
+          ) : (
+            <Switch key={o.id} label={said(o.name)} on={mine[o.id] === "on"} onChange={(on) => pick(o.id, on ? "on" : "off")} />
+          ),
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The picture at `path` in package `file`, once read, for as long as it is shown. */
+function usePicture(from: From, path: string | undefined) {
+  const session = useSession();
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!path) return;
+    let made: string | undefined;
+    const stop = readFrom(session, from, path, (bytes) => {
+      if (bytes) setUrl((made = URL.createObjectURL(new Blob([bytes]))));
+    });
+    return () => {
+      stop();
+      if (made) URL.revokeObjectURL(made);
+      setUrl(undefined);
+    };
+  }, [session, from, path]);
+  return url;
+}
+
 /** The glass theme's look on this device (docs/ui/themes.md#玻璃): what is behind it, how much it blurs, how
- * opaque its cards are, and, where there is a tab bar, whether it floats. */
+ * opaque its cards are, and, where there is a tab bar the plugin's theme leaves it to, whether it floats. */
 function GlassLook() {
   const look = useGlass();
+  const theirs = usePluginLook();
   const wide = useWide();
   const { snack } = useFeedback();
   const file = useRef<HTMLInputElement>(null);
-  const [throughDesktop, setThroughDesktop] = useState(false);
-  useEffect(() => void desktopShows.then(setThroughDesktop), []);
   const kinds: [Backdrop, string][] = [
-    ["gradient", tr("渐变")],
+    // A plugin's theme's own background in place of the accent's gradient.
+    ["gradient", theirs && (theirs.images || theirs.light["background-1"]) ? tr("主题") : tr("渐变")],
     ["picture", tr("图片")],
   ];
-  // The one kept is listed before `desktopShows` answers, too.
-  if (throughDesktop || look.backdrop === "desktop") kinds.push(["desktop", tr("桌面")]);
+  // The one kept is listed where the system can't show the desktop, too: kept on Windows 11, say, before
+  // going back to 10.
+  if (desktopShows || look.backdrop === "desktop") kinds.push(["desktop", tr("桌面")]);
   // Each choice of a background, for a picture still being made ready to give way to a later one.
   const chosen = useRef(0);
   const pick = (picture: File) => {
@@ -300,7 +386,7 @@ function GlassLook() {
         />
         {range(tr("模糊"), look.blur, (blur) => setGlass({ blur }))}
         {range(tr("卡片不透明度"), look.opacity, (opacity) => setGlass({ opacity }))}
-        {!wide && <Switch label={tr("悬浮底部栏")} on={look.floating} onChange={(floating) => setGlass({ floating })} />}
+        {!wide && !theirs?.style?.bar?.look && <Switch label={tr("悬浮底部栏")} on={look.floating} onChange={(floating) => setGlass({ floating })} />}
       </div>
       <p className="group-note">{tr("渐变由主题色生成，也可选择一张图片，电脑上还可透出桌面。图片仅保存在这台设备上。")}</p>
     </>
@@ -320,7 +406,7 @@ const BASES: [IconBase, string][] = [
 function AppIcons() {
   const { snack } = useFeedback();
   const dark = useDark();
-  const color = nearestPreset(useAccent());
+  const color = nearestPreset(useAccentShown());
   const [shown, setShown] = useState<AppIcon>();
   const [follows, setFollows] = useState(following);
   useEffect(() => void currentIcon().then(setShown), []);

@@ -10,7 +10,8 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use super::llm::Prompt;
-use super::organize::{PICTURE_SIZE, PICTURE_TYPES, PICTURES, PictureFile, due_text};
+use super::organize::{PICTURE_SIZE, PICTURE_TYPES, PICTURES, PictureFile};
+use crate::tools::args::due_typed;
 
 /// How many of the folder's open tasks the model is shown.
 const SHOWN: usize = 50;
@@ -74,7 +75,7 @@ pub struct Message {
 
 /// A question the model asks the user, with the choices it suggests; the first is its suggestion.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export, rename = "AiAsk")]
+#[ts(export, rename = "AiChatAsk")]
 pub struct Ask {
     pub question: String,
     pub options: Vec<String>,
@@ -472,7 +473,7 @@ pub fn prompt(
         .map(|t| {
             let mut v = json!({ "number": t.number, "title": t.title.as_str() });
             if let Some(d) = &t.due {
-                v["due"] = due_text(d).into();
+                v["due"] = due_typed(d).into();
             }
             let requires: Vec<i64> = board.before(t).iter().map(|b| b.number).filter(|n| numbers.contains(n)).collect();
             if !requires.is_empty() {
@@ -529,7 +530,15 @@ pub fn prompt(
     if input.get("attachments").is_some() {
         system = format!("{system}\n\n{ATTACHMENTS}");
     }
-    (Prompt { system, user: serde_json::to_string_pretty(&input).expect("JSON values serialize"), pictures: Vec::new() }, pictures)
+    (
+        Prompt {
+            system,
+            earlier: Vec::new(),
+            user: serde_json::to_string_pretty(&input).expect("JSON values serialize"),
+            pictures: Vec::new(),
+        },
+        pictures,
+    )
 }
 
 #[cfg(test)]

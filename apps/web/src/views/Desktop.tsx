@@ -1,13 +1,14 @@
 // The desktop layout: folders on the left, which can be folded away, the list in the middle, and the
 // open task's details on the right.
 
-import { CalendarDays, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, History, Lock, MessageSquare, PanelLeft, RefreshCw, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Lock, MessageSquare, PanelLeft, RefreshCw } from "lucide-react";
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, Redirect, useLocation, useSearchParams } from "wouter";
 import { useHistoryState } from "wouter/use-browser-location";
 import type { FolderId } from "../api/types/FolderId";
 import { formatToday } from "../domain/dates";
 import { lockNow, usePrivacyLock } from "../lock";
+import { useBlankCloses } from "../prefs";
 import { useBuiltIn, useConnection, useSession, useView } from "../session";
 import { back, useBack } from "../ui/back";
 import { Tip } from "../ui/feedback";
@@ -15,7 +16,7 @@ import { Fold } from "../ui/fold";
 import { useNow, useThreeColumns } from "../ui/hooks";
 import { AddedBody } from "./added";
 import { AiChat } from "./Chat";
-import { Icon } from "../ui/icons";
+import { Back, CalendarDays, CircleCheck, Done, Icon, Search } from "../ui/icons";
 import { inSelection } from "../ui/menu";
 import { BatchButton, BatchTools, batchTitle, useBatch } from "./batch";
 import { useColumns } from "./columns";
@@ -25,12 +26,14 @@ import { useTreeDrag } from "./drag";
 import { FolderContextMenu, FolderMenu, usePlaceFolder } from "./FolderMenu";
 import { CalendarBody, CalendarViewSeg, useCalendarPick, useCalendarView, useMonthTitles } from "./calendar";
 import { setClosedFolders, setFolderClosed, useClosedFolders } from "./closed-folders";
+import { DoneViewSeg, RecapBody, useDoneView } from "./recap";
 import { ByFolderButton, DoneBody, FolderBody, FolderGraph, FolderViewSeg, NextBatchButton, NextBody, SearchResults, useShownView } from "./lists";
 import { FilterButton } from "./filter";
 import { QuickAdd } from "./quick-add";
-import { PluginIcon, PluginPageBody, PluginSettingsButton, PluginViewBody, usePluginPageAt } from "./PluginPages";
+import { LevelCrumbs, PluginIcon, PluginPageBody, PluginSettingsButton, PluginViewBody, usePluginPageAt, useShownPages } from "./PluginPages";
+import { setGroupClosed, useClosedGroups } from "./closed-groups";
+import { type Levels, levelNames } from "../plugins/host";
 import { said } from "./plugin-switches";
-import { usePluginPages } from "../plugins/here";
 import { readyIn, useFilter } from "../next-filter";
 import { addedAt, attachmentsAt, folderUrl, pluginPageUrl, settingsUrl, useRevealRequest, useSelection } from "./nav";
 import { type SettingsAt, SettingsPage, settingsHead, useSettingsAt } from "./Settings";
@@ -58,8 +61,11 @@ export function Desktop({ onSignOut }: { onSignOut(): void }) {
   const pane = useRef<HTMLElement>(null);
   const columns = useColumns({ sidebar: sideOpen, pane: open }, !three);
   useBack("panel", open ? close : null);
+  const [blankCloses] = useBlankCloses();
+  /** Over the middle column, the details have it covered until closed, as the phone's sheet. */
+  const covering = open && !three;
   // In the column itself: not on what a dialog opened from it puts over the page.
-  const blank = (e: MouseEvent<HTMLElement>) => open && e.currentTarget.contains(e.target as Node) && !(e.target as Element).closest(MEANT);
+  const blank = (e: MouseEvent<HTMLElement>) => open && blankCloses && e.currentTarget.contains(e.target as Node) && !(e.target as Element).closest(MEANT);
   // Esc closes what is open over the page, the latest first, as back does on Android: the details, the
   // graph's linking, which then leaves Esc alone. Not what a field, a dialog or a menu takes.
   useEffect(() => {
@@ -116,7 +122,9 @@ export function Desktop({ onSignOut }: { onSignOut(): void }) {
   const view = useShownView(folder);
   const settings = useSettingsAt(location);
   const calendar = useBuiltIn("calendar");
+  const [doneView] = useDoneView();
   const pluginPage = usePluginPageAt(location);
+  const [levels, setLevels] = useState<Levels | null>(null);
   const at =
     location === "/done"
       ? "done"
@@ -144,9 +152,9 @@ export function Desktop({ onSignOut }: { onSignOut(): void }) {
       </Page>
     );
   } else if (listing !== undefined) {
-    // Gone meanwhile, or the plugin turned off here.
+    // Gone meanwhile, out of the folder tree, or the plugin turned off here.
     main =
-      listing && !board.folder(listing) ? (
+      listing && !board.inTree(listing) ? (
         <Redirect to="/folders" replace />
       ) : !attaching ? (
         <Redirect to={folderUrl(listing)} replace />
@@ -178,19 +186,18 @@ export function Desktop({ onSignOut }: { onSignOut(): void }) {
     main =
       settings === undefined ? <Redirect to={settingsUrl()} replace /> : <SettingsMain at={settings} onSignOut={onSignOut} />;
   } else if (at === "done") {
-    const any = board.snapshot.tasks.some((t) => t.done_at !== null && board.mine(t));
+    const any = board.snapshot.tasks.some((t) => t.done_at !== null && board.mine(t) && board.shows(t.folder_id, "tree"));
     const actions = batch.on ? (
       <BatchTools />
     ) : (
-      any && (
-        <div className="head-actions">
-          <BatchButton />
-        </div>
-      )
+      <div className="head-actions">
+        <DoneViewSeg />
+        {any && doneView === "list" && <BatchButton />}
+      </div>
     );
     main = (
       <Page title={batch.on ? batchTitle(batch.tasks.length) : tr("已完成")} actions={actions}>
-        <DoneBody now={now} />
+        {doneView === "recap" ? <RecapBody now={now} /> : <DoneBody now={now} />}
       </Page>
     );
   } else if (at === "ai") {
@@ -214,9 +221,11 @@ export function Desktop({ onSignOut }: { onSignOut(): void }) {
     main = <CalendarPage now={now} />;
   } else if (at === "plugin") {
     // Turned off here or removed meanwhile, say.
+    const names = levelNames(pluginPage ? said(pluginPage.page.title) : "", levels);
     main = pluginPage ? (
       <Page
-        title={said(pluginPage.page.title)}
+        title={names.at(-1)}
+        crumbs={levels && <LevelCrumbs names={names} levels={levels} />}
         actions={
           <div className="head-actions">
             <PluginSettingsButton of={pluginPage} />
@@ -224,12 +233,12 @@ export function Desktop({ onSignOut }: { onSignOut(): void }) {
         }
         scroll={false}
       >
-        <PluginPageBody of={pluginPage} />
+        <PluginPageBody of={pluginPage} onLevels={setLevels} />
       </Page>
     ) : (
       <Redirect to="/" replace />
     );
-  } else if (at !== "root" && !board.folder(at)) {
+  } else if (at !== "root" && !board.inTree(at)) {
     main = <Redirect to="/folders" replace />;
   } else {
     const f = at === "root" ? null : board.folder(at)!;
@@ -284,6 +293,7 @@ export function Desktop({ onSignOut }: { onSignOut(): void }) {
       <Sidebar at={query.trim() ? null : at === "plugin" ? location : at} query={query} setQuery={search} />
       <main
         className={`main${batch.on ? " choosing" : ""}`}
+        inert={covering}
         onClick={(e) => blank(e) && close()}
         onContextMenu={(e) => blank(e) && !inSelection(e.target as Node) && close()}
       >
@@ -298,6 +308,7 @@ export function Desktop({ onSignOut }: { onSignOut(): void }) {
         {/* Each place a page of its own, which fades in. */}
         <Fragment key={query.trim() ? "search" : `${at}${listing === undefined ? "" : " attachments"} ${settings?.section} ${settings?.channel} ${settings?.plugin?.id} ${view}`}>{main}</Fragment>
       </main>
+      {!three && <div className={`pane-scrim${covering ? " on" : ""}`} onClick={close} />}
       {open && <div className="col-edge pane-edge" {...columns.edge("pane")} />}
       <aside ref={pane} className="detail-pane" inert={!open}>
         <div className="pane-inner">{shown && <Detail key={shown} id={shown} now={now} closing={!open} onClose={close} />}</div>
@@ -360,7 +371,7 @@ function SettingsMain({ at, onSignOut }: { at: SettingsAt; onSignOut(): void }) 
       crumbs={
         up && (
           <Link className="crumb-back" to={up[0]}>
-            <Icon of={ChevronLeft} size={16} />
+            <Icon of={Back} size={16} />
             {up[1]}
           </Link>
         )
@@ -413,7 +424,8 @@ function Page(p: {
 function Sidebar({ at, query, setQuery }: { at: FolderId | "next" | "done" | "calendar" | "root" | "settings" | "ai" | null; query: string; setQuery(q: string): void }) {
   const { board } = useView();
   const calendar = useBuiltIn("calendar");
-  const pages = usePluginPages();
+  const pages = useShownPages();
+  const pagesOpen = !useClosedGroups(board.me).has("sidebar-plugins");
   const listed = useFilter(board, "next");
   const [, navigate] = useLocation();
   const collapsed = useClosedFolders(board.me);
@@ -494,7 +506,7 @@ function Sidebar({ at, query, setQuery }: { at: FolderId | "next" | "done" | "ca
           </button>
           <button className={`sb-item${at === "done" ? " on" : ""}`} onClick={() => go("/done")}>
             <span className="tw" />
-            <Icon of={History} size={18} />
+            <Icon of={Done} size={18} />
             <span>{tr("已完成")}</span>
           </button>
           <button className={`sb-item${at === "ai" ? " on" : ""}`} onClick={() => go("/chat")}>
@@ -509,16 +521,30 @@ function Sidebar({ at, query, setQuery }: { at: FolderId | "next" | "done" | "ca
               <span>{tr("日历")}</span>
             </button>
           )}
-          {pages.map(({ plugin, page }) => {
-            const to = pluginPageUrl(plugin.id, page.id);
-            return (
-              <button key={to} className={`sb-item${at === to ? " on" : ""}`} onClick={() => go(to)}>
-                <span className="tw" />
-                <PluginIcon k={plugin.package!} path={page.icon} size={18} />
-                <span>{said(page.title)}</span>
-              </button>
-            );
-          })}
+          {pages.length > 0 && (
+            <>
+              <div className="sb-label">
+                <button className="fold-title" aria-expanded={pagesOpen} onClick={() => setGroupClosed(board.me, "sidebar-plugins", pagesOpen)}>
+                  {tr("插件")}
+                  <span className="chev">
+                    <Icon of={ChevronDown} size={16} />
+                  </span>
+                </button>
+              </div>
+              <Fold open={pagesOpen}>
+                {pages.map(({ plugin, page }) => {
+                  const to = pluginPageUrl(plugin.id, page.id);
+                  return (
+                    <button key={to} className={`sb-item${at === to ? " on" : ""}`} onClick={() => go(to)}>
+                      <span className="tw" />
+                      <PluginIcon k={plugin.package!} path={page.icon} size={18} />
+                      <span>{said(page.title)}</span>
+                    </button>
+                  );
+                })}
+              </Fold>
+            </>
+          )}
           <div className="sb-label">
             {tr("文件夹")}
             {nested.length > 0 && (

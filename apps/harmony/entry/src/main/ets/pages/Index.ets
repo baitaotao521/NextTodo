@@ -6,7 +6,7 @@ import { ORIGIN, servePages } from '../shell/Pages';
 import { Shell } from '../shell/Shell';
 
 /** Opens what the page goes to that is not the app's in the browser: the page stays. A plugin's frame goes
- * nowhere (docs/design/plugins.md#运行). */
+ * nowhere (docs/design/plugins/runtime.md). */
 function openOutside(request: WebResourceRequest): boolean {
   const url = request.getRequestUrl();
   if (url.startsWith(`${ORIGIN}/`) || url.startsWith('about:')) {
@@ -19,7 +19,7 @@ function openOutside(request: WebResourceRequest): boolean {
   return true;
 }
 
-/** The bridge for the app's own pages alone, not a plugin's frame (docs/design/plugins.md#运行). */
+/** The bridge for the app's own pages alone, not a plugin's frame (docs/design/plugins/runtime.md). */
 const SCHEME_HOST = ORIGIN.split('://');
 const BRIDGE_FOR = `{"javascriptProxyPermission":{"urlPermissionList":[{"scheme":"${SCHEME_HOST[0]}","host":"${SCHEME_HOST[1]}","port":"","path":""}]}}`;
 
@@ -45,6 +45,7 @@ struct Index {
         // Local mode's server is at http://127.0.0.1.
         .mixedMode(MixedMode.All)
         .keyboardAvoidMode(WebKeyboardAvoidMode.RESIZE_CONTENT)
+        .zoomAccess(false)
         .javaScriptProxy({
           object: this.bridge,
           name: 'NextTodoHarmony',

@@ -5,7 +5,7 @@ import { forUser, HttpError, post } from '../widgets/Fetch';
 import { Completing, hide, Occurrence, unhide, updateApp } from '../widgets/Kept';
 import { draw, tell } from '../widgets/Draw';
 import { Shell } from '../shell/Shell';
-import { prefs, session } from './Preferences';
+import { keepSession, KeptSession, keptSession, prefs, session } from './Preferences';
 import { forgetReminders } from './Reminders';
 import { words } from './Words';
 
@@ -206,10 +206,12 @@ interface Mutated {
 /** The server says the session `token` has ended: unless the app has signed in again since, sign out, and
  * the cards ask to sign in again. */
 async function ended(token: string): Promise<void> {
-  if (session()?.token !== token) {
+  const k = keptSession();
+  if (k === undefined || k.token !== token) {
     return;
   }
-  prefs().deleteSync('token');
+  const signedOut: KeptSession = { server: k.server, computer: k.computer };
+  keepSession(signedOut);
   await prefs().flush();
   updateApp((k) => {
     k.session = undefined;

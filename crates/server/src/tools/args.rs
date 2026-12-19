@@ -1,12 +1,14 @@
 //! Tool arguments. Descriptions are written for the agents that read the tool list.
 
+use std::collections::BTreeMap;
+
 use nexttodo_core::board::Now;
 use nexttodo_core::holidays::Region;
 use nexttodo_core::lunar;
 use nexttodo_core::model::{
-    AiPictures, AttachmentId, Date, Description, DeviceName, DeviceNote, DueAfter, Every, FileName, FilterName, FolderColor, FolderIcon,
-    KeepDone, Language, MediaType, Monthdays, NewTasks, Period, Remind, RemindBefore, RemindOn, RepeatFrom, SortBy, Tag, TagGroup,
-    TidyPrompts, Time, Title, WeekStart, Weekdays,
+    AiPictures, AttachmentId, BadgeText, Date, Description, DeviceName, DeviceNote, Due, DueAfter, Every, FileName, FilterName,
+    FolderColor, FolderIcon, KeepDone, Language, MediaType, Monthdays, NewTasks, Period, PluginId, Remind, RemindBefore, RemindOn,
+    RepeatFrom, SortBy, Tag, TagGroup, TidyPrompts, Time, Title, WeekStart, Weekdays,
 };
 use nexttodo_core::tr;
 use schemars::JsonSchema;
@@ -39,12 +41,15 @@ pub struct NextArgs {
     #[schemars(with = "Vec<String>", description = "仅列出带其中任一标签的事项，如 [\"早上\"]")]
     pub tags: Vec<Tag>,
     #[schemars(
-        description = "仅列出要赶的截止（自己的，或更早的后续的截止）在今天起这么多天以内的，含已逾期，没有截止的不列：0 为已逾期和今天，7 同“接下来”的“7 天内”分组及以前",
+        description = "仅列出要赶的截止（自己的，或更早的后续的截止；后续设了时段的按时段的开始）在今天起这么多天以内的，含已逾期，没有截止的不列：0 为已逾期和今天，7 同“接下来”的“7 天内”分组及以前",
         range(max = 366)
     )]
     pub within: Option<u32>,
     #[schemars(description = "最多列出的项数，默认 50，上限 500", range(min = 1, max = 500))]
     pub limit: Option<u32>,
+    #[serde(default)]
+    #[schemars(with = "Vec<String>", description = "同时给出这些插件放在事项标题后面的小标签（badges），按这里的先后；小组件用")]
+    pub plugins: Vec<PluginId>,
 }
 
 #[derive(Clone, Deserialize, JsonSchema)]
@@ -61,6 +66,26 @@ pub struct AgendaArgs {
     pub folders: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(with = "Vec<String>", description = "仅列出带其中任一标签的事项，如 [\"早上\"]")]
+    pub tags: Vec<Tag>,
+    #[serde(default)]
+    #[schemars(
+        with = "Vec<String>",
+        description = "同时给出这些插件放在事项标题后面的小标签（badges），和它们在这几天的日历上的标记（plugin_marks），同一天的按这里的先后取第一个；小组件用"
+    )]
+    pub plugins: Vec<PluginId>,
+}
+
+#[derive(Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecapArgs {
+    #[schemars(with = "Option<String>", description = "起始日期，YYYY-MM-DD，默认本周的第一天（按 prefs 的一周的第一天）")]
+    pub from: Option<Date>,
+    #[schemars(with = "Option<String>", description = "结束日期，YYYY-MM-DD，含当天，默认今天；不早于 from，从 from 到 to 最多 366 天")]
+    pub to: Option<Date>,
+    #[schemars(description = "仅列出这些文件夹（含子文件夹）中的事项，路径如 /工作；含 / 时即全部")]
+    pub folders: Option<Vec<String>>,
+    #[serde(default)]
+    #[schemars(with = "Vec<String>", description = "仅列出带其中任一标签的事项，如 [\"工作\"]")]
     pub tags: Vec<Tag>,
 }
 
@@ -163,12 +188,11 @@ mod about {
     pub const TITLE: &str = "标题，以动作表述";
     pub const FOLDER: &str = "文件夹路径；默认根目录 /；不存在时一并新建";
     pub const DESCRIPTION: &str = "描述，Markdown；写明怎样算完成";
-    pub const START: &str =
-        "开始时间：2026-11-14 或 2026-11-14 09:30，农历的写法同 due；未到开始时间时事项处于等待，不进入“接下来”；不能晚于截止时间";
-    pub const DUE: &str = "截止时间：2026-11-20 或 2026-11-20 18:00；农历写作 农历八月十五、农历腊月廿三 18:00，取今天起最近的那一天（小月没有三十时取当月最后一天，除夕写作农历腊月三十），不写月份的 农历初一 取今天起的第一个初一；搭配按农历每月日期的重复（如 1lm:1,15）时，从所写的月份起（未写月份或写的是本月时，从当前起）、不早于开始时间，取这几天中最先到的一天；须指定第一次的日期时写公历日期";
-    pub const DUE_AFTER: &str = "代替 due：前置（after）全部完成后多长时间内截止，30d（天）、2w（周）或 3d 18:00，从前置全部完成的当天起算，0d 即当天。用于期限从另一件事完成时起算的事项，如拿到发票后 30 天内报销；设置时前置已全部完成或无前置的，从今天起算；开始时间更晚时从开始时间起算。remind 照常提供，不能与 repeat 同时使用";
-    pub const REMIND: &str = "提醒，一个或多个（列表）：提前时长写作 \"30m\"、\"2h\"、\"1d\"、\"1w\" 或分钟数，0 即截止时，须有带具体时刻的截止时间（截止仅有日期时，整天的如 \"1d\"、0 表示提前相应天数的 09:00）；\"09:00\" 是截止当天的时刻，\"1d 20:00\" 是提前 1 天的 20:00，截止仅有日期时也可设；按开始时间计算的在前面加 start，如 \"start 30m\"、\"start 0\"，须有开始时间；在某一时刻提醒一次的写日期和时刻，如 \"2026-12-15 10:00\"，没有截止时间也可设。如 [\"30m\", \"1d 20:00\"]。不写时，有截止、开始的带上用户设的默认提醒；[] 表示不要提醒";
-    pub const REPEAT: &str = "重复：间隔数加单位，1d 每天、2w 每两周、3m 每三个月、1y 每年；按周的可在冒号后写星期（1 周一到 7 周日），1w:1,2,3,4,5 每周一到周五、1w:1,3,5 每周一三五；workdays 每个法定工作日（周一到周五，跳过放假，包含补班的周末），用户说“每个工作日”时一般指它；按月的可在冒号后写日期（1–31，没有该日的月份取最后一天），1m:1,15 每月 1 号和 15 号、1m:31 每月最后一天；按农历的在单位前加 l，可在冒号后写日期（1–30，即初一到三十），不写时取截止日期的农历日期：1ly 每年农历的这一天、1lm:1,15 农历每月初一和十五；须有截止时间。完成时截止时间顺延到下一次，开始时间随之顺延，事项不会真正完成（repeat_until 当天及之前的最后一次除外）";
+    pub const START: &str = "可做时间，不是时段的开始：2026-11-14 或 2026-11-14 09:30，农历的写法同 due；没到时事项处于等待，不进入“接下来”；不能晚于截止时间。会议这类几点到几点的事写成 due 的时段，不用它";
+    pub const DUE: &str = "截止时间：2026-11-20 或 2026-11-20 18:00。占一段时间的写成时段，开始和截止用 - 隔开：2026-12-21 14:00-15:00（同一天）、2026-12-21 22:00 - 2026-12-22 02:00（跨天）、2026-12-01 - 2026-12-15（只有日期的几天）；两头都有时刻或都只有日期，开始早于截止；时段不挡可做，日历按它画。农历写作 农历八月十五、农历腊月廿三 18:00，取今天起最近的那一天（小月没有三十时取当月最后一天，除夕写作农历腊月三十），不写月份的 农历初一 取今天起的第一个初一；搭配按农历每月日期的重复（如 1lm:1,15）时，从所写的月份起（未写月份或写的是本月时，从当前起）、不早于可做时间，取这几天中最先到的一天；须指定第一次的日期时写公历日期";
+    pub const DUE_AFTER: &str = "代替 due：前置（after）全部完成后多长时间内截止，30d（天）、2w（周）或 3d 18:00，从前置全部完成的当天起算，0d 即当天。用于期限从另一件事完成时起算的事项，如拿到发票后 30 天内报销；设置时前置已全部完成或无前置的，从今天起算；可做时间更晚时从可做时间起算。remind 照常提供，不能与 repeat 同时使用，不能带时段";
+    pub const REMIND: &str = "提醒，一个或多个（列表）：提前时长写作 \"30m\"、\"2h\"、\"1d\"、\"1w\" 或分钟数，0 即截止时，须有带具体时刻的截止时间（截止仅有日期时，整天的如 \"1d\"、0 表示提前相应天数的 09:00）；\"09:00\" 是截止当天的时刻，\"1d 20:00\" 是提前 1 天的 20:00，截止仅有日期时也可设；按时段的开始计算的在前面加 from，如 \"from 15m\"、\"from 0\"，须有时段；按可做时间计算的在前面加 start，如 \"start 30m\"、\"start 0\"，须有可做时间；在某一时刻提醒一次的写日期和时刻，如 \"2026-12-15 10:00\"，没有截止时间也可设。如 [\"30m\", \"1d 20:00\"]。不写时，有截止、时段、可做时间的带上用户设的默认提醒；[] 表示不要提醒";
+    pub const REPEAT: &str = "重复：间隔数加单位，1d 每天、2w 每两周、3m 每三个月、1y 每年；按周的可在冒号后写星期（1 周一到 7 周日），1w:1,2,3,4,5 每周一到周五、1w:1,3,5 每周一三五；workdays 每个法定工作日（周一到周五，跳过放假，包含补班的周末），用户说“每个工作日”时一般指它；按月的可在冒号后写日期（1–31，没有该日的月份取最后一天），1m:1,15 每月 1 号和 15 号、1m:31 每月最后一天；按农历的在单位前加 l，可在冒号后写日期（1–30，即初一到三十），不写时取截止日期的农历日期：1ly 每年农历的这一天、1lm:1,15 农历每月初一和十五；须有截止时间，按截止那天算（跨夜的时段按结束那天）。完成时截止时间顺延到下一次，时段的开始和可做时间随之顺延，事项不会真正完成（repeat_until 当天及之前的最后一次除外）";
     pub const REPEAT_FROM: &str = "下一次的起算日期：due 按截止日期（默认），done 按完成当天；仅能与 repeat 一起提供";
     pub const TAGS: &str =
         "标签，如 [\"早上\", \"电话\"]：不含空格、# 和逗号，不能全是数字，最多 20 字；每个事项最多 10 个。用户已有的标签见 tags";
@@ -188,7 +212,7 @@ pub struct AddArgs {
     #[schemars(with = "Option<String>", description = about::START)]
     pub start: Option<WhenText>,
     #[schemars(with = "Option<String>", description = about::DUE)]
-    pub due: Option<WhenText>,
+    pub due: Option<DueText>,
     #[schemars(with = "Option<String>", description = about::DUE_AFTER)]
     pub due_after: Option<DueAfterText>,
     #[schemars(with = "Option<RemindInput>", description = about::REMIND)]
@@ -232,25 +256,25 @@ pub struct EditArgs {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(
         with = "Option<String>",
-        description = "开始时间：2026-11-14 或 2026-11-14 09:30，农历的写法同 due；未到开始时间时事项处于等待；仅写日期时移除原有的时刻；null 清除。不能晚于截止时间。未提供 remind 时，按开始时间算的提醒同 due 的规则"
+        description = "可做时间，不是时段的开始：2026-11-14 或 2026-11-14 09:30，农历的写法同 due；没到时事项处于等待；仅写日期时移除原有的时刻；null 清除。不能晚于截止时间。未提供 remind 时，按可做时间算的提醒同 due 的规则"
     )]
     pub start: Option<Option<WhenText>>,
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(
         with = "Option<String>",
-        description = "截止时间：2026-11-20 或 2026-11-20 18:00；农历写作 农历八月十五、农历腊月廿三 18:00，取今天起最近的那一天（小月没有三十时取当月最后一天，除夕写作农历腊月三十），不写月份的 农历初一 取今天起的第一个初一；搭配按农历每月日期的重复（如 1lm:1,15）时，从所写的月份起（未写月份或写的是本月时，从当前起）、不早于开始时间，取这几天中最先到的一天；须指定第一次的日期时写公历日期；null 清除。未提供 remind 时，原来没有截止的带上用户设的默认提醒；有没有具体时刻变了时，原来正好是默认提醒的换成另一种的默认提醒，不是的保留，不带具体时刻时移除提前若干分钟的提醒"
+        description = "截止时间，整个替换：2026-11-20 或 2026-11-20 18:00。占一段时间的写成时段，开始和截止用 - 隔开：2026-12-21 14:00-15:00（同一天）、2026-12-21 22:00 - 2026-12-22 02:00（跨天）、2026-12-01 - 2026-12-15（只有日期的几天），两头都有时刻或都只有日期，开始早于截止；只写一个时刻的去掉原来的时段。农历写作 农历八月十五、农历腊月廿三 18:00，取今天起最近的那一天（小月没有三十时取当月最后一天，除夕写作农历腊月三十），不写月份的 农历初一 取今天起的第一个初一；搭配按农历每月日期的重复（如 1lm:1,15）时，从所写的月份起（未写月份或写的是本月时，从当前起）、不早于可做时间，取这几天中最先到的一天；须指定第一次的日期时写公历日期；null 清除（连同时段）。未提供 remind 时，原来没有截止（时段）的带上用户设的默认提醒；有没有具体时刻变了时，原来正好是默认提醒的换成另一种的默认提醒，不是的保留，不带具体时刻时移除提前若干分钟的提醒"
     )]
-    pub due: Option<Option<WhenText>>,
+    pub due: Option<Option<DueText>>,
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(
         with = "Option<String>",
-        description = "代替 due：前置全部完成后多长时间内截止，30d（天）、2w（周）或 3d 18:00，从前置全部完成的当天起算，0d 即当天；前置已全部完成或没有前置时，从今天起算；开始时间更晚时从开始时间起算；null 清除。提醒按 due 的规则保留，不能与 repeat 同时使用"
+        description = "代替 due：前置全部完成后多长时间内截止，30d（天）、2w（周）或 3d 18:00，从前置全部完成的当天起算，0d 即当天；前置已全部完成或没有前置时，从今天起算；可做时间更晚时从可做时间起算；null 清除。提醒按 due 的规则保留，时段连同按它的提醒去掉，不能与 repeat 同时使用"
     )]
     pub due_after: Option<Option<DueAfterText>>,
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(
         with = "Option<RemindInput>",
-        description = "提醒，一个或多个（列表），整体替换原有的：提前时长写作 \"30m\"、\"2h\"、\"1d\"、\"1w\" 或分钟数，0 即截止时，须有带具体时刻的截止时间（截止仅有日期时，整天的如 \"1d\"、0 表示提前相应天数的 09:00）；\"09:00\" 是截止当天的时刻，\"1d 20:00\" 是提前 1 天的 20:00，截止仅有日期时也可设；按开始时间计算的在前面加 start，如 \"start 30m\"、\"start 0\"，须有开始时间；在某一时刻提醒一次的写日期和时刻，如 \"2026-12-15 10:00\"，没有截止时间也可设；null 或 [] 清除"
+        description = "提醒，一个或多个（列表），整体替换原有的：提前时长写作 \"30m\"、\"2h\"、\"1d\"、\"1w\" 或分钟数，0 即截止时，须有带具体时刻的截止时间（截止仅有日期时，整天的如 \"1d\"、0 表示提前相应天数的 09:00）；\"09:00\" 是截止当天的时刻，\"1d 20:00\" 是提前 1 天的 20:00，截止仅有日期时也可设；按时段的开始计算的在前面加 from，如 \"from 15m\"、\"from 0\"，须有时段；按可做时间计算的在前面加 start，如 \"start 30m\"、\"start 0\"，须有可做时间；在某一时刻提醒一次的写日期和时刻，如 \"2026-12-15 10:00\"，没有截止时间也可设；null 或 [] 清除"
     )]
     pub remind: Option<Option<RemindText>>,
     #[serde(default, deserialize_with = "nullable")]
@@ -328,13 +352,14 @@ pub(crate) fn local_millis(date: &Date, time: &Time) -> i64 {
     (date.days_after(&Date::utc(0)) * 1440 + minute) * 60_000
 }
 
+/// How far the user's clock is ahead of UTC at `now`, by the day and time they gave; none without a time.
+pub(crate) fn utc_offset(local: &Now, now: i64) -> i64 {
+    local.time.as_ref().map_or(0, |clock| local_millis(&local.today, clock) - now.div_euclid(60_000) * 60_000)
+}
+
 impl DoneWhen {
     pub(crate) fn at(&self, local: &Now, now: i64, previous: Option<i64>) -> Result<i64, String> {
-        let utc = Now::utc(now);
-        let local = if local.time.is_some() { local } else { &utc };
-        let clock = local.time.as_ref().expect("a local or UTC time");
-        let utc_minute = now.div_euclid(60_000) * 60_000;
-        let offset = local_millis(&local.today, clock) - utc_minute;
+        let offset = utc_offset(local, now);
         let at = match &self.time {
             Some(time) => local_millis(&self.date, time) - offset,
             None => {
@@ -396,7 +421,7 @@ pub struct DescribeArgs {
 pub struct SortArgs {
     #[schemars(description = "文件夹路径，/ 即根目录")]
     pub folder: String,
-    #[schemars(description = "manual 自定义（手动顺序），due 按截止，start 按开始，created 按创建时间（新的在前）")]
+    #[schemars(description = "manual 自定义（手动顺序），due 按截止，start 按可做时间，created 按创建时间（新的在前）")]
     pub by: SortChoice,
 }
 
@@ -515,13 +540,13 @@ pub struct SetPrefsArgs {
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(
         with = "Option<RemindInput>",
-        description = "事项设置带具体时刻的截止时间或开始时间时默认附带的提醒，整体替换原有的：提前时长写作 \"30m\"、\"2h\"、\"1d\" 或分钟数，0 即截止时；按开始时间的加 \"start \"，如 [\"30m\", 0, \"start 0\"]；null 或 [] 表示不附带；未提供则不修改"
+        description = "事项设置带具体时刻的截止时间、时段或可做时间时默认附带的提醒，整体替换原有的：提前时长写作 \"30m\"、\"2h\"、\"1d\" 或分钟数，0 即截止时；按时段的开始的加 \"from \"，按可做时间的加 \"start \"，如 [\"30m\", 0, \"from 15m\", \"start 0\"]；null 或 [] 表示不附带；未提供则不修改"
     )]
     pub remind_timed: Option<Option<RemindText>>,
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(
         with = "Option<RemindInput>",
-        description = "事项设置仅有日期的截止时间或开始时间时默认附带的提醒，整体替换原有的：截止当天的时刻 \"09:00\"，提前几天的时刻 \"1d 20:00\"，整天的 \"1d\" 表示提前相应天数的 09:00；按开始时间的加 \"start \"，如 \"start 1d 20:00\"；null 或 [] 表示不附带；未提供则不修改"
+        description = "事项设置仅有日期的截止时间、时段或可做时间时默认附带的提醒，整体替换原有的：截止当天的时刻 \"09:00\"，提前几天的时刻 \"1d 20:00\"，整天的 \"1d\" 表示提前相应天数的 09:00；按时段的开始的加 \"from \"，如 \"from 09:00\"，按可做时间的加 \"start \"，如 \"start 1d 20:00\"；null 或 [] 表示不附带；未提供则不修改"
     )]
     pub remind_dated: Option<Option<RemindText>>,
     #[schemars(with = "Option<String>", description = "日历中一周的第一天：monday（默认）或 sunday；未提供则不修改")]
@@ -589,8 +614,14 @@ pub struct FilterArg {
     #[schemars(description = "仅查看这些文件夹（含子文件夹）中的事项，路径如 /工作；未提供即全部文件夹")]
     pub folders: Vec<String>,
     #[serde(default)]
-    #[schemars(with = "Vec<String>", description = "仅查看带其中任一标签的事项；folders 和 tags 至少提供一项")]
+    #[schemars(with = "Vec<String>", description = "仅查看带其中任一标签的事项")]
     pub tags: Vec<Tag>,
+    #[serde(default)]
+    #[schemars(
+        with = "BTreeMap<String, Vec<String>>",
+        description = "仅查看带插件小标签的事项：键是插件 ID，值是小标签的文字，同一插件满足其一；folders、tags、badges 至少提供一项"
+    )]
+    pub badges: BTreeMap<PluginId, Vec<BadgeText>>,
 }
 
 #[derive(Clone, Deserialize, JsonSchema)]
@@ -719,7 +750,7 @@ pub struct PlanTask {
     #[schemars(with = "Option<String>", description = about::START)]
     pub start: Option<WhenText>,
     #[schemars(with = "Option<String>", description = about::DUE)]
-    pub due: Option<WhenText>,
+    pub due: Option<DueText>,
     #[schemars(with = "Option<String>", description = about::DUE_AFTER)]
     pub due_after: Option<DueAfterText>,
     #[schemars(with = "Option<RemindInput>", description = about::REMIND)]
@@ -789,6 +820,24 @@ pub struct EnableArgs {
 
 #[derive(Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct AutoUpdateArgs {
+    #[schemars(description = "从 GitHub 安装的插件的 ID 或名称，见 plugins")]
+    pub plugin: String,
+    #[schemars(description = "是否每天自动更新；false 时有新版本由用户在详情页同意后更新")]
+    pub on: bool,
+}
+
+#[derive(Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeArgs {
+    #[schemars(description = "插件的 ID 或名称，见 plugins")]
+    pub plugin: String,
+    #[schemars(description = "插件能读写的文件夹的路径（连同子文件夹），如 [\"/工作\"]；不给时为所有事项")]
+    pub folders: Option<Vec<String>>,
+}
+
+#[derive(Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct InstallArgs {
     #[schemars(description = "插件包 plugin.zip 的 base64，最多 20 MB：从文件安装。和 repo 只给一个")]
     pub data: Option<String>,
@@ -820,20 +869,14 @@ pub struct UninstallArgs {
 
 #[derive(Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PluginDataArgs {
-    #[schemars(description = "插件的 ID 或名称，见 plugins；删除了、留着数据的用它的 ID")]
-    pub plugin: String,
-}
-
-#[derive(Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PluginSetArgs {
+pub struct RunArgs {
     #[schemars(description = "安装了的插件的 ID 或名称，见 plugins")]
     pub plugin: String,
-    #[schemars(description = "键，1 到 200 个字")]
-    pub key: String,
-    #[schemars(description = "存的值，任意 JSON；null 删掉这个键")]
-    pub value: serde_json::Value,
+    #[schemars(description = "动作的 ID，见 plugins")]
+    pub action: String,
+    #[serde(default)]
+    #[schemars(description = "动作的参数，照 plugins 里这个动作的 params；没有参数的不给")]
+    pub args: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Deserialize, JsonSchema)]
@@ -932,6 +975,77 @@ impl TryFrom<String> for WhenText {
     }
 }
 
+/// A due date as typed, a `WhenText`, or a span ending at it, the start and the due date either side of a
+/// dash: `2026-12-21 14:00-15:00` on one day, `2026-12-21 22:00 - 2026-12-22 02:00`, `2026-12-01 -
+/// 2026-12-15`; as `show` writes them too, with `–` (docs/agent.md#引用).
+#[derive(Clone, Deserialize)]
+#[serde(try_from = "String")]
+pub struct DueText {
+    pub due: WhenText,
+    pub from: Option<FromText>,
+}
+
+/// Where a span starts: at a time on the day it is due, or when it says.
+#[derive(Clone)]
+pub enum FromText {
+    SameDay(Time),
+    On(WhenText),
+}
+
+impl DueText {
+    pub fn timed(&self) -> bool {
+        self.due.time.is_some()
+    }
+
+    /// Whether it has a span, at times (`true`) or on dates alone.
+    pub fn span(&self) -> Option<bool> {
+        self.from.as_ref().map(|_| self.timed())
+    }
+}
+
+impl TryFrom<String> for DueText {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let s = s.trim().replace('–', "-");
+        // What is wrong with the end of a span whose start reads, rather than that it isn't a date.
+        let mut wrong = None;
+        // The dash between them: the first after which both sides read, those inside dates not.
+        for (i, _) in s.match_indices('-') {
+            let (from, due) = (s[..i].trim(), s[i + 1..].trim());
+            let Ok(from) = WhenText::try_from(from.to_owned()) else { continue };
+            let end = match (&from.time, Time::try_from(due.to_owned())) {
+                (Some(start), Ok(end)) => {
+                    return Ok(DueText {
+                        due: WhenText { day: from.day.clone(), time: Some(end) },
+                        from: Some(FromText::SameDay(start.clone())),
+                    });
+                }
+                (Some(_), Err(e)) if due.contains(':') && !due.contains(' ') => Err(e),
+                _ => WhenText::try_from(due.to_owned()),
+            };
+            match end {
+                Ok(due) => return Ok(DueText { due, from: Some(FromText::On(from)) }),
+                Err(e) => wrong = wrong.or(Some(e)),
+            }
+        }
+        WhenText::try_from(s).map(|due| DueText { due, from: None }).map_err(|e| wrong.unwrap_or(e))
+    }
+}
+
+/// `d` as it is typed, the other way round from `DueText`: `2026-11-20 18:00`, `2026-12-21 14:00-15:00`,
+/// `2026-12-21 22:00 - 2026-12-22 02:00`, `2026-12-01 - 2026-12-15`.
+pub fn due_typed(d: &Due) -> String {
+    let typed =
+        |date: &Date, time: Option<&Time>| time.map_or_else(|| date.as_str().to_owned(), |t| format!("{} {}", date.as_str(), t.as_str()));
+    let end = typed(&d.date, d.time());
+    match &d.from {
+        Some(f) if f.date == d.date => format!("{}-{}", typed(&f.date, f.time()), d.time().expect("timed on one day").as_str()),
+        Some(f) => format!("{} - {end}", typed(&f.date, f.time())),
+        None => end,
+    }
+}
+
 /// A lunar day as typed after 农历: `八月十五`, `腊月廿三`, `闰六月初一`, `8月15`, or of any month, `初一`.
 fn lunar_day(s: &str) -> Option<DayText> {
     let (month, day) = match s.split_once('月') {
@@ -1008,13 +1122,15 @@ pub fn due_after_text(a: &DueAfter) -> String {
 
 /// Reminders as typed (docs/agent.md#引用): one or a list of minutes before the due time, `60`, or as
 /// long in minutes, hours, days or weeks, `"30m"`, `"2h"`, `"1d"`, `"1w"`, `"2h30m"`; a time on the due
-/// date, `"09:00"`, or so many days or weeks before it, `"1d 20:00"`, `"1w 09:00"`. By the start the
-/// same after `start`, `"start 30m"`; at a time of its own, a date and the time, `"2026-12-15 10:00"`.
-/// A list may also be one string, `"1d, 60"`: models write them all so.
+/// date, `"09:00"`, or so many days or weeks before it, `"1d 20:00"`, `"1w 09:00"`. By the start of the
+/// span the same after `from`, `"from 15m"`, and by when it can be done from after `start`, `"start 30m"`;
+/// at a time of its own, a date and the time, `"2026-12-15 10:00"`. A list may also be one string,
+/// `"1d, 60"`: models write them all so.
 #[derive(Clone, Default, Deserialize)]
 #[serde(try_from = "RemindInput")]
 pub struct RemindText {
     pub due: Vec<Remind>,
+    pub from: Vec<Remind>,
     pub start: Vec<Remind>,
     /// Each with its time.
     pub at: Vec<WhenText>,
@@ -1053,17 +1169,18 @@ impl TryFrom<RemindInput> for RemindText {
                         }
                         let wrong = || {
                             tr!(
-                                "提醒“{{one}}”格式错误，应为提前的分钟数如 60，提前时长如 \"30m\"、\"2h\"、\"1d\"、\"1w\"，截止当天的时间如 \"09:00\"，提前几天的时间如 \"1d 20:00\"；按开始时间的在前面加 start，如 \"start 30m\"；指定时刻的写日期和时间，如 \"2026-12-15 10:00\"",
+                                "提醒“{{one}}”格式错误，应为提前的分钟数如 60，提前时长如 \"30m\"、\"2h\"、\"1d\"、\"1w\"，截止当天的时间如 \"09:00\"，提前几天的时间如 \"1d 20:00\"；按时段的开始的在前面加 from，如 \"from 15m\"，按可做时间的在前面加 start，如 \"start 30m\"；指定时刻的写日期和时间，如 \"2026-12-15 10:00\"",
                                 one = one
                             )
                         };
-                        if let Some(start) = one.strip_prefix("start") {
-                            let start = start.trim();
-                            all.start.push(if start.is_empty() {
-                                Remind::Before(RemindBefore { before: 0 })
-                            } else {
-                                remind(start).ok_or_else(wrong)?
-                            });
+                        let by = |rest: &str| match rest.trim() {
+                            "" => Some(Remind::Before(RemindBefore { before: 0 })),
+                            rest => remind(rest),
+                        };
+                        if let Some(from) = one.strip_prefix("from") {
+                            all.from.push(by(from).ok_or_else(wrong)?);
+                        } else if let Some(start) = one.strip_prefix("start") {
+                            all.start.push(by(start).ok_or_else(wrong)?);
                         } else if let Some(r) = remind(one) {
                             all.due.push(r);
                         } else {
@@ -1090,12 +1207,13 @@ pub fn remind_text(r: &Remind) -> serde_json::Value {
     }
 }
 
-/// One by the start as it is typed: `start 60`, `start 09:00`, `start 1d 20:00`.
-pub fn start_remind_text(r: &Remind) -> String {
+/// One by what `by` says as it is typed, `start` for when it can be done from and `from` for the start of
+/// its span: `start 60`, `from 09:00`, `start 1d 20:00`.
+pub fn by_remind_text(by: &str, r: &Remind) -> String {
     match r {
-        Remind::Before(RemindBefore { before }) => format!("start {before}"),
-        Remind::On(RemindOn { days: 0, time }) => format!("start {}", time.as_str()),
-        Remind::On(RemindOn { days, time }) => format!("start {days}d {}", time.as_str()),
+        Remind::Before(RemindBefore { before }) => format!("{by} {before}"),
+        Remind::On(RemindOn { days: 0, time }) => format!("{by} {}", time.as_str()),
+        Remind::On(RemindOn { days, time }) => format!("{by} {days}d {}", time.as_str()),
     }
 }
 

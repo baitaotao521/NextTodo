@@ -3,6 +3,6 @@ import type { DataKey } from "./DataKey.js";
 import type { PluginId } from "./PluginId.js";
 
 /**
- * A value a plugin keeps under a key, the user's (docs/design/plugins.md#插件的数据).
+ * A value a plugin keeps under a key, the user's (docs/design/plugins/data.md).
  */
 export type PluginData = { plugin: PluginId, key: DataKey, value: unknown, };

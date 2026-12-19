@@ -2,24 +2,25 @@
 // another place or group; each one's group, colour and whether its tasks are marked on the month
 // calendar, renaming and deleting it; making one before any task has it, and a group of some.
 
-import { CalendarDays, ChevronRight, Ellipsis, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { ChevronRight, Pencil } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import type { FolderColor } from "../api/types/FolderColor";
 import type { Tag } from "../api/types/Tag";
 import type { TagGroup } from "../api/types/TagGroup";
 import { type Hex, roles } from "../domain/color";
-import { BLUE, FOLDER_COLORS, hexOfColor } from "../domain/folder-color";
+import { BLUE, folderColors, hexOfColor } from "../domain/folder-color";
 import { MAX_TAG_STYLES, type TagUse, arranged, grouped, movedInto, regrouped, styled, tagsOf } from "../domain/tags";
 import { checkTag, checkTagGroup } from "../domain/text";
 import { retagFilter } from "../next-filter";
 import { retagWidgets } from "../mobile";
 import { prefsOf } from "../prefs";
 import { useBuiltIn, useCommit, usePrefs, useSession, useSetPrefs, useUndo, useView } from "../session";
+import { useFolderPalette } from "../theme";
 import { ColorPicker } from "../ui/color-picker";
 import { Box, Select, Swatch, Switch } from "../ui/controls";
 import { Modal, forUser, useFeedback } from "../ui/feedback";
 import { Fold, FoldTitle } from "../ui/fold";
-import { Icon } from "../ui/icons";
+import { CalendarDays, Ellipsis, Icon, Plus, Search, Trash2 } from "../ui/icons";
 import { MenuButton } from "../ui/menu";
 import { type TagsGroup, setGroupClosed, useClosedGroups } from "./closed-groups";
 import { moved, useRowDrag } from "./drag";
@@ -159,7 +160,7 @@ export function TagSettings() {
               <FoldTitle
                 label={group ?? tr("未分组")}
                 open={shown}
-                folded={tr("{{count}} 个", { count: list.length })}
+                count={tr("{{count}} 个", { count: list.length })}
                 menu={menu}
                 onToggle={() => setGroupClosed(board.me, key, shown)}
                 data-into={key}
@@ -307,7 +308,8 @@ function TagSheet({ name, onRename, onClose }: { name: Tag; onRename(to: Tag): v
   const styles = usePrefs().tag_styles ?? [];
   const setPrefs = useSetPrefs();
   const style = styles.find((s) => s.name === name);
-  const hex = style?.color ? hexOfColor(style.color) : null;
+  const palette = useFolderPalette();
+  const hex = style?.color ? hexOfColor(style.color, palette) : null;
   const own = style?.color?.startsWith("#") ? hex : null;
   const [picking, setPicking] = useState(false);
   const restyle = (color: FolderColor | null | undefined, mark?: boolean, countdown?: boolean) => setPrefs({ tag_styles: styled(styles, name, color, mark, countdown) });
@@ -396,7 +398,7 @@ function TagSheet({ name, onRename, onClose }: { name: Tag; onRename(to: Tag): v
       <h2 className="look-title">{tr("颜色")}</h2>
       <div className="color-choices">
         <Swatch label={tr("默认")} chosen={!hex && !tuning} onChoose={() => choose(null)} />
-        {FOLDER_COLORS.map(([key, label, c]) => (
+        {folderColors(palette).map(([key, label, c]) => (
           <Swatch key={key} label={label} color={c} on={roles(c).on} chosen={!tuning && style?.color === key} onChoose={() => choose(key)} />
         ))}
         <Swatch

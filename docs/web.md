@@ -77,6 +77,7 @@
   - 加附件的改动因为文件不在服务器上被拒绝时（`file_missing`：没加为附件的文件 90 天后清理，或者服务器恢复过快照），不去掉这个改动，它后面的改动继续等着：立即清掉它的文件的“已上传”记号（先清内存里的，改动在重传完以前不会再发），重新上传后再发。文件在改动确认前一直留在本机，同一个人重传同一个 ID 也没事。
 - **复制**：[复制文件夹](design.md#文件夹)时，副本里的附件不经过这台设备：只在 `fileInfo` 表里记下它复制自原附件当时的哪个文件（大小记 0，`files` 表里没有；复制好以前显示的就是这个文件），上传时换成 `PUT /files/{id}?from=<那个文件的 ID>`，由服务端复制。原附件之后在别处存回了也照样复制记下的这一份，和改动里写的大小、类型一致；旧版本记下的是原附件的 ID，那时就是它的文件 ID。复制文件夹是一个改动，同样等这些文件都复制完才发。原附件可能是待发队列里的改动刚加上或撤销删除恢复的，服务端还没有：复制时记下让它出现的最后一个改动，副本的文件等这个改动确认了才复制，没确认时先跳过它、接着传后面的文件，没有别的可传了再按上面的退避过一会儿再看，有改动确认时立即再看；原附件服务端已经有的立即复制，不等队列里别的改动。已经关掉的标签页留下的改动要到下次打开应用才发出，等它的副本不能挡住别的文件。原附件已经删掉、复制不成的，整个改动按上面的拒绝处理。还没复制完时显示原附件当时的文件。
 - **显示**：缩略图、查看器和打开文件先读 `files` 表，没有再下载（`GET /files/{id}`）并存进去，用 Blob 的对象 URL 显示；同一个文件同时只下载一次。打开应用、每次下载以后和加附件的改动确认以后，看一眼本机文件的总大小，超过 500 MB 就删掉最久没显示的，直到 400 MB 以下；加它的改动还在队列里的（确认以前服务器可能还要它重传）、草稿里待添加的不删。缩略图和查看器只用于 PNG、JPEG、GIF、WebP、AVIF，SVG 当作文件。退出登录时和本地副本一起删除。
+- **无痕窗口**：Safari 的无痕窗口不让 IndexedDB 存文件（存 Blob 时报 `UnknownError`），加附件、显示附件和打开插件的页面都要存文件，这时提示条写“浏览器拒绝保存文件，无痕窗口请改用普通窗口打开”，不只写“页面出错”。
 - **请求**：浏览器里是同源的 `fetch`，桌面 App 用 HTTP 插件（本机模式照样直连），Android 用 WebView 自己的 `fetch`（`window.CapacitorWebFetch`）：CapacitorHttp 经原生和网页之间的桥传整个文件，文件大了会出问题，见 [Android](android.md#附件)；iOS 同样用 WKWebView 自己的 `fetch`，见 [iOS](ios.md#附件)。
 - **打开和保存**：浏览器里，上面那几种图片和 PDF 用对象 URL 在新标签页打开，`text/` 开头的换成 `text/plain; charset=utf-8` 再打开，其他（包括 HTML 和 SVG）都下载：对象 URL 属于这个页面的源，服务端给文件加的 `Content-Security-Policy: sandbox` 管不到它，HTML 或 SVG 在里面打开就能以这个页面的身份运行脚本。App 里交给原生部分，见 [Android](android.md#附件)、[iOS](ios.md#附件) 和[桌面 App](desktop.md#附件)。
 - **引用**：`attachment:` 链接渲染成小标签。插入引用时，名称里的 `[`、`]`、`\` 前面加 `\`。
@@ -93,7 +94,7 @@
 - **布局**：ELK Layered 在 Web Worker 里计算，只在事项或依赖增减、节点尺寸变化时重新计算，改标题、完成状态和手动顺序不会让图跳动（给 ELK 的事项和依赖按 ID 排序，和列表顺序无关）。新布局算好之前，画面保持上一份布局的位置、尺寸和连线。参数是用几份真实计划（毕业论文、搬家、求职，以及 40 个事项的随机计划）对比后选的：
   - 分层 `LONGEST_PATH_SOURCE`，连通分量不分开排：可做的事项都在第一层，包括和其他事项无关的。
   - 节点放置 `NETWORK_SIMPLEX`：比默认的 `BRANDES_KOEPF` 更紧凑，链条更直。
-  - 连线 `SPLINES` 的 `CONSERVATIVE` 模式：曲线绕开节点；`SLOPPY` 模式会斜穿空白，交叉更多。
+  - 连线 `SPLINES` 的 `CONSERVATIVE` 模式：曲线绕开节点；`SLOPPY` 模式会斜穿空白，交叉更多。插件的主题要直线或折线时，换成 `POLYLINE` 或 `ORTHOGONAL`，路径是折点间的直线段；换主题时重新布局。
 - **平移和缩放**：React Flow 负责；单指或鼠标拖动平移，捏合或 Ctrl + 滚轮缩放，触控板双指滑动平移。第一屏按原大小显示，缩小到 0.8 倍能放下就缩小，放得下就居中，放不下从第一层开始。
 - **画法**：节点和连线由应用自己画，连线直接用 ELK 算出的路径；React Flow 的连接点只是摆设，藏起来。
 - 关系图不显示 React Flow 的署名链接（`proOptions.hideAttribution`）：React Flow 是 MIT 许可，个人项目隐藏署名不受限制。
@@ -115,7 +116,7 @@
 - **Web Locks**：[同步](#同步)里加锁的几件事，各标签页各做各的。
   - 几个标签页几乎同时登录、退出时可能互相干扰：比如同时登录两个账号，后处理完的一边可能删掉另一边刚做的、还没发出的改动。要几个标签页同时登录几百毫秒内碰上才会这样，所以不另做跨标签页的锁。
   - 附件可能被几个标签页各传一遍，服务端按 ID 去重，不会多出来。
-  - [插件](design/plugins.md)：后台每个标签页各运行一份，开着几个标签页时后台做的事会做几遍；写入的限速照样按这台设备算，只是几个标签页同时写时可能多放过几次；不检查上次插件是否卡住，卡住时加 `?plugins=off` 打开，见[安全模式](design/plugins.md#出错和安全模式)。
+  - [插件](design/plugins.md)：后台每个标签页各运行一份，开着几个标签页时后台做的事会做几遍；写入的限速照样按这台设备算，只是几个标签页同时写时可能多放过几次；不检查上次插件是否卡住，卡住时加 `?plugins=off` 打开，见[安全模式](design/plugins/fallback.md#出错和安全模式)。
 - **剪贴板**：复制文字改用 `document.execCommand("copy")`；拷贝图片没有，见[界面](ui.md)。
 - **Service Worker**：没有，所以断网时打不开页面，已经打开的照常离线使用。
 - **Web Crypto**：没有 `crypto.subtle`，所以没有[隐私锁](design.md#隐私锁)：PIN 要用它算 PBKDF2。
@@ -134,6 +135,8 @@
 | 渲染时出错，或启动时读设置、连原生部分失败 | `ui/ErrorBoundary.tsx`；启动的失败由 `main.tsx` 交给它 | 整页的“页面出错”和“重新加载” |
 | 其余没人接住的：事件处理、计时器、effect 和异步代码里抛出的错误，没有处理的 Promise 失败 | `ui/failures.tsx` 监听 `unhandledrejection` 和 `error` | 提示条“页面出错，操作可能未完成”，点“错误详情”看原文和调用栈，可以复制；错误本身是给用户写的中文提示的，直接显示；没接住的 `ApiError` 显示“操作失败：{原因}” |
 
+App 里页面经 `api/http.ts` 请求服务器（`api`、`bulk`）没有得到回应时，先问原生部分是不是证书的问题，再说原因（超时和取消的不问，问的时候到了期限或取消了也不再等）：原生部分按页面请求的方式（同样的代理和根证书）再连一次服务器，用 `HEAD`，10 秒为限，看证书是否通过验证；地址本身无效的不算。证书不受信任（含证书链不完整）、过期或与地址不符的，提示“服务器的 HTTPS 证书无效，请检查服务器的证书配置”，其余的仍是“无法连接服务器，请检查网络后重试”，`code` 都是 `offline`。原生部分自己发的请求（小组件、快速添加小窗、通知上的操作、检查和下载 App 更新）不问，照旧说连不上。原来那次请求的错误说不清原因：桌面 App 的 HTTP 插件只给出“error sending request”，iOS 的 CapacitorHttp 只给出系统语言写的说明。浏览器里证书有问题时页面打不开，由浏览器提示。服务器那边怎么改见官网[常见问题](../apps/site/guide/faq.md)的“浏览器能打开，App 提示‘服务器的 HTTPS 证书无效’”。
+
 后台做的、失败了下次再来或用到时再做的（检查更新、服务器版本、同步重连、预先加载 Markdown），失败时记进控制台，不打扰用户。
 
 ESLint 拦下两种吞掉错误的写法：
@@ -147,10 +150,11 @@ ESLint 拦下两种吞掉错误的写法：
 
 - 语法和 CSS 由构建按这些目标转换（`vite.config.ts` 的 `build.target`），比如媒体查询的范围写法。
 - 浏览器自带的方法转换不了，用了 Chromium 99 没有的就会出错。TypeScript 的 `lib` 是 ES2023，更新的方法通不过类型检查；ES2023 给数组加的 `toSorted` 等方法和常见的较新 DOM 方法，由 ESLint 的 `no-restricted-properties` 拦下，清单在 `eslint.config.js`。其他较新的接口，用之前查 MDN 的兼容表，没有的先判断再用。
+- ARIA 写成属性，用 `setAttribute("aria-pressed", …)`：Firefox 119 起才把 `el.ariaPressed` 这类写法变成 `aria-*` 属性，之前的只是普通的 JS 属性，读屏看不到。ESLint 的 `no-restricted-syntax` 拦下 `el.aria…`。
 - 跟着视口变的高度不直接写 `dvh`，写成 `calc(100 * var(--dvh))`：`--dvh` 是 `1dvh`，没有 `dvh` 的内核里是 `1vh`。同一属性先写 `vh` 再写 `dvh` 的回退不管用：构建压缩 CSS 时 Tailwind 按 Chrome 111 优化，会删掉前一条；含 `var()` 的值在旧内核里也不会退回前一条，而是整条失效。
 - 手机浏览器弹出输入法时默认只缩小可见区域，把整页往上推，顶部移出屏幕。`index.html` 的视口写了 `interactive-widget=resizes-content`，让页面高度缩到键盘以上，和 App 的 `adjustResize` 一样：底部的快速添加和标签栏贴着键盘，顶部留在原处。Chromium 108 起支持；不支持的浏览器照旧把整页往上推。
 - 占位文字的颜色由应用的样式给出：Tailwind 默认的要混色，Chromium 99 上会和输入的文字一样深。
-- `color-mix()` 从 Chromium 111 起才有。构建给旧内核生成的后备颜色是第一个颜色、不混合：按下行时的底色这类混进一点别的颜色的，旧内核上只是没有变化；同透明混合、颜色不到一半的淡色（`color-mix(in srgb, var(--warn) 14%, transparent)`）却成了实心的一块，和上面同色的文字混在一起。所以淡色要么写在 `@supports (color: color-mix(in srgb, red, red))` 里（构建不动它，旧内核上没有这层颜色），要么不用 `color-mix()`：标签、“今天”这类和文字同色的淡底，是在下面叠一层 `currentColor`、不透明度 0.14。`apps/web/scripts/color-mix.js`（`pnpm check` 里跑）拦下写在外面的淡色。代码里设的变量没有构建生成的后备颜色，旧内核里整个无效，所以插件主题混出的颜色在代码里算好（`plugins/variables.ts`）。
+- `color-mix()` 从 Chromium 111 起才有。构建给旧内核生成的后备颜色是第一个颜色、不混合：按下行时的底色这类混进一点别的颜色的，旧内核上只是没有变化；同透明混合、颜色不到一半的淡色（`color-mix(in srgb, var(--warn) 14%, transparent)`）却成了实心的一块，和上面同色的文字混在一起。所以淡色要么写在 `@supports (color: color-mix(in srgb, red, red))` 里（构建不动它，旧内核上没有这层颜色），要么不用 `color-mix()`：标签、“今天”这类和文字同色的淡底，是在下面叠一层 `currentColor`、不透明度 0.14。玻璃主题底部栏透镜下的主色同样是一层 `--primary`、不透明度 0.13：写在 `@supports` 里的 `color-mix()` 在有的用户较旧的 WebView 上成了实心的一块（更新 WebView 后正常）。`apps/web/scripts/color-mix.js`（`pnpm check` 里跑）拦下写在外面的淡色。代码里设的变量没有构建生成的后备颜色，旧内核里整个无效，所以插件主题混出的颜色在代码里算好（`plugins/variables.ts`）。
 - 在 Chromium 99 上不生效、影响不大的：`:has()`、`field-sizing`（详情里的标题编辑框不随内容变高）、`inert`。
 - 试的时候用 Chromium 的官方快照，比如 macOS ARM 的 99.0.4844.0：`https://commondatastorage.googleapis.com/chromium-browser-snapshots/Mac_Arm/961656/chrome-mac.zip`，打开开发版服务端提供的构建（`vite build` 的输出）。
 
@@ -158,7 +162,7 @@ ESLint 拦下两种吞掉错误的写法：
 
 `pnpm build` 输出到 `apps/web/dist`，并为每个文本文件生成 `.br` 和 `.gz` 预压缩版本。构建时还写出 `app/web.json`，供 Android App 热更新（见 [Android](android.md#更新)），热更新按构建所在的提交区分版本。设置页“关于”里显示的版本号（`import.meta.env.WEB_VERSION`）和服务端一样，是 `deploy/build.sh` 给的 `NEXTTODO_VERSION`，没有它时（开发版）是 `package.json` 的版本 0.1.0。服务端用 `--web <目录>` 提供这些文件：
 
-- 页面地址（最后一段没有扩展名，如 `/folders/<id>`）返回 `index.html`，由前端路由处理。
+- 页面地址（最后一段没有扩展名，如 `/folders/<id>`）返回 `index.html`，由前端路由处理。各 App 里装着的网页也要认得出页面（Capacitor 和鸿蒙的 `Pages.ets` 同样看最后一段有没有点，Tauri 按扩展名定内容类型），所以应用自己的地址最后一段都不带点：插件的详情页是 `/settings/plugins/<ID>/details`，不以可能带点的仓库名结尾。
 - 其他路径按文件提供，不存在就是 404；`/assets/` 下带内容哈希的资源成功返回时长期缓存，其余（含 `index.html` 和 Service Worker）每次重新检查。
 - `/api`、`/mcp` 下的未知路径返回 JSON 格式的 404，不回退到网页。
 

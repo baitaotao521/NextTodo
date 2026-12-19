@@ -1,6 +1,6 @@
 // The settings: a home page that lists the sections, each a page of its own (docs/ui/settings.md).
 
-import { ArrowLeftRight, Bell, ChevronRight, HardDrive, History, Info, KeyRound, LayoutGrid, ListPlus, Lock, type LucideIcon, MonitorSmartphone, Palette, Paperclip, Puzzle, Server, Sparkles, Tag } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, HardDrive, History, Info, KeyRound, LayoutGrid, ListPlus, Lock, type LucideIcon, MonitorSmartphone, Palette, Server, Sparkles } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { useAccounts } from "../accounts";
 import { useLocation } from "wouter";
@@ -12,7 +12,7 @@ import { builtInHere } from "../builtins";
 import { lockable, thisDevice } from "../devices";
 import { usePrivacyLock } from "../lock";
 import { useBuiltIn, useSession, useView } from "../session";
-import { Icon } from "../ui/icons";
+import { Bell, Icon, Paperclip, Puzzle, Tag } from "../ui/icons";
 import { newer, usePending } from "../updates";
 import { About } from "./About";
 import { AiPage, useAiSummary } from "./AiSettings";
@@ -271,10 +271,12 @@ export function SettingsPage({ at: { section, channel, plugin }, onSignOut }: { 
 /** In place of the account's row: where the data is, and how syncing it through a drive goes. */
 function LocalCard() {
   const [sync] = useDriveSync(false);
+  // Held up or stopped, the reason whole: it says what to do (docs/ui.md#同步状态).
+  const held = sync?.status?.problem || sync?.stopped;
   return (
     <span className="folder-main">
       <span>{tr("本机模式")}</span>
-      <span className="folder-sub">{sync ? syncLine(sync, new Date()) : " "}</span>
+      <span className={held ? "folder-sub full" : "folder-sub"}>{sync ? syncLine(sync, new Date()) : " "}</span>
     </span>
   );
 }

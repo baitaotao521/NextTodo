@@ -1,13 +1,13 @@
 //! Rules a task and its people are checked against, as an operation leaves them.
 
-use nexttodo_core::model::{Date, Due, DueAfter, MAX_REMINDERS, MAX_TAGS, Remind, RemindAt, Tag, Task};
+use nexttodo_core::model::{Date, Due, DueAfter, DueAt, MAX_REMINDERS, MAX_TAGS, Remind, RemindAt, Tag, Task};
 use nexttodo_core::tr;
 
 use crate::error::ApiError;
 
 use super::Space;
 
-/// Reminders by the start as given, for a start at `time`.
+/// Reminders by when a task can be done from as given, for that at `time`.
 pub(super) fn by_start(time: Option<&nexttodo_core::model::Time>, given: &[Remind]) -> Result<Vec<Remind>, ApiError> {
     nexttodo_core::model::start_reminders(time, given.to_vec()).map_err(|m| ApiError::invalid(m, Some("start_reminders".into())))
 }
@@ -29,15 +29,16 @@ pub(crate) fn check_completion_date(date: &Date) -> Result<(), String> {
 }
 
 /// The due date `t`'s `due_after` gives it, when it has that: none while its prerequisites are not all
-/// done, then counting from the day they were, or its start if later (docs/design/dates.md#前置完成后的截止).
+/// done, then counting from the day they were, or the day it can be done from if later
+/// (docs/design/dates.md#前置完成后的截止).
 pub(super) fn due_after(t: &Task) -> Option<Option<Due>> {
     let after = t.due_after.as_ref()?;
     Some(t.unlocked_on.as_ref().map(|on| after.due(t.start.as_ref().filter(|s| *s > on).unwrap_or(on))))
 }
 
 /// A repeating task is never done: done, it moves on (docs/design/repeat.md#重复); nor due where it can't repeat
-/// from, which `Due` takes care of as given, and an undo may come to. It does not start after it is due,
-/// a due date without a time lasting all day (docs/design/dates.md#开始时间).
+/// from, which `Due` takes care of as given, and an undo may come to; nor are its times out of order
+/// (`check_times`).
 pub(super) fn check_task(t: &Task) -> Result<(), ApiError> {
     if t.done_at.is_some() && t.due.as_ref().is_some_and(|d| d.repeat.is_some()) {
         let title = t.title.as_str();
@@ -66,30 +67,44 @@ pub(super) fn check_task(t: &Task) -> Result<(), ApiError> {
         ));
     }
     if t.start_time.is_none() && t.start_reminders.iter().any(|r| matches!(r, Remind::Before(_))) {
-        return Err(ApiError::invalid(tr!("提前多久的提醒需要具体的开始时间"), Some("start_reminders".into())));
+        return Err(ApiError::invalid(tr!("提前多久的提醒需要具体的可做时间"), Some("start_reminders".into())));
     }
-    let Some(start) = &t.start else {
-        return match (&t.start_time, t.start_reminders.is_empty()) {
-            (Some(_), _) => Err(ApiError::invalid(tr!("设置开始时刻须先有开始日期"), Some("start_time".into()))),
-            (None, false) => Err(ApiError::invalid(tr!("按开始时间算的提醒需要开始时间"), Some("start_reminders".into()))),
-            (None, true) => Ok(()),
-        };
-    };
-    // Due the day they are done, it may come to be due the day it starts (docs/design/dates.md#前置完成后的截止).
+    if t.start.is_none() {
+        match (&t.start_time, t.start_reminders.is_empty()) {
+            (Some(_), _) => return Err(ApiError::invalid(tr!("可做时间要先有日期才能设几点"), Some("start_time".into()))),
+            (None, false) => return Err(ApiError::invalid(tr!("按可做时间算的提醒需要先设可做时间"), Some("start_reminders".into()))),
+            (None, true) => {}
+        }
+    }
+    check_times(t)
+}
+
+/// That `t`'s span starts before it is due, and it has none while due some days after its prerequisites
+/// (docs/design/dates.md#时段), and it can be done from no later than it is due, a due date without a time
+/// lasting all day (docs/design/dates.md#可做时间).
+pub(super) fn check_times(t: &Task) -> Result<(), ApiError> {
+    if let Some(d) = &t.due {
+        if t.due_after.is_some() && d.from.is_some() {
+            return Err(ApiError::invalid(tr!("前置完成后截止的不能设开始"), Some("due".into())));
+        }
+        d.check_span()
+            .map_err(|m| ApiError::invalid(tr!("“{{title}}”：{{problem}}", title = t.title.as_str(), problem = m), Some("due".into())))?;
+    }
+    let Some(start) = &t.start else { return Ok(()) };
+    let late = |field: &str| ApiError::invalid(tr!("“{{title}}”的可做时间不能晚于截止", title = t.title.as_str()), Some(field.into()));
+    let later = |at: &DueAt| t.start_time.as_ref().is_some_and(|time| *time > at.time);
+    // Due the day they are done, it may come to be due the day it can be done from (docs/design/dates.md#前置完成后的截止).
     if let Some(DueAfter { days: 0, at: Some(at), .. }) = &t.due_after
-        && t.start_time.as_ref().is_some_and(|time| *time > at.time)
+        && later(at)
     {
-        return Err(ApiError::invalid(tr!("“{{title}}”的开始时间不能晚于截止时间", title = t.title.as_str()), Some("start_time".into())));
+        return Err(late("start_time"));
     }
     let Some(due) = &t.due else { return Ok(()) };
     if *start > due.date {
-        return Err(ApiError::invalid(tr!("“{{title}}”的开始日期不能晚于截止日期", title = t.title.as_str()), Some("start".into())));
+        return Err(late("start"));
     }
-    if *start == due.date
-        && let (Some(time), Some(at)) = (&t.start_time, &due.at)
-        && *time > at.time
-    {
-        return Err(ApiError::invalid(tr!("“{{title}}”的开始时间不能晚于截止时间", title = t.title.as_str()), Some("start_time".into())));
+    if *start == due.date && due.at.as_ref().is_some_and(later) {
+        return Err(late("start_time"));
     }
     Ok(())
 }

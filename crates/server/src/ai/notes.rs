@@ -40,7 +40,7 @@ pub async fn get_notes(State(st): State<AppState>, auth: Auth) -> Result<Json<Ve
     auth.require_device()?;
     st.db
         .call(move |c| {
-            let seen: HashSet<FolderId> = store::snapshot(c, &auth.user_id)?.folders.iter().map(|f| f.id).collect();
+            let seen: HashSet<FolderId> = store::shown(c, &auth.user_id)?.folders.iter().map(|f| f.id).collect();
             let notes = store::ai_notes(c, &auth.user_id)?;
             Ok(notes
                 .into_iter()
@@ -74,7 +74,7 @@ pub async fn put_note(State(st): State<AppState>, auth: Auth, Json(note): Json<N
 /// Puts `text` in place of `user`'s note for `folder`, which they have to see.
 pub(crate) fn set_note(c: &Connection, user: &str, folder: Option<FolderId>, text: &NoteText, now: i64) -> Result<(), ApiError> {
     if let Some(f) = folder
-        && !store::snapshot(c, user)?.folders.iter().any(|seen| seen.id == f)
+        && !store::shown(c, user)?.folders.iter().any(|seen| seen.id == f)
     {
         return Err(ApiError::not_found(tr!("文件夹不存在")));
     }

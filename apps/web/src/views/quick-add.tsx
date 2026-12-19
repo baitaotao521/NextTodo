@@ -1,13 +1,14 @@
 // The quick-add bar: adds tasks to a folder or hands content to AI organizing, with attachments if
 // any. In the calendar, new tasks are due on the day picked, at its time if it has one.
 
-import { ArrowUp, ChevronDown, ChevronUp, Clock, Folder as FolderIcon, Paperclip, Sparkles } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { v7 as uuidv7 } from "uuid";
 import { useLocation, useSearchParams } from "wouter";
-import { NextTodo, inCard, takeShared } from "../mobile";
-import { app } from "../api/http";
+import { takeShared } from "../mobile";
+import { NextTodo } from "../native";
+import { app, inCard } from "../api/http";
 import type { AiJobId } from "../api/types/AiJobId";
 import type { FolderId } from "../api/types/FolderId";
 import type { MutationId } from "../api/types/MutationId";
@@ -15,10 +16,10 @@ import type { Op } from "../api/types/Op";
 import type { TaskId } from "../api/types/TaskId";
 import { type TaskFields, newTaskKeys } from "../domain/apply";
 import { aiReady, aiSetUp, setAiMode, useAiMode, useAiVision } from "../ai";
-import { day, formatDay, localTime } from "../domain/dates";
+import { day, daysAway, formatDay, localTime } from "../domain/dates";
 import { folderIn, takeFolder } from "../domain/at-folder";
 import { tagsIn } from "../domain/tags";
-import { type Span, appended, blank, checkJobText, checkTitle, without } from "../domain/text";
+import { type Span, appended, blank, checkDescription, checkJobText, checkTitle, cutTitle, oneLine, tooLongTitle, without } from "../domain/text";
 import { findDue } from "../domain/when";
 import { nowOf } from "../domain/board";
 import { useBuiltIn, useCommit, useConnection, useSession, useUndo, useView, useWeekStart } from "../session";
@@ -30,7 +31,7 @@ import { dropFiles } from "../sync/files";
 import { useBack } from "../ui/back";
 import { RootContext, Tip, forUser, useFeedback, useFloor } from "../ui/feedback";
 import { useNow } from "../ui/hooks";
-import { Icon } from "../ui/icons";
+import { Clock, Folder as FolderIcon, Icon, Paperclip } from "../ui/icons";
 import { composing, isSendKey, useEnterSends } from "../ui/keys";
 import { useLeave } from "../ui/leave";
 import { addedTo, pickAddTo, useAddTo } from "./add-to";
@@ -48,7 +49,9 @@ import { tr } from "../i18n";
 
 /** What a quick add sent: its changes, and the task it added or the AI job it asked for. */
 /** What was sent: a task, into a folder, or an AI job. */
-export type Sent = { changes: MutationId[] } & ({ task: TaskId; into: FolderId | null; job?: never } | { job: AiJobId; task?: never });
+/** What the bar sent: a task, `long` when its text was too long for a title and went into its description
+ * whole; or an AI job. */
+export type Sent = { changes: MutationId[] } & ({ task: TaskId; into: FolderId | null; long: boolean; job?: never } | { job: AiJobId; task?: never });
 
 /** Where the quick add bar keeps its draft and files: one in the calendar, one in each folder, and one
  * for what is next, which adds to a folder picked beside it. */
@@ -64,7 +67,7 @@ export async function takeSharedInto(user: string, place: string, aiOn: boolean,
   if (!text && !files.length) return;
   const ai = aiOn && (await aiSetUp(user));
   await setAiMode(ai);
-  if (text) keepDraft(user, place, [draft(user, place), ai ? text : text.replace(/\s*\n\s*/g, " ")].filter(Boolean).join(ai ? "\n" : " "));
+  if (text) keepDraft(user, place, [draft(user, place), ai ? text : oneLine(text)].filter(Boolean).join(ai ? "\n" : " "));
   const kept = await keepFiles(plan(files, stagedFiles(user, place).map((f) => f.name), snack));
   if (kept.length) keepStaged(user, place, [...stagedFiles(user, place), ...kept]);
 }
@@ -152,7 +155,7 @@ function useDropAnywhere(take: (d: Dropped) => void, off: boolean) {
  * `add-to.ts` keeps it. In the calendar, `on` the day picked there, a task is due that day, with the
  * defaults for a due date; AI organizing there also receives the day and time if picked. Hidden by
  * `hide`, it keeps what it has, the folder picked and the files still being saved. `onSent` hears of
- * what each add sent. `at` a time picked on the day, it is due then; the field takes the focus each time `writing`
+ * what each add sent, `onLeave` of each press or focus elsewhere in the page while it is in use. `at` a time picked on the day, it is due then; the field takes the focus each time `writing`
  * counts up while it is shown. A task added due on another day than `on` turns the calendar to it, by
  * `onDay`. */
 export function QuickAdd({
@@ -163,6 +166,7 @@ export function QuickAdd({
   hide = false,
   floats = false,
   onSent,
+  onLeave,
   onDay,
 }: {
   folder?: FolderId | null;
@@ -174,6 +178,7 @@ export function QuickAdd({
   writing?: number;
   hide?: boolean;
   onSent?: (sent: Sent) => void;
+  onLeave?: () => void;
 }) {
   const { board } = useView();
   const commit = useCommit();
@@ -257,7 +262,7 @@ export function QuickAdd({
   const taken: Span[] = [...tagged, ...(named ? [named] : [])];
   // Not once the due is set or cleared in its panel, which it then goes by.
   const written = ai || set.due !== undefined ? null : findDue(title, nowOf(now), weekStart, set.plain, taken);
-  const due = written ? dueWithDefaults(board, written.date, written.time) : (set.due ?? undefined);
+  const due = written ? dueWithDefaults(board, written.date, written.time, written.starts) : (set.due ?? undefined);
   // As it is to be added, the calendar's day when not set: what the new task page and the dates dialog show.
   const dueAdded = set.due === null ? undefined : (due ?? (on !== undefined ? dueWithDefaults(board, on, at ?? undefined) : undefined));
   const marks: Span[] = [...(written ? [written] : []), ...taken];
@@ -286,7 +291,8 @@ export function QuickAdd({
     folder !== undefined ? folder : target !== undefined ? target : (board.folderTree().find((f) => filter.folders.includes(f) && board.editable(f)) ?? null);
   // Where it goes: the folder written in it, unless that is all there is.
   const goes = named && !blank(without(title, named)) ? named.folder : into;
-  const when = on && `${formatDay(day(on).getTime(), new Date())}${at ? ` ${at}` : ""}`;
+  const away = on && daysAway(on, new Date());
+  const when = on && `${formatDay(day(on).getTime(), new Date())}${at ? ` ${at}` : ""}${away ? ` · ${away}` : ""}`;
   const area = useRef<HTMLTextAreaElement>(null);
   const focus = () => area.current?.focus();
   // Not for taps before it was shown, as when the panel comes back to the calendar.
@@ -297,6 +303,10 @@ export function QuickAdd({
     area.current?.focus();
   }, [writing]);
   const form = useRef<HTMLFormElement>(null);
+  // WebKit leaves the focus in a field hidden under it, where it would still count as typed in.
+  useEffect(() => {
+    if (hide && form.current!.contains(document.activeElement)) area.current!.blur();
+  }, [hide]);
   useFloor(form, floats);
   const completion = useCompletion(area, title, edit);
   // Narrower than this, the buttons beside the field would leave it a few characters: they go below
@@ -330,10 +340,14 @@ export function QuickAdd({
     setActive(false);
     area.current!.blur();
   });
+  const left = useEffectEvent(() => {
+    onLeave?.();
+    leave();
+  });
   useEffect(() => {
     if (!active) return;
     const outside = (e: Event) =>
-      e.target instanceof Element && !form.current!.contains(e.target) && !e.target.closest('[role="menu"], [role="dialog"]');
+      e.target instanceof Element && !form.current!.contains(e.target) && !e.target.closest('[role="menu"], [role="dialog"], [role="listbox"]');
     // A press elsewhere folds the buttons once it is over, not as it starts: they would move what is
     // under the pointer, and the click would land beside it. The focus going to what was pressed is part
     // of the press. `null` while nothing is pressed.
@@ -343,13 +357,13 @@ export function QuickAdd({
     // Over with its click, or as a touch turns into scrolling; a mouse's once let go, after its click if
     // any: none comes on a disabled button, nor for the right button in WebKit before Safari 18.2.
     const over = () => {
-      if (elsewhere) leave();
+      if (elsewhere) left();
       elsewhere = null;
     };
     const up = (e: PointerEvent) => void (e.pointerType === "mouse" && (timer = setTimeout(over)));
     // A touch let go with no click, as a drag ends, left the focus where it was.
     const typed = () => void (elsewhere = null);
-    const focused = (e: Event) => elsewhere === null && outside(e) && leave();
+    const focused = (e: Event) => elsewhere === null && outside(e) && left();
     addEventListener("pointerdown", down, true);
     addEventListener("pointerup", up, true);
     addEventListener("click", over, true);
@@ -485,7 +499,8 @@ export function QuickAdd({
     return true;
   };
 
-  /** The dates and reminders as their dialog set them: the due written in the text goes from it, should it set the due. */
+  /** The dates and reminders as their dialog, their chips' menus and the new task page's row of reminders set them:
+   * the due written in the text goes from it, should they set the due. */
   const fixDates = (f: TaskFields) => {
     if (written && (f.due !== undefined || f.due_after)) edit(without(title, written));
     keepSet({
@@ -494,18 +509,6 @@ export function QuickAdd({
       ...(f.due_after && { due: null, due_after: f.due_after }),
       ...(f.start !== undefined && { start: f.start ?? undefined, ...(f.start === null && { start_time: undefined, start_reminders: undefined }) }),
       ...(f.start_time !== undefined && { start_time: f.start_time ?? undefined }),
-      ...(f.start_reminders && { start_reminders: f.start_reminders }),
-      ...(f.remind_at && { remind_at: f.remind_at }),
-    });
-  };
-  /** The reminders as the new task page's row of them sets them: the due written in the text goes from
-   * it too, should they be the due's. */
-  const remind = (f: TaskFields) => {
-    if (f.due !== undefined && written) edit(without(title, written));
-    keepSet({
-      ...set,
-      ...(f.due !== undefined && { due: f.due }),
-      ...(f.due_after && { due_after: f.due_after }),
       ...(f.start_reminders && { start_reminders: f.start_reminders }),
       ...(f.remind_at && { remind_at: f.remind_at }),
     });
@@ -520,7 +523,8 @@ export function QuickAdd({
     }
     if (c === "reminders") {
       if (written) edit(without(title, written));
-      const bare = due && { date: due.date, ...(due.time && { time: due.time }), ...(due.repeat && { repeat: due.repeat }) };
+      const from = due?.from && { from: { date: due.from.date, ...(due.from.time && { time: due.from.time }) } };
+      const bare = due && { date: due.date, ...(due.time && { time: due.time }), ...(due.repeat && { repeat: due.repeat }), ...from };
       const after = set.due_after && { days: set.due_after.days, ...(set.due_after.time && { time: set.due_after.time }) };
       return keepSet({ ...set, due: bare ?? set.due, due_after: after, start_reminders: undefined, remind_at: undefined });
     }
@@ -550,9 +554,19 @@ export function QuickAdd({
     const to = inTitle?.folder ?? into;
     const unfiled = cut(filed);
     const left = cut([...filed, ...tagged]);
-    const c = checkTitle(left || unfiled);
+    // On a line, as pasted text is put; lines kept from AI adding too.
+    const text = oneLine(left || unfiled);
+    // A passage, shared or pasted say: its beginning is the title, and all of it as written goes in the
+    // description, as AI organizing adds one as written (docs/ui.md#其他).
+    const long = tooLongTitle(text);
+    const c = checkTitle(long ? cutTitle(text) : text);
     if (!c.ok) {
-      snack([...title.trim()].length > 200 ? tr("{{error}}；长段文字可点按 ✦ 交给 AI 添加", { error: c.error }) : c.error);
+      snack(c.error);
+      return false;
+    }
+    const d = checkDescription([long ? title.trimEnd() : "", set.description ?? ""].filter(Boolean).join("\n\n"));
+    if (!d.ok) {
+      snack(d.error);
       return false;
     }
     if (!canSend()) return false;
@@ -576,7 +590,7 @@ export function QuickAdd({
       ...(to && { folder_id: to }),
       ...(set.due_after ? { due_after: set.due_after } : given ? { due: given } : given === undefined && on && { due: dueWithDefaults(board, on, at ?? undefined) }),
       ...(tags.length > 0 && { tags }),
-      ...(set.description && { description: set.description }),
+      ...(d.value && { description: d.value }),
       ...(set.start && { start: set.start, ...(set.start_time && { start_time: set.start_time }) }),
       ...(set.start && set.start_reminders?.length && { start_reminders: set.start_reminders }),
       ...(set.remind_at?.length && { remind_at: set.remind_at }),
@@ -603,11 +617,17 @@ export function QuickAdd({
     if (folder === undefined) addedTo(board, page, into);
     // Undone, the files added to it go with it.
     snack({
-      text: to === into ? tr("已添加“{{value}}”", { value: c.value }) : tr("已添加到“{{folder}}”", { folder: board.folderName(to) }),
+      text: long
+        ? to === into
+          ? tr("已添加，标题过长，全文已放进描述")
+          : tr("已添加到“{{folder}}”，全文已放进描述", { folder: board.folderName(to) })
+        : to === into
+          ? tr("已添加“{{value}}”", { value: c.value })
+          : tr("已添加到“{{folder}}”", { folder: board.folderName(to) }),
       action: tr("撤销"),
       onAction: () => undo(sent.id),
     });
-    onSent?.({ changes, task: id, into: to });
+    onSent?.({ changes, task: id, into: to, long });
     if (on !== undefined && given && given.date !== on) onDay?.(given.date);
     // Once the page shows it.
     requestAnimationFrame(() => bringIn(id, floats ? form.current : null, flash));
@@ -697,7 +717,7 @@ export function QuickAdd({
               rows={1}
               value={title}
               onFocus={() => title === "" && prefill && edit(prefill)}
-              onChange={(e) => (edit(ai ? e.target.value : e.target.value.replace(/[\r\n]/g, "")), completion.look())}
+              onChange={(e) => (edit(ai ? e.target.value : oneLine(e.target.value)), completion.look())}
               onKeyDown={(e) => completion.key(e) || enter(e)}
               placeholder={when ? /^\d/.test(when) ? tr("添加到 {{when}}", { when }) : tr("添加到{{when}}", { when }) : ai ? tr("交给 AI 添加事项") : tr("添加事项")}
               autoComplete="off"
@@ -762,13 +782,13 @@ export function QuickAdd({
           set={set}
           onSet={keepSet}
           due={dueAdded}
-          onReminders={remind}
+          onDates={fixDates}
           into={goes}
           onFolder={folder === undefined ? () => setPicking(true) : undefined}
-          onDates={setDating}
+          onDating={setDating}
           staged={staged}
+          onStage={(list) => void addFiles(list)}
           onUnstage={unstage}
-          clip={clip}
           canAdd={!blank(title)}
           onAdd={() => add() && setFull(false)}
           onClose={() => setFull(false)}

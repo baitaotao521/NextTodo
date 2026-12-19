@@ -108,6 +108,16 @@ struct Address {
     ca: String,
 }
 
+/// What a tool call does, which says whether it is sent again after a network failure.
+#[derive(Clone, Copy)]
+pub enum Call<'a> {
+    Read,
+    /// Makes the change of this ID.
+    Write(&'a str),
+    /// Runs a plugin's action.
+    Run,
+}
+
 pub struct Server {
     agent: ureq::Agent,
     pub url: String,
@@ -117,8 +127,9 @@ pub struct Server {
     pub timeout: Duration,
 }
 
-/// How long most requests may take; sending a file may take longer.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long most requests may take: longer than the server waits for anything, the 30 seconds for a
+/// device to run a plugin's action the longest; sending a file may take longer.
+const TIMEOUT: Duration = Duration::from_secs(45);
 /// How long an export or import may take: an account's files can be many.
 pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(3600);
 
@@ -245,26 +256,31 @@ impl Server {
         reply(status, &text)
     }
 
-    /// Calls a tool, a write as change `change`, and returns `(text, data)`. Network failures,
-    /// including a reply cut off on the way back, are retried, a write as the same change, so that one
-    /// which reached the server applies once. In local mode that is the same run of the app: one
-    /// restarted since has another certificate, and the change never goes to a database restored
-    /// meanwhile.
-    pub fn tool(&self, name: &str, token: &str, change: Option<&str>, args: &Value) -> anyhow::Result<(String, Value)> {
+    /// Calls a tool and returns `(text, data)`. Network failures, including a reply cut off on the way
+    /// back, are retried, a write as the same change, so that one which reached the server applies
+    /// once; a plugin's action is not, as each time runs it again. In local mode that is the same run
+    /// of the app: one restarted since has another certificate, and the change never goes to a
+    /// database restored meanwhile.
+    pub fn tool(&self, name: &str, token: &str, call: Call, args: &Value) -> anyhow::Result<(String, Value)> {
         let path = format!("/api/v1/tools/{name}");
+        let change = match call {
+            Call::Write(id) => Some(id),
+            Call::Read | Call::Run => None,
+        };
         // The server's answer lost on the way back, or a gateway's in its place: it may have gone in
         // (docs/agent.md#重试).
-        let lost = |e: anyhow::Error| match change {
-            Some(id) => {
+        let lost = |e: anyhow::Error| match call {
+            Call::Write(id) => {
                 anyhow!(tr!("{{error}}；改动可能已生效，重发时添加 --request-id {{id}}，不会重复生效", error = format!("{e:#}"), id = id))
             }
-            None => e,
+            Call::Run => anyhow!(tr!("{{error}}；动作可能已运行：看改动记录确认后再试", error = format!("{e:#}"))),
+            Call::Read => e,
         };
         let mut attempt = 0;
         let (status, text) = loop {
             match self.send(&path, Some(token), change, args) {
                 Ok(res) => break res,
-                Err(e) if attempt < 2 && !self.mismatch(&e) => {
+                Err(e) if attempt < 2 && !matches!(call, Call::Run) && !self.mismatch(&e) => {
                     attempt += 1;
                     std::thread::sleep(Duration::from_millis(500 * attempt));
                     eprintln!("{}", printable(&tr!("连接服务器失败（{{error}}），第 {{attempt}} 次重试", error = e, attempt = attempt)));

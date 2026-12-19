@@ -5,9 +5,13 @@ use std::collections::{BTreeMap, HashMap};
 use nexttodo_core::board::{Board, Now, Snapshot, Status};
 use nexttodo_core::calendar;
 use nexttodo_core::model::{Date, FolderId, Task, Time};
+use nexttodo_core::recap;
 use nexttodo_core::reminders::{self, Telling, Zone};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+#[path = "board/random.rs"]
+mod random;
 
 #[derive(Deserialize)]
 struct Case {
@@ -40,10 +44,12 @@ struct Case {
     /// as `2026-11-12 20:00`.
     #[serde(default)]
     handles: Vec<Value>,
+    /// None in the random cases (random.rs).
+    #[serde(default)]
     expect: Expect,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Expect {
     #[serde(default)]
     status: HashMap<String, String>,
@@ -67,9 +73,13 @@ struct Expect {
     steps: HashMap<String, Option<(usize, usize)>>,
     /// Each task due by another after it, by name: all of them.
     due_by: Option<HashMap<String, String>>,
+    /// How often a repeating task was done and when last, as shown, by name: `{count, last}` or null.
+    #[serde(default)]
+    completions: HashMap<String, Value>,
     /// `2026-11-12` or `2026-11-12 20:00`.
     next_start: Option<String>,
     agenda: Option<AgendaWant>,
+    recap: Option<RecapWant>,
     /// Each reminder, `[task, "2026-11-12 20:00", body]`, by when it comes.
     #[serde(default)]
     reminders: Vec<(String, String, String)>,
@@ -102,6 +112,17 @@ struct AgendaWant {
     done: BTreeMap<String, Vec<String>>,
 }
 
+/// What was done from `from` to `to`, `(task, times, last day)`, and what is overdue of it, the user `offset` minutes
+/// east of UTC.
+#[derive(Deserialize)]
+struct RecapWant {
+    from: String,
+    to: String,
+    offset: i64,
+    done: Vec<(String, usize, String)>,
+    overdue: Vec<String>,
+}
+
 /// Turns the short names in a fixture into entity ids, and back.
 #[derive(Default)]
 struct Names(Vec<String>);
@@ -129,7 +150,7 @@ fn snapshot(case: &Case, names: &mut Names) -> Snapshot {
             json!({
                 "id": names.id(f["id"].as_str().unwrap()),
                 "parent_id": s(&f["parent"]).map(|p| names.id(&p)),
-                "name": f["name"], "sort_key": f["key"], "sort_by": f["sort"], "created_at": 0, "updated_at": 0,
+                "name": f["name"], "sort_key": f["key"], "sort_by": f["sort"], "plugin": f["plugin"], "created_at": 0, "updated_at": 0,
             })
         })
         .collect();
@@ -166,7 +187,12 @@ fn snapshot(case: &Case, names: &mut Names) -> Snapshot {
     let completions: Vec<Value> = case
         .completions
         .iter()
-        .map(|r| json!({ "task_id": names.id(r["task"].as_str().unwrap()), "due": r["due"], "done": r["done"], "again": r["again"].as_u64().unwrap_or(0) }))
+        .map(|r| {
+            json!({
+                "task_id": names.id(r["task"].as_str().unwrap()), "due": r["due"], "done": r["done"], "again": r["again"].as_u64().unwrap_or(0),
+                "deleted": r["deleted"].as_bool().unwrap_or(false),
+            })
+        })
         .collect();
     let moment = |v: &Value| {
         let (date, time) = v.as_str().unwrap().split_once(' ').unwrap();
@@ -189,6 +215,19 @@ fn snapshot(case: &Case, names: &mut Names) -> Snapshot {
     .unwrap()
 }
 
+/// A status as the fixtures write it: `waiting 2, not started`.
+fn status_name(s: Status) -> String {
+    match s {
+        Status::Ready => "ready".to_owned(),
+        Status::Waiting { on, not_started: false } => format!("waiting {on}"),
+        Status::Waiting { on: 0, not_started: true } => "not started".to_owned(),
+        Status::Waiting { on, not_started: true } => format!("waiting {on}, not started"),
+        Status::Paused => "paused".to_owned(),
+        Status::Done => "done".to_owned(),
+        Status::Dropped => "dropped".to_owned(),
+    }
+}
+
 /// The ids of people given by username, in order.
 fn people(names: &mut Names, list: &Value) -> Vec<String> {
     let mut ids: Vec<String> = list.as_array().into_iter().flatten().map(|u| names.id(u.as_str().unwrap())).collect();
@@ -201,7 +240,7 @@ fn board_matches_fixtures() {
     let cases: Vec<Case> = serde_json::from_str(include_str!("../../../fixtures/board.json")).unwrap();
     for case in &cases {
         let mut names = Names::default();
-        let snap = snapshot(case, &mut names);
+        let snap = snapshot(case, &mut names).shown();
         let today = Date::try_from(case.today.clone().unwrap_or_else(|| "2026-11-12".into())).unwrap();
         let now = Now { today, time: case.time.clone().map(|t| Time::try_from(t).unwrap()) };
         let me = names.id("me");
@@ -212,16 +251,7 @@ fn board_matches_fixtures() {
         let list = |names: &Names, tasks: Vec<&Task>| tasks.into_iter().map(|t| names.name(t)).collect::<Vec<_>>();
         let c = &case.name;
         for (n, want) in &case.expect.status {
-            let got = match board.status(task(&mut names, n)) {
-                Status::Ready => "ready".to_owned(),
-                Status::Waiting { on, not_started: false } => format!("waiting {on}"),
-                Status::Waiting { on: 0, not_started: true } => "not started".to_owned(),
-                Status::Waiting { on, not_started: true } => format!("waiting {on}, not started"),
-                Status::Paused => "paused".to_owned(),
-                Status::Done => "done".to_owned(),
-                Status::Dropped => "dropped".to_owned(),
-            };
-            assert_eq!(&got, want, "{c}: status of {n}");
+            assert_eq!(&status_name(board.status(task(&mut names, n))), want, "{c}: status of {n}");
         }
         for (n, want) in &case.expect.unlocks {
             let t = task(&mut names, n);
@@ -242,6 +272,9 @@ fn board_matches_fixtures() {
         let steps = board.steps();
         for (n, want) in &case.expect.steps {
             assert_eq!(steps.get(&task(&mut names, n).id).copied(), *want, "{c}: steps of {n}");
+        }
+        for (n, want) in &case.expect.completions {
+            assert_eq!(&json!(board.completions_of(task(&mut names, n))), want, "{c}: completions of {n}");
         }
         if let Some(want) = &case.expect.due_by {
             let got: HashMap<String, String> =
@@ -271,6 +304,14 @@ fn board_matches_fixtures() {
                 })
                 .collect();
             assert_eq!(done, want.done, "{c}: done");
+        }
+        if let Some(want) = &case.expect.recap {
+            let (from, to) = (Date::try_from(want.from.clone()).unwrap(), Date::try_from(want.to.clone()).unwrap());
+            let got = recap::recap(&board, &from, &to, |ms| Date::utc(ms + want.offset * 60_000), |_| true);
+            let done: Vec<(String, usize, String)> =
+                got.done.iter().map(|d| (names.name(d.task), d.count, d.last.as_str().to_owned())).collect();
+            assert_eq!(done, want.done, "{c}: recap");
+            assert_eq!(got.overdue.iter().map(|t| names.name(t)).collect::<Vec<_>>(), want.overdue, "{c}: recap overdue");
         }
         let mut got: Vec<(String, String, String)> = reminders::reminders(&board, &Utc)
             .into_iter()

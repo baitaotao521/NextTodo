@@ -21,7 +21,8 @@
 .sb-user { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 12px; transition: background-color .15s; }
 .sb-user:hover { background: var(--press); }
 .sb-user.on { background: var(--secondary-container); }
-.sb-user .folder-sub.warn { color: var(--warn); }
+/* Syncing held up: the reason whole, as on the phone (docs/ui.md#同步状态). */
+.sb-user .folder-sub.warn { color: var(--warn); white-space: normal; overflow-wrap: anywhere; }
 /* The panel's and widgets' sync button, held up: no room there to say so in words. */
 .panel-head .icon-btn.warn { color: var(--warn); }
 .sb-user .avatar { width: 32px; height: 32px; margin: 0; font-size: 14px; }
@@ -73,14 +74,17 @@
 .over .main { z-index: 0; }
 .over .detail-pane { position: absolute; z-index: 1; top: 0; right: 0; bottom: 0; width: var(--pane-w); box-shadow: var(--shadow-3); transition: width .32s var(--ease), border-color .32s, box-shadow .32s; }
 .over.pane-closed .detail-pane { box-shadow: none; }
+/* Over what the details leave of the middle column: a click on it closes them, as on the phone's sheet. */
+.pane-scrim { position: absolute; z-index: 1; top: 0; bottom: 0; left: var(--side-w); right: 0; background: rgba(0, 0, 0, .36); opacity: 0; pointer-events: none; transition: opacity .32s var(--ease); }
+.pane-scrim.on { opacity: 1; pointer-events: auto; }
 .detail-empty { height: 100%; display: grid; place-items: center; color: var(--outline); font-size: 14px; text-align: center; padding: 32px; }
 .desk .modal { left: 0; right: 0; margin: 0 auto; bottom: auto; top: calc(12vh + var(--safe-top)); width: 440px; border-radius: 28px; max-height: calc(88vh - 24px - var(--safe-top) - var(--safe-bottom)); padding-bottom: 12px; }
 .desk .modal.wide { width: clamp(440px, 56%, 640px); }
-.desk .modal.enter { animation: dialog-in .25s var(--ease); }
-.desk .modal-scrim.leave { animation-duration: .16s; }
-.desk .modal.leave, .desk .editor.leave { animation: dialog-out .16s var(--ease-exit) forwards; }
+.desk .modal.enter { animation: dialog-in calc(.25s * var(--pace)) var(--ease); }
+.desk .modal-scrim.leave { animation-duration: calc(.16s * var(--pace)); }
+.desk .modal.leave, .desk .editor.leave { animation: dialog-out calc(.16s * var(--pace)) var(--ease-exit) forwards; }
 .desk .editor { inset: auto; left: 0; right: 0; top: calc(10vh + var(--safe-top)); margin: 0 auto; width: 640px; height: min(560px, 76vh - var(--safe-top) - var(--safe-bottom)); border-radius: 28px; padding: 0 0 16px; }
-.desk .editor.enter { animation: dialog-in .25s var(--ease); }
+.desk .editor.enter { animation: dialog-in calc(.25s * var(--pace)) var(--ease); }
 .desk .snackbar { left: 0; right: 0; margin: 0 auto; bottom: calc(24px + var(--safe-bottom)); width: 440px; }
 .desk .row:hover > .row-inner { background: color-mix(in srgb, var(--group-bg), var(--on-surface) 4%); }
 /* Details' rows that open nothing, as where the task can only be viewed. */
@@ -90,7 +94,7 @@
 
 /* ---------- macOS app ---------- */
 /* The window's buttons sit at the top left, over the page, their middle 28 from the top
-   (tauri.conf.json): the phone layout's bar is 56 high, and the middle column's buttons come up to
+   (src-tauri/src/window_buttons.rs): the phone layout's bar is 56 high, and the middle column's buttons come up to
    it. The bars around them move the window (data-tauri-drag-region). */
 .macos { --zoom: 1; }
 .macos .brand { visibility: hidden; }
@@ -104,17 +108,25 @@
 .macos .banners > .banner:first-child { min-height: calc(56px / var(--zoom)); padding-left: calc(84px / var(--zoom)); }
 
 /* ---------- the desktop app's menu bar or tray panel ---------- */
-/* On macOS and Linux the window is clear outside the panel's rounded corners (src-tauri/src/panel.rs). */
-:is(.macos, .linux).in-panel, :is(.macos, .linux).in-panel body { background: transparent; }
+/* On macOS, Linux and Windows 10 the window is clear outside the panel's rounded corners (src-tauri/src/panel.rs). */
+:is(.macos, .linux, .windows10).in-panel, :is(.macos, .linux, .windows10).in-panel body { background: transparent; }
 .panel { display: flex; flex-direction: column; background: var(--surface); }
 .macos .panel { border-radius: 12px; border: .5px solid var(--outline-variant); }
-/* Linux draws no shadow around it: a border a whole pixel wide marks its edge. */
-.linux .panel { border-radius: 12px; border: 1px solid var(--outline-variant); }
+/* Linux and Windows 10 draw no shadow around it: a border a whole pixel wide marks its edge. */
+:is(.linux, .windows10) .panel { border-radius: 12px; border: 1px solid var(--outline-variant); }
 /* ---------- the desktop app's reminder card (docs/desktop.md#弹窗提醒) ---------- */
-/* The window is as high as the card; on macOS clear outside its rounded corners, as the panel's. */
-.macos.in-reminder-card, .macos.in-reminder-card body { background: transparent; }
-.reminder-card { padding: 8px 8px 16px 12px; overflow: hidden; background: var(--surface-low); }
-.macos .reminder-card { border-radius: 12px; border: .5px solid var(--outline-variant); }
+/* The window is as high as the cards and clear around them, as the widget's, 12 wider each way: room for
+   their shadow, and their margin from the screen's edges (src-tauri/src/card.rs). Stacked, the newest,
+   first, is nearest the corner: the bottom on Windows, the top on macOS; scrolled there from the start. */
+:root.in-reminder-card, .in-reminder-card body { background: transparent; }
+/* Higher than the screen, a scroll bar too: the wheel may not reach a window other than the one in use. */
+.reminder-cards { display: flex; flex-direction: column-reverse; max-height: 100vh; overflow: hidden auto; scrollbar-width: thin; }
+/* As wide as the window whether a scroll bar shows or not, which goes over the margin: its height, which the
+   window is made, stays the same. */
+.reminder-stack { flex: none; width: 100vw; display: flex; flex-direction: column-reverse; gap: 8px; padding: 12px; }
+.macos :is(.reminder-cards, .reminder-stack) { flex-direction: column; }
+.reminder-card { padding: 8px 8px 16px 12px; overflow: hidden; border-radius: 12px; border: 1px solid var(--outline-variant); background: var(--surface-low); box-shadow: 0 2px 8px rgb(0 0 0 / .22); }
+.macos .reminder-card { border-width: .5px; }
 .rc-head { display: flex; align-items: flex-start; gap: 4px; }
 /* What is beside the title is 44 high, centred on its first line, 24 high below 10 of padding. */
 .rc-check { width: 40px; height: 44px; display: grid; place-items: center; flex: none; }
@@ -125,6 +137,12 @@
 .rc-title.done { color: var(--outline); text-decoration: line-through; }
 .rc-meta { font-size: 13px; color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rc-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; color: var(--on-surface-variant); }
+/* A plugin's notification: whose it is above, what it says below the title. */
+.rc-from { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 13px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+/* Its buttons, as long as the plugin wrote them, end in “…” rather than go past the card, as on Android. */
+.rc-buttons > .text-btn { flex: none; }
+.rc-buttons > button:not(.text-btn) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rc-more { font-size: 13px; line-height: 44px; color: var(--on-surface-variant); white-space: nowrap; }
 .rc-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-right: 8px; }
 .rc-gap { flex: 1; }
@@ -143,12 +161,14 @@
 .in-widget .panel { background: var(--w-bg); border-radius: 12px; border: none; }
 /* In the edge of the screen (docs/desktop.md#桌面小组件, 贴边收起): the strip of the card left in sight,
    `--dock-strip` wide, shortened from both ends (`--dock-clip`) and tinted as it goes, to a bar in the
-   widget's main colour (followDock in desktop.ts); nothing on it, a month's lines say. */
+   widget's main colour, ringed in the colour on it a pixel in (`--dock-core`, followDock in desktop.ts), to
+   be seen on dark, light and busy wallpapers alike; nothing on it, a month's lines say. */
 .in-widget[data-dock] body { clip-path: var(--dock-clip); }
 .in-widget[data-dock] .panel > * { visibility: hidden; }
 .in-widget[data-dock] .panel {
-  background: linear-gradient(var(--dock-side), color-mix(in srgb, color-mix(in srgb, var(--w-primary) 70%, transparent) var(--dock-tint), var(--w-bg)) var(--dock-strip), var(--w-bg) var(--dock-strip));
+  background: linear-gradient(var(--dock-side), color-mix(in srgb, var(--w-on-primary) var(--dock-tint), var(--w-bg)) var(--dock-strip), var(--w-bg) var(--dock-strip));
 }
+.in-widget[data-dock] body::after { content: ""; position: fixed; inset: 0; clip-path: var(--dock-core); background: color-mix(in srgb, var(--w-primary) var(--dock-tint), var(--w-bg)); }
 .in-widget[data-dock="left"] { --dock-side: to left; }
 .in-widget[data-dock="right"] { --dock-side: to right; }
 .in-widget[data-dock="top"] { --dock-side: to top; }
@@ -179,6 +199,10 @@
 .menu-sep { height: .5px; margin: 6px 8px; background: var(--outline-variant); }
 .menu-label { padding: 10px 12px 4px; font-size: 12px; font-weight: 600; color: var(--on-surface-variant); }
 .panel .quick-add { position: relative; inset: auto; flex: none; margin: 6px 12px; box-shadow: none; border: 1px solid var(--outline-variant); }
+/* Plugins' panels over the list, half the panel together at most, which scroll then; none, no room. */
+.tray-panels { flex: none; max-height: 50vh; overflow-y: auto; }
+.tray-panels:empty { display: none; }
+.tray-panels > .plugin-panel { --panel-x: 12px; }
 .panel-scroll { flex: 1; overflow-y: auto; padding-bottom: 16px; }
 /* The lists only: dialogs opened from the panel keep their own. */
 .panel-scroll .group-title { margin: 16px 28px 6px; }

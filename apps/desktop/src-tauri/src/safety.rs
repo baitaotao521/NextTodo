@@ -1,4 +1,4 @@
-//! For the plugins' safe mode (docs/design/plugins.md#出错和安全模式): the pages found stuck, by the ids they go
+//! For the plugins' safe mode (docs/design/plugins/fallback.md#出错和安全模式): the pages found stuck, by the ids they go
 //! by. A page notes the plugins it runs while in sight, and a note its page didn't take away pauses them at the
 //! next start; but a page hears nothing of the app quitting, nor of its window closing, and leaves its note. So
 //! the app asks each page running plugins whether it answers, and the pages take such a note only from a page

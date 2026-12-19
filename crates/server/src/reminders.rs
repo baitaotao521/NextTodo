@@ -85,7 +85,7 @@ pub async fn device(State(st): State<AppState>, auth: Auth, Json(asked): Json<As
             // One read: the `delete-user` command may write between two (docs/design.md#账号).
             let c = c.transaction()?;
             let seq = store::latest_seq(&c, &auth.user_id)?;
-            let snap = store::snapshot(&c, &auth.user_id)?;
+            let snap = store::shown(&c, &auth.user_id)?;
             let board = Board::new(&snap, now, &auth.user_id);
             // Of a device on the list: the daily summary plugin on for it (docs/design/plugins.md#内置插件).
             let devices = store::session_devices(&c, &auth.token_id)?;

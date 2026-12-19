@@ -35,7 +35,7 @@ function board(n: number, deps: [number, number][]) {
     completions: [],
     attachments: [], ai_jobs: [],
     shares: [],
-    people: [], prefs: {}, devices: [], plugins: [], plugin_data: [], plugin_badges: [], reminder_handles: [],
+    people: [], prefs: {}, devices: [], plugins: [], plugin_data: [], plugin_badges: [], plugin_marks: [], reminder_handles: [],
   };
   const b = new Board(snapshot, { today: "2026-11-12" }, ME);
   return { board: b, list: b.tasksIn(null) };
