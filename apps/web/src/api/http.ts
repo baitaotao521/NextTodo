@@ -398,7 +398,7 @@ export async function apiStream(path: string, body: unknown, signal: AbortSignal
   } catch (e) {
     // Closed by the page, not the network's doing.
     if (signal.aborted) throw e;
-    throw unreachable();
+    throw await unreachable(signal);
   }
 }
 

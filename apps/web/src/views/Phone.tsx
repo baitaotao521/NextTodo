@@ -89,6 +89,7 @@ export function Phone({ onSignOut }: { onSignOut(): void }) {
     // above it, as a folder moved meanwhile.
     const anim = tab !== page.tab || location === page.location || depth === page.depth ? "" : depth > page.depth ? " anim-push" : " anim-pop";
     setPage({ tab, depth, location, anim });
+  }
   const anim = page.anim;
 
   let screen: ReactNode;
