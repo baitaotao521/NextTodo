@@ -2,7 +2,7 @@
 // server so that another device carries it on. A folder has many of them, listed on the left; it is a
 // page of its own, reached from the main navigation, and the folder switches inside. See docs/ai.md#对话.
 
-import { ChevronDown, CircleAlert, File as FileIcon, Folder as FolderIcon, Image as ImageIcon, ImagePlus, LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, CircleAlert, File as FileIcon, Image as ImageIcon, ImagePlus, LoaderCircle } from "lucide-react";
 import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError, api, apiStream } from "../api/http";
@@ -20,7 +20,7 @@ import { useSession, useView } from "../session";
 import type { Staged } from "../sync/drafts";
 import { dropFiles } from "../sync/files";
 import { forUser, useFeedback } from "../ui/feedback";
-import { Icon } from "../ui/icons";
+import { Folder as FolderIcon, Icon, Plus, Trash2 } from "../ui/icons";
 import { composing } from "../ui/keys";
 import { Description as Markdown } from "../ui/lazy-markdown";
 import { PickFiles, StagedFiles, useKeepFiles } from "./attachments";
